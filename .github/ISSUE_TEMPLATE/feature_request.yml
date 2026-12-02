@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Search the [open issues](https://github.com/natecastill0/Custom-WOWS-Skins/issues) before filing. The README lists known [limitations](https://github.com/natecastill0/Custom-WOWS-Skins/tree/world-of-skins#limitations).
+        Search the [open issues](https://github.com/natecastill0/Custom-WOWS-Skins/issues) before filing. The README lists known [limitations](https://github.com/natecastill0/Custom-WOWS-Skins#limitations).
 
         Do not attach game files. Textures and models unpacked from World of Warships belong to Wargaming and must not be uploaded here.
   - type: textarea
