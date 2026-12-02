@@ -183,6 +183,10 @@ public partial class App : Application
         int hullIndices = indices.Count;
         Box(new(-0.7f, 0.7f, -3f), new(0.7f, 1.7f, 2f), walls, walls, roof, roof);
         int houseIndices = indices.Count - hullIndices;
+        // Ship exports carry an armour model: a see-through shell without a texture that lies on the hull.
+        // It is left out when the model is loaded; drawn, it would cover the skin of the hull.
+        Box(new(-1.25f, -0.55f, -9.05f), new(1.25f, 0.75f, 9.05f), walls, walls, walls, walls);
+        int armourIndices = indices.Count - hullIndices - houseIndices;
 
         using var bin = new MemoryStream();
         int hullImageOffset, houseImageOffset;
@@ -220,8 +224,12 @@ public partial class App : Application
             ["scene"] = 0,
             ["scenes"] = new[] { new { nodes = new[] { 0 } } },
             ["nodes"] = new[] { new { mesh = 0 } },
-            ["meshes"] = new[] { new { primitives = new[] { Primitive(3, 0), Primitive(4, 1) } } },
-            ["materials"] = new[] { Material("Hull", 0), Material("DeckHouse", 1) },
+            ["meshes"] = new[] { new { primitives = new[] { Primitive(3, 0), Primitive(4, 1), Primitive(5, 2) } } },
+            ["materials"] = new[]
+            {
+                Material("Hull", 0), Material("DeckHouse", 1),
+                new { name = "armor_Armor_Hull", alphaMode = "BLEND", doubleSided = true },
+            },
             ["textures"] = new[] { new { source = 0 }, new { source = 1 } },
             ["images"] = new[]
             {
@@ -238,14 +246,16 @@ public partial class App : Application
                 new { buffer = 0, byteOffset = indexStart + hullIndices * 2, byteLength = houseIndices * 2 },
                 new { buffer = 0, byteOffset = hullImageOffset, byteLength = hullPng.Length },
                 new { buffer = 0, byteOffset = houseImageOffset, byteLength = housePng.Length },
+                new { buffer = 0, byteOffset = indexStart + (hullIndices + houseIndices) * 2, byteLength = armourIndices * 2 },
             },
             ["accessors"] = new object[]
             {
-                new { bufferView = 0, componentType = 5126, count = vertices, type = "VEC3", min = new[] { -1.2f, -0.5f, -9f }, max = new[] { 1.2f, 1.7f, 9f } },
+                new { bufferView = 0, componentType = 5126, count = vertices, type = "VEC3", min = new[] { -1.25f, -0.55f, -9.05f }, max = new[] { 1.25f, 1.7f, 9.05f } },
                 new { bufferView = 1, componentType = 5126, count = vertices, type = "VEC3" },
                 new { bufferView = 2, componentType = 5126, count = vertices, type = "VEC2" },
                 new { bufferView = 3, componentType = 5123, count = hullIndices, type = "SCALAR" },
                 new { bufferView = 4, componentType = 5123, count = houseIndices, type = "SCALAR" },
+                new { bufferView = 7, componentType = 5123, count = armourIndices, type = "SCALAR" },
             },
         });
 
@@ -411,6 +421,12 @@ public partial class App : Application
                     + $"Textures {studio.Recipe.SheetCount}, models {studio.ModelFiles.Count}, selected {studio.SelectedModelFile?.Name}, "
                     + $"skin target {studio.SkinTarget}, other textures shown {studio.ExtraSkins.Count}, pattern images {studio.ImageItems.Count}, "
                     + $"stamps {studio.StampItems.Count}.");
+                return;
+            }
+            // The model file holds a third box around the hull, with the material of an armour model.
+            if (studio.Model.TriangleCount != 24 || studio.Model.Materials.Any(GltfLoader.IsArmor))
+            {
+                Fail($"The armour box of the generated model was not left out: {studio.Model.TriangleCount} triangles loaded, 24 expected.");
                 return;
             }
             var picker = FindByName<ComboBox>(window, "SheetPicker");
