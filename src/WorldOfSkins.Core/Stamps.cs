@@ -11,8 +11,9 @@ namespace WorldOfSkins.Core;
 /// <param name="AcrossParts">
 /// False to keep the stamp on the part of the ship under its centre. True to let it run over neighbouring parts.
 /// </param>
+/// <param name="Name">Label shown for the stamp, or null to show the file name.</param>
 public readonly record struct SkinStamp(string ImagePath, double X = 0.5, double Y = 0.5, double Size = 0.12,
-    double Rotation = 0, bool Flip = false, bool RemoveBackground = true, bool AcrossParts = false);
+    double Rotation = 0, bool Flip = false, bool RemoveBackground = true, bool AcrossParts = false, string? Name = null);
 
 /// <summary>Prepares stamp images and draws them on a texture.</summary>
 public static class Stamps

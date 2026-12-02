@@ -70,6 +70,24 @@ public static class ModelCatalog
         return best;
     }
 
+    /// <summary>
+    /// Returns the texture of a model that a texture file replaces: the names are equal once the <c>_a</c> of the
+    /// file and the <c>_skinned</c> that model exports add to gun textures are dropped.
+    /// </summary>
+    public static string? TextureKey(IEnumerable<string> keys, string? textureFile)
+    {
+        if (string.IsNullOrEmpty(textureFile)) return null;
+        static string Bare(string name)
+        {
+            if (name.EndsWith("_skinned", StringComparison.OrdinalIgnoreCase)) name = name[..^8];
+            return name.EndsWith("_a", StringComparison.OrdinalIgnoreCase) ? name[..^2] : name;
+        }
+
+        string wanted = Bare(Path.GetFileNameWithoutExtension(SkinFiles.Normalize(Path.GetFileName(textureFile))));
+        if (wanted.Length == 0) return null;
+        return keys.FirstOrDefault(key => Bare(key).Equals(wanted, StringComparison.OrdinalIgnoreCase));
+    }
+
     private static string Letters(string text) =>
         new(text.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
 }

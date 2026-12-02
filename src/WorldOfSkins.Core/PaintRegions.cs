@@ -4,7 +4,12 @@ namespace WorldOfSkins.Core;
 /// <param name="Color">Mean colour of the area.</param>
 /// <param name="Paint">True when the pattern is painted on the area.</param>
 /// <param name="Share">Fraction of the texture the area covers, 0 to 1.</param>
-public readonly record struct PaintRegion(Rgb Color, bool Paint, double Share = 0);
+/// <param name="Fill">What a painted area is filled with.</param>
+/// <param name="Image">Index into the pattern images of the recipe, for <see cref="FillKind.Image"/>.</param>
+/// <param name="Tint">Colour of the area, for <see cref="FillKind.Color"/>.</param>
+/// <param name="Label">Name of the part of the ship, such as "Hull sides". Areas with the same label are edited as one.</param>
+public readonly record struct PaintRegion(Rgb Color, bool Paint, double Share = 0, FillKind Fill = FillKind.Pattern,
+    int Image = 0, Rgb Tint = default, string? Label = null);
 
 /// <summary>
 /// Splits a source texture into colour areas so a pattern can be painted on some of them, such as the hull paint,
@@ -101,7 +106,15 @@ public static class PaintRegions
     /// <summary>
     /// Paint weight per pixel, 0 to 1: one where the nearest region is painted, with small specks removed and soft edges.
     /// </summary>
-    public static float[] Mask(PixelBuffer texture, IReadOnlyList<PaintRegion> regions, CancellationToken ct = default)
+    public static float[] Mask(PixelBuffer texture, IReadOnlyList<PaintRegion> regions, CancellationToken ct = default) =>
+        Mask(texture, regions, region => region.Paint, ct);
+
+    /// <summary>
+    /// Weight per pixel, 0 to 1: one where the nearest region is one that <paramref name="selects"/> accepts, with
+    /// small specks removed and soft edges.
+    /// </summary>
+    public static float[] Mask(PixelBuffer texture, IReadOnlyList<PaintRegion> regions, Func<PaintRegion, bool> selects,
+        CancellationToken ct = default)
     {
         int width = texture.Width, height = texture.Height;
         var mask = new float[width * height];
@@ -111,20 +124,7 @@ public static class PaintRegions
             return mask;
         }
 
-        // Nearest region for every 5-bit colour, so each pixel costs one lookup.
-        var centres = regions.Select(r => ToLab(r.Color)).ToList();
-        var painted = new bool[32 * 32 * 32];
-        Parallel.For(0, 32, r =>
-        {
-            for (int g = 0; g < 32; g++)
-            {
-                for (int b = 0; b < 32; b++)
-                {
-                    var lab = ToLab(new Rgb((byte)(r * 8 + 4), (byte)(g * 8 + 4), (byte)(b * 8 + 4)));
-                    painted[(r << 10) | (g << 5) | b] = regions[Nearest(lab, centres)].Paint;
-                }
-            }
-        });
+        var painted = Lookup(regions, selects);
 
         var data = texture.Data;
         var options = new ParallelOptions { CancellationToken = ct };
@@ -142,8 +142,7 @@ public static class PaintRegions
         Blur(mask, width, height, Math.Max(1, (int)Math.Round(3 * scale)), 2, options);
         for (int i = 0; i < mask.Length; i++) mask[i] = mask[i] > 0.5f ? 1f : 0f;
         Blur(mask, width, height, Math.Max(1, (int)Math.Round(scale)), 2, options);
-        // The running sums of the blur drift by a few parts in a billion; settle the flat areas on exact values.
-        for (int i = 0; i < mask.Length; i++) mask[i] = mask[i] < 1e-4f ? 0f : mask[i] > 0.9999f ? 1f : mask[i];
+        Settle(mask);
         return mask;
     }
 
@@ -153,32 +152,202 @@ public static class PaintRegions
     /// </summary>
     public static float[] Detail(PixelBuffer texture, float[] mask, CancellationToken ct = default)
     {
-        int width = texture.Width, height = texture.Height;
-        var data = texture.Data;
-        var luma = new float[width * height];
-        double sum = 0, weight = 0;
-        for (int i = 0; i < luma.Length; i++)
+        var field = DetailField.Build(texture, ct);
+        float mean = field.MeanUnder(mask);
+        var detail = new float[mask.Length];
+        Parallel.For(0, texture.Height, new ParallelOptions { CancellationToken = ct }, y =>
         {
-            int o = i * 4;
-            luma[i] = 0.114f * data[o] + 0.587f * data[o + 1] + 0.299f * data[o + 2] + 1f;
-            if (mask[i] > 0.5f) { sum += luma[i]; weight++; }
-        }
-        float mean = weight > 0 ? (float)(sum / weight) : 128f;
+            for (int i = y * texture.Width, end = i + texture.Width; i < end; i++) detail[i] = field.Paint(i, mean);
+        });
+        return detail;
+    }
 
-        var around = (float[])luma.Clone();
-        var options = new ParallelOptions { CancellationToken = ct };
-        Blur(around, width, height, Math.Max(2, (int)Math.Round(10 * Math.Max(width, height) / 4096.0)), 2, options);
-        Parallel.For(0, height, options, y =>
+    /// <summary>Brightness of a texture and of each pixel against its surroundings, shared by the fills of one render.</summary>
+    public sealed class DetailField
+    {
+        private readonly float[] _luma, _local;
+
+        private DetailField(float[] luma, float[] local)
         {
-            for (int x = 0; x < width; x++)
+            _luma = luma;
+            _local = local;
+        }
+
+        public static DetailField Build(PixelBuffer texture, CancellationToken ct = default)
+        {
+            int width = texture.Width, height = texture.Height;
+            var data = texture.Data;
+            var luma = new float[width * height];
+            var options = new ParallelOptions { CancellationToken = ct };
+            Parallel.For(0, height, options, y =>
             {
-                int i = y * width + x;
-                float local = Math.Clamp(luma[i] / (around[i] + 1f), 0.55f, 1.35f);
-                float broad = MathF.Sqrt(Math.Clamp(luma[i] / mean, 0.6f, 1.25f));
-                around[i] = local * broad;
+                for (int i = y * width, end = i + width; i < end; i++)
+                {
+                    int o = i * 4;
+                    luma[i] = 0.114f * data[o] + 0.587f * data[o + 1] + 0.299f * data[o + 2] + 1f;
+                }
+            });
+            var local = (float[])luma.Clone();
+            Blur(local, width, height, Math.Max(2, (int)Math.Round(10 * Math.Max(width, height) / 4096.0)), 2, options);
+            Parallel.For(0, height, options, y =>
+            {
+                for (int i = y * width, end = i + width; i < end; i++) local[i] = Math.Clamp(luma[i] / local[i], 0.55f, 1.35f);
+            });
+            return new DetailField(luma, local);
+        }
+
+        /// <summary>Mean brightness of the pixels the mask covers.</summary>
+        public float MeanUnder(float[] mask)
+        {
+            double sum = 0, weight = 0;
+            for (int i = 0; i < mask.Length; i++)
+            {
+                if (mask[i] > 0.5f) { sum += _luma[i]; weight++; }
+            }
+            return weight > 0 ? (float)(sum / weight) : 128f;
+        }
+
+        /// <summary>Factor for a pattern: the fine detail in full and a reduced share of the broad shading.</summary>
+        public float Paint(int index, float mean) =>
+            _local[index] * MathF.Sqrt(Math.Clamp(_luma[index] / mean, 0.6f, 1.25f));
+
+        /// <summary>Factor for a single colour: the shading of the area around its mean brightness.</summary>
+        public float Shade(int index, float mean) => Math.Clamp(_luma[index] / mean, 0.5f, 2f);
+    }
+
+    /// <summary>
+    /// For every 5-bit colour, whether its nearest region is one that <paramref name="selects"/> accepts, so each
+    /// pixel costs one lookup. The index is red, green, blue with five bits each.
+    /// </summary>
+    private static bool[] Lookup(IReadOnlyList<PaintRegion> regions, Func<PaintRegion, bool> selects)
+    {
+        var table = new bool[32 * 32 * 32];
+        if (regions.Count == 0) return table;
+        var centres = regions.Select(r => ToLab(r.Color)).ToList();
+        var chosen = regions.Select(selects).ToArray();
+        if (!chosen.Any(c => c)) return table;
+        Parallel.For(0, 32, r =>
+        {
+            for (int g = 0; g < 32; g++)
+            {
+                for (int b = 0; b < 32; b++)
+                {
+                    var lab = ToLab(new Rgb((byte)(r * 8 + 4), (byte)(g * 8 + 4), (byte)(b * 8 + 4)));
+                    table[(r << 10) | (g << 5) | b] = chosen[Nearest(lab, centres)];
+                }
             }
         });
-        return around;
+        return table;
+    }
+
+    private static bool IsStripeRed(int r, int g, int b) => r > 130 && r - g > 70 && r - b > 70;
+
+    // The worn or shaded red of a stripe. It counts only next to clear red.
+    private static bool IsDullRed(int r, int g, int b) => r > 90 && r - g > 35 && r - b > 35;
+
+    private static bool IsStripeWhite(int r, int g, int b) =>
+        Math.Min(r, Math.Min(g, b)) > 150 && Math.Max(r, Math.Max(g, b)) - Math.Min(r, Math.Min(g, b)) < 30;
+
+    /// <summary>
+    /// Weight per pixel, 0 to 1, of an outlined area: one inside the outline, with a soft edge.
+    /// </summary>
+    /// <param name="points">Corners as x, y pairs in fractions of the width and height.</param>
+    public static float[] PolygonMask(double[] points, int width, int height, CancellationToken ct = default)
+    {
+        var mask = new float[width * height];
+        int corners = points.Length / 2;
+        if (corners < 3) return mask;
+        var options = new ParallelOptions { CancellationToken = ct };
+        Parallel.For(0, height, options, y =>
+        {
+            double py = (y + 0.5) / height;
+            Span<double> crossings = stackalloc double[Math.Min(corners, 256)];
+            int found = 0;
+            for (int i = 0, j = corners - 1; i < corners && found < crossings.Length; j = i++)
+            {
+                double yi = points[i * 2 + 1], yj = points[j * 2 + 1];
+                if (yi > py == yj > py) continue;
+                double xi = points[i * 2], xj = points[j * 2];
+                crossings[found++] = (xi + (py - yi) * (xj - xi) / (yj - yi)) * width;
+            }
+            crossings = crossings[..found];
+            crossings.Sort();
+            for (int k = 0; k + 1 < found; k += 2)
+            {
+                int from = Math.Clamp((int)Math.Ceiling(crossings[k] - 0.5), 0, width);
+                int to = Math.Clamp((int)Math.Ceiling(crossings[k + 1] - 0.5), 0, width);
+                for (int x = from; x < to; x++) mask[y * width + x] = 1f;
+            }
+        });
+        Blur(mask, width, height, Math.Max(1, (int)Math.Round(2 * Math.Max(width, height) / 4096.0)), 1, options);
+        Settle(mask);
+        return mask;
+    }
+
+    /// <summary>The outline of an area as a mask for stamps, at up to 1024 pixels on the longer side.</summary>
+    public static ClipMask AreaClip(PaintArea area, int width, int height)
+    {
+        double k = Math.Min(1.0, 1024.0 / Math.Max(width, height));
+        int w = Math.Max(1, (int)Math.Round(width * k)), h = Math.Max(1, (int)Math.Round(height * k));
+        var inside = new bool[w * h];
+        Parallel.For(0, h, y =>
+        {
+            for (int x = 0; x < w; x++) inside[y * w + x] = area.Contains((x + 0.5) / w, (y + 0.5) / h);
+        });
+        return new ClipMask(w, h, inside);
+    }
+
+    /// <summary>
+    /// Weight per pixel, 0 to 1, of red and white marking stripes: red, and white or worn red next to it, grown by
+    /// a few pixels so no edge of a stripe is left. A pixel is red or white by its own colour, or when the nearest colour area
+    /// of the texture is a red or a white one, which catches the worn and shaded parts of a stripe.
+    /// </summary>
+    public static float[] StripeMask(PixelBuffer texture, IReadOnlyList<PaintRegion> regions, CancellationToken ct = default)
+    {
+        int width = texture.Width, height = texture.Height, count = width * height;
+        var data = texture.Data;
+        var options = new ParallelOptions { CancellationToken = ct };
+        double scale = Math.Max(width, height) / 4096.0;
+        int Radius(double r) => Math.Max(1, (int)Math.Round(r * scale));
+        var redArea = Lookup(regions, r => IsStripeRed(r.Color.R, r.Color.G, r.Color.B));
+        var nearArea = Lookup(regions, r => IsStripeWhite(r.Color.R, r.Color.G, r.Color.B) || IsDullRed(r.Color.R, r.Color.G, r.Color.B));
+
+        var red = new float[count];
+        Parallel.For(0, height, options, y =>
+        {
+            for (int i = y * width, end = i + width; i < end; i++)
+            {
+                int b = data[i * 4], g = data[i * 4 + 1], r = data[i * 4 + 2];
+                red[i] = IsStripeRed(r, g, b) || redArea[((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3)] ? 1f : 0f;
+            }
+        });
+        Blur(red, width, height, Radius(2), 2, options);
+        for (int i = 0; i < count; i++) red[i] = red[i] > 0.3f ? 1f : 0f;
+        var near = (float[])red.Clone();
+        Blur(near, width, height, Radius(30), 2, options);
+
+        var mask = new float[count];
+        Parallel.For(0, height, options, y =>
+        {
+            for (int i = y * width, end = i + width; i < end; i++)
+            {
+                if (red[i] > 0f) { mask[i] = 1f; continue; }
+                if (near[i] <= 0.03f) continue;
+                int b = data[i * 4], g = data[i * 4 + 1], r = data[i * 4 + 2];
+                if (IsStripeWhite(r, g, b) || IsDullRed(r, g, b) || nearArea[((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3)]) mask[i] = 1f;
+            }
+        });
+        Blur(mask, width, height, Radius(3), 2, options);
+        for (int i = 0; i < count; i++) mask[i] = mask[i] > 0.04f ? 1f : 0f;
+        Blur(mask, width, height, Radius(1), 2, options);
+        Settle(mask);
+        return mask;
+    }
+
+    // The running sums of the blur drift by a few parts in a billion; put the flat areas on exact values.
+    private static void Settle(float[] mask)
+    {
+        for (int i = 0; i < mask.Length; i++) mask[i] = mask[i] < 1e-4f ? 0f : mask[i] > 0.9999f ? 1f : mask[i];
     }
 
     /// <summary>Box blur of a single-channel image, in place, with clamped edges.</summary>

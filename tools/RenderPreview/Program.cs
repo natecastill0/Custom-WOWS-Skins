@@ -167,6 +167,103 @@ if (args.Length is 3 or 4 && args[0] == "glb")
     return;
 }
 
+if (args.Length is 3 or 4 && args[0] == "ship")
+{
+    // Whole-ship check: every colour texture of a folder that a built-in profile knows becomes a sheet, filled with
+    // generated pattern images and stamps. Writes each sheet and, with a model, the ship seen from three sides.
+    Directory.CreateDirectory(args[2]);
+    var images = new Dictionary<string, PixelBuffer>
+    {
+        ["hull_pattern.png"] = Plaid(512, new Rgb(214, 96, 132), new Rgb(248, 214, 222), new Rgb(120, 40, 80)),
+        ["deck_pattern.png"] = Plaid(384, new Rgb(96, 62, 44), new Rgb(150, 104, 70), new Rgb(60, 36, 28)),
+        ["super_pattern.png"] = Plaid(448, new Rgb(84, 150, 190), new Rgb(232, 240, 244), new Rgb(30, 70, 120)),
+        ["gun_pattern.png"] = Plaid(320, new Rgb(196, 160, 60), new Rgb(240, 226, 170), new Rgb(90, 70, 20)),
+    };
+    var emblem = new PixelBuffer(300, 400);
+    for (int y = 0; y < 400; y++)
+    {
+        for (int x = 0; x < 300; x++)
+        {
+            double dx = x - 149.5, dy = y - 139.5;
+            bool head = dx * dx + dy * dy < 90 * 90, body = y > 230 && Math.Abs(dx) < 110 - (y - 230) * 0.2, eye = Math.Abs(Math.Abs(dx) - 35) < 12 && Math.Abs(dy + 10) < 12;
+            var c = eye ? new Rgb(20, 20, 30) : head ? new Rgb(250, 214, 180) : body ? new Rgb(40, 60, 160) : new Rgb(255, 255, 255);
+            int o = (y * 300 + x) * 4;
+            emblem.Data[o] = c.B; emblem.Data[o + 1] = c.G; emblem.Data[o + 2] = c.R; emblem.Data[o + 3] = 255;
+        }
+    }
+    var cut = Stamps.Cutout(emblem, true);
+
+    var recipe = new SkinRecipe { Name = "Whole ship" };
+    var sources = new List<(SheetProfile Sheet, PixelBuffer Texture)>();
+    foreach (string file in Directory.GetFiles(args[1]).OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+    {
+        if (SkinFiles.Classify(file) != SkinFileKind.Texture || GameTextureSet.LargestSibling(file) != file) continue;
+        if (ShipProfiles.ForTexture(file) is not { } known) continue;
+        var sheet = known.Ship.CreateSheet(recipe, known.Sheet, file);
+        if (known.Sheet.StampFile is not null) sheet.Stamps = known.Sheet.Stamps.Select(p => p.ToStamp(known.Sheet.StampFile)).ToArray();
+        if (sources.Count == 0)
+        {
+            recipe.SetSheet(0, sheet);
+            recipe.Saturation = known.Ship.Saturation; recipe.Gamma = known.Ship.Gamma; recipe.Contrast = known.Ship.Contrast;
+        }
+        else
+        {
+            recipe.AddSheet(sheet);
+        }
+        sources.Add((known.Sheet, Dds.Decode(File.ReadAllBytes(file))));
+    }
+    // Give each slot its image, by the name of the slot.
+    recipe.Images = recipe.Images.Select(slot =>
+        slot with { Path = images.Keys.First(name => SkinFiles.PatternSlot([slot], name) == 0) }).ToArray();
+    foreach (var (label, colour) in ShipProfiles.Lepanto.MatchColors(recipe, path => images[path]))
+        Console.WriteLine($"colour from the patterns for {label}: {colour}");
+    Console.WriteLine($"{recipe.SheetCount} sheets, {recipe.Images.Length} pattern images; saved file is {recipe.ToJson().Length} characters");
+
+    var rendered = new Dictionary<string, PixelBuffer>();
+    for (int i = 0; i < sources.Count; i++)
+    {
+        var (sheet, texture) = sources[i];
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var result = SkinRenderer.Render(recipe.ForSheet(i), texture.Width, texture.Height, texture, 2, stampImage: _ => cut, fillImage: path => images.GetValueOrDefault(path));
+        long full = clock.ElapsedMilliseconds;
+        clock.Restart();
+        int half = Math.Max(4, texture.Width / 4);
+        SkinRenderer.Render(recipe.ForSheet(i), half, half * texture.Height / texture.Width, texture, 1, stampImage: _ => cut, fillImage: path => images.GetValueOrDefault(path));
+        Console.WriteLine($"{sheet.Label}: {texture.Width} x {texture.Height}, {full} ms at full size, {clock.ElapsedMilliseconds} ms at a quarter");
+        rendered[sheet.Stem] = result;
+        int side = Math.Min(1536, texture.Width);
+        File.WriteAllBytes(Path.Combine(args[2], $"sheet-{i}-{sheet.Stem}.png"), Png.Encode(result.Resize(side, side * texture.Height / texture.Width)));
+    }
+
+    if (args.Length == 4)
+    {
+        var ship = GltfLoader.Load(args[3], bytes =>
+        {
+            try
+            {
+                var decoded = Png.Decode(bytes);
+                int longest = Math.Max(decoded.Width, decoded.Height);
+                return longest <= 1024 ? decoded : decoded.Resize(decoded.Width * 1024 / longest, decoded.Height * 1024 / longest);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or NotSupportedException) { return null; }
+        });
+        var skins = new Dictionary<string, PixelBuffer>();
+        var keys = ship.Materials.Select(m => m.TextureKey).Distinct().ToList();
+        foreach (var (stem, sheet) in rendered)
+        {
+            if (ModelCatalog.TextureKey(keys, stem + ".dds") is { } key)
+                skins[key] = sheet.Width <= 2048 ? sheet : sheet.Resize(2048, 2048 * sheet.Height / sheet.Width);
+        }
+        Console.WriteLine($"model textures that take a sheet: {string.Join(", ", skins.Keys)}");
+        var plain = new SkinRecipe();
+        var none = new PixelBuffer(4, 4);
+        File.WriteAllBytes(Path.Combine(args[2], "ship-quarter.png"), Png.Encode(Rasterize(ship, none, plain, 1800, 800, 35, 18, skins: skins)));
+        File.WriteAllBytes(Path.Combine(args[2], "ship-side.png"), Png.Encode(Rasterize(ship, none, plain, 1800, 520, 90, 2, skins: skins)));
+        File.WriteAllBytes(Path.Combine(args[2], "ship-top.png"), Png.Encode(Rasterize(ship, none, plain, 1800, 700, 60, 62, skins: skins)));
+    }
+    return;
+}
+
 string outDir = args.Length > 0 ? args[0] : "preview-out";
 Directory.CreateDirectory(outDir);
 
@@ -194,8 +291,27 @@ foreach (var hull in Enum.GetValues<HullClass>())
     index++;
 }
 
+// A tiling test pattern: a ground colour with light bands and thin dark lines in both directions.
+static PixelBuffer Plaid(int size, Rgb ground, Rgb light, Rgb line)
+{
+    var image = new PixelBuffer(size, size);
+    for (int y = 0; y < size; y++)
+    {
+        for (int x = 0; x < size; x++)
+        {
+            double u = (double)x / size, v = (double)y / size;
+            bool bandX = u * 4 % 1 < 0.35, bandY = v * 4 % 1 < 0.35;
+            bool lineX = Math.Abs(u * 4 % 1 - 0.7) < 0.03, lineY = Math.Abs(v * 4 % 1 - 0.7) < 0.03;
+            var c = lineX || lineY ? line : bandX && bandY ? light : bandX || bandY ? new Rgb((byte)((ground.R + light.R) / 2), (byte)((ground.G + light.G) / 2), (byte)((ground.B + light.B) / 2)) : ground;
+            int o = (y * size + x) * 4;
+            image.Data[o] = c.B; image.Data[o + 1] = c.G; image.Data[o + 2] = c.R; image.Data[o + 3] = 255;
+        }
+    }
+    return image;
+}
+
 static PixelBuffer Rasterize(ShipModel model, PixelBuffer camo, SkinRecipe recipe, int width, int height, double yawDeg, double pitchDeg,
-    string? skinKey = null)
+    string? skinKey = null, IReadOnlyDictionary<string, PixelBuffer>? skins = null)
 {
     var image = new PixelBuffer(width, height);
     for (int i = 0; i < image.Data.Length; i += 4) { image.Data[i] = 58; image.Data[i + 1] = 44; image.Data[i + 2] = 34; image.Data[i + 3] = 255; }
@@ -221,7 +337,9 @@ static PixelBuffer Rasterize(ShipModel model, PixelBuffer camo, SkinRecipe recip
     foreach (var part in model.Parts)
     {
         if (part.Material is { Blend: true }) continue;
-        var own = part.Kind == SurfaceKind.Textured ? (part.Material!.TextureKey == skinKey ? camo : part.Material.BaseColor) : null;
+        var own = part.Kind != SurfaceKind.Textured ? null
+            : skins is not null && skins.TryGetValue(part.Material!.TextureKey, out var sheet) ? sheet
+            : part.Material!.TextureKey == skinKey ? camo : part.Material.BaseColor;
         for (int t = 0; t < part.Indices.Count; t += 3)
         {
             int ia = part.Indices[t], ib = part.Indices[t + 1], ic = part.Indices[t + 2];

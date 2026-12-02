@@ -1234,3 +1234,591 @@ public class ModelCatalogTests : IDisposable
         Assert.Null(ModelCatalog.Match([], "ISB007_Lepanto_1945_a.dds"));
     }
 }
+
+public class SheetTests
+{
+    private static SkinRecipe TwoSheets()
+    {
+        var recipe = new SkinRecipe
+        {
+            Name = "Whole ship", BaseTexturePath = "hull_a.dd0", TargetPath = "content/hull_a.dds", RegionMask = true,
+            Regions = [new(new Rgb(10, 20, 30), true, 0.5)],
+            Stamps = [new SkinStamp("a.png", 0.25, 0.75, Name: "bow")],
+        };
+        int index = recipe.AddSheet(new SkinSheet
+        {
+            BaseTexturePath = "deck_a.dd0", TargetPath = "content/deck_a.dds", ImageScale = 2,
+            Regions = [new(new Rgb(200, 0, 0), true, 0.2, FillKind.Color, Tint: new Rgb(1, 2, 3))],
+        });
+        Assert.Equal(1, index);
+        return recipe;
+    }
+
+    [Fact]
+    public void A_new_recipe_has_one_sheet()
+    {
+        var recipe = new SkinRecipe { BaseTexturePath = "hull_a.dd0" };
+        Assert.Equal(1, recipe.SheetCount);
+        Assert.Empty(recipe.Sheets);
+        Assert.Equal("hull_a.dd0", recipe.SheetAt(0).BaseTexturePath);
+        Assert.DoesNotContain("\"Sheets\": [\n    {", recipe.ToJson());
+    }
+
+    [Fact]
+    public void Selecting_a_sheet_swaps_the_sheet_values_and_keeps_the_shared_ones()
+    {
+        var recipe = TwoSheets();
+        recipe.Saturation = 1.3;
+        Assert.Equal(2, recipe.SheetCount);
+        Assert.Equal("hull_a.dd0", recipe.BaseTexturePath);
+
+        recipe.SelectSheet(1);
+        Assert.Equal(1, recipe.ActiveSheet);
+        Assert.Equal("deck_a.dd0", recipe.BaseTexturePath);
+        Assert.Equal("content/deck_a.dds", recipe.TargetPath);
+        Assert.Equal(2, recipe.ImageScale);
+        Assert.Empty(recipe.Stamps);
+        Assert.Equal(FillKind.Color, recipe.Regions[0].Fill);
+        Assert.Equal(1.3, recipe.Saturation);
+
+        // Edits go to the active sheet only.
+        recipe.Stamps = [new SkinStamp("b.png")];
+        recipe.SelectSheet(0);
+        Assert.Equal("a.png", recipe.Stamps[0].ImagePath);
+        Assert.Equal("bow", recipe.Stamps[0].Name);
+        Assert.Equal("b.png", recipe.SheetAt(1).Stamps[0].ImagePath);
+        Assert.Equal(1, recipe.ImageScale);
+    }
+
+    [Fact]
+    public void Sheets_survive_saving_and_loading()
+    {
+        var recipe = TwoSheets();
+        recipe.SelectSheet(1);
+        recipe.RegionMask = true;
+        var loaded = SkinRecipe.FromJson(recipe.ToJson());
+        Assert.Equal(2, loaded.SheetCount);
+        Assert.Equal(1, loaded.ActiveSheet);
+        Assert.Equal("deck_a.dd0", loaded.BaseTexturePath);
+        Assert.True(loaded.RegionMask);
+        Assert.Equal(new Rgb(1, 2, 3), loaded.Regions[0].Tint);
+        loaded.SelectSheet(0);
+        Assert.Equal("hull_a.dd0", loaded.BaseTexturePath);
+        Assert.Equal("bow", loaded.Stamps[0].Name);
+
+        var copy = new SkinRecipe();
+        copy.CopyFrom(recipe);
+        Assert.Equal(2, copy.SheetCount);
+        Assert.Equal("deck_a.dd0", copy.BaseTexturePath);
+        copy.SelectSheet(0);
+        Assert.Equal("hull_a.dd0", copy.BaseTexturePath);
+    }
+
+    [Fact]
+    public void A_file_saved_before_sheets_existed_loads_as_one_sheet()
+    {
+        const string json = """
+            { "Name": "Old", "BaseTexturePath": "hull_a.dd0", "RegionMask": true,
+              "Regions": [ { "Color": "#7389A0", "Paint": true, "Share": 0.6 } ],
+              "Stamps": [ { "ImagePath": "a.png", "X": 0.3, "Y": 0.4, "Size": 0.1 } ] }
+            """;
+        var recipe = SkinRecipe.FromJson(json);
+        Assert.Equal(1, recipe.SheetCount);
+        Assert.Equal("hull_a.dd0", recipe.BaseTexturePath);
+        Assert.Equal(FillKind.Pattern, recipe.Regions[0].Fill);
+        Assert.Null(recipe.Stamps[0].Name);
+        Assert.Equal(1, recipe.ImageScale);
+        Assert.Empty(recipe.Images);
+    }
+
+    [Fact]
+    public void ForSheet_gives_a_copy_with_that_sheet_active()
+    {
+        var recipe = TwoSheets();
+        var deck = recipe.ForSheet(1);
+        Assert.Equal("deck_a.dd0", deck.BaseTexturePath);
+        Assert.Equal("hull_a.dd0", recipe.BaseTexturePath);
+        Assert.Equal(0, recipe.ActiveSheet);
+        Assert.Equal("hull_a.dd0", recipe.ForSheet(0).BaseTexturePath);
+    }
+
+    [Fact]
+    public void Removing_sheets_ends_with_one_empty_sheet()
+    {
+        var recipe = TwoSheets();
+        recipe.RemoveSheet(0);
+        Assert.Equal(1, recipe.SheetCount);
+        Assert.Equal(0, recipe.ActiveSheet);
+        Assert.Equal("deck_a.dd0", recipe.BaseTexturePath);
+        recipe.RemoveSheet(0);
+        Assert.Equal(1, recipe.SheetCount);
+        Assert.Null(recipe.BaseTexturePath);
+        Assert.Empty(recipe.Regions);
+
+        var other = TwoSheets();
+        other.AddSheet(new SkinSheet { BaseTexturePath = "gun_a.dd0" });
+        other.SelectSheet(2);
+        other.RemoveSheet(0);
+        Assert.Equal(2, other.SheetCount);
+        Assert.Equal(1, other.ActiveSheet);
+        Assert.Equal("gun_a.dd0", other.BaseTexturePath);
+    }
+}
+
+public class FillTests
+{
+    private static readonly Rgb Blue = new(30, 60, 200), Grey = new(120, 120, 120), Dark = new(20, 20, 20);
+
+    private static void Rect(PixelBuffer image, int x0, int x1, Rgb color)
+    {
+        for (int y = 0; y < image.Height; y++)
+        {
+            for (int x = x0; x < x1; x++)
+            {
+                int o = (y * image.Width + x) * 4;
+                image.Data[o] = color.B; image.Data[o + 1] = color.G; image.Data[o + 2] = color.R; image.Data[o + 3] = 255;
+            }
+        }
+    }
+
+    private static Rgb At(PixelBuffer image, int x, int y)
+    {
+        int o = (y * image.Width + x) * 4;
+        return new Rgb(image.Data[o + 2], image.Data[o + 1], image.Data[o]);
+    }
+
+    /// <summary>Blue on the left third, grey in the middle, dark on the right.</summary>
+    private static PixelBuffer Source()
+    {
+        var texture = new PixelBuffer(384, 96);
+        Rect(texture, 0, 128, Blue);
+        Rect(texture, 128, 256, Grey);
+        Rect(texture, 256, 384, Dark);
+        return texture;
+    }
+
+    private static SkinRecipe Recipe(params PaintRegion[] regions) => new()
+    {
+        Blend = BlendMode.Tint, Fade = 0, Rust = 0, Grime = 0, Plating = 0, RegionMask = true, Regions = regions,
+        Pattern = PatternKind.Solid, Color1 = new Rgb(250, 250, 250),
+    };
+
+    [Fact]
+    public void A_colour_fill_paints_its_area_and_leaves_the_others()
+    {
+        var recipe = Recipe(
+            new PaintRegion(Blue, true, 0.33, FillKind.Color, Tint: new Rgb(200, 40, 40)),
+            new PaintRegion(Grey, false, 0.33),
+            new PaintRegion(Dark, false, 0.33));
+        var result = SkinRenderer.Render(recipe, 384, 96, Source(), 1);
+        Assert.Equal(new Rgb(200, 40, 40), At(result, 60, 48));
+        Assert.Equal(Grey, At(result, 190, 48));
+        Assert.Equal(Dark, At(result, 320, 48));
+    }
+
+    [Fact]
+    public void A_colour_fill_keeps_the_shading_of_the_source()
+    {
+        var texture = Source();
+        // A darker band inside the blue area.
+        for (int y = 40; y < 56; y++)
+            for (int x = 0; x < 128; x++) { int o = (y * 384 + x) * 4; texture.Data[o] = 150; texture.Data[o + 1] = 45; texture.Data[o + 2] = 22; }
+        var recipe = Recipe(new PaintRegion(Blue, true, 0.33, FillKind.Color, Tint: new Rgb(200, 40, 40)), new PaintRegion(Grey, false), new PaintRegion(Dark, false));
+        var result = SkinRenderer.Render(recipe, 384, 96, texture, 1);
+        Assert.True(At(result, 60, 48).R < At(result, 60, 12).R - 20);
+    }
+
+    [Fact]
+    public void An_image_fill_tiles_the_pattern_image_at_its_scale()
+    {
+        // 64 pixels wide: left half green, right half yellow. At scale 1 on a 384-pixel render the tile is 6 pixels.
+        var image = new PixelBuffer(64, 64);
+        Rect(image, 0, 32, new Rgb(0, 160, 0));
+        Rect(image, 32, 64, new Rgb(220, 220, 0));
+        var recipe = Recipe(new PaintRegion(Blue, false), new PaintRegion(Grey, true, 0.33, FillKind.Image, Image: 0), new PaintRegion(Dark, false));
+        recipe.Images = [new PatternImage("tile.png", Scale: 1)];
+        int asked = 0;
+        var result = SkinRenderer.Render(recipe, 384, 96, Source(), 1, fillImage: path => { asked++; return path == "tile.png" ? image : null; });
+        Assert.Equal(1, asked);
+        Assert.Equal(Blue, At(result, 60, 48));
+        Assert.Equal(Dark, At(result, 320, 48));
+        var a = At(result, 180, 48);
+        Assert.Equal(new Rgb(0, 160, 0), a);
+        Assert.Equal(new Rgb(220, 220, 0), At(result, 184, 48));
+        Assert.Equal(a, At(result, 186, 48));
+
+        // Twice the size on this sheet: the tile is 12 pixels.
+        recipe.ImageScale = 2;
+        result = SkinRenderer.Render(recipe, 384, 96, Source(), 1, fillImage: _ => image);
+        Assert.Equal(At(result, 180, 48), At(result, 192, 48));
+        Assert.NotEqual(At(result, 180, 48), At(result, 186, 48));
+    }
+
+    [Fact]
+    public void An_image_fill_blends_toward_its_mix_colour()
+    {
+        var image = new PixelBuffer(64, 64);
+        Rect(image, 0, 64, new Rgb(0, 100, 0));
+        var recipe = Recipe(new PaintRegion(Blue, false), new PaintRegion(Grey, true, 0.33, FillKind.Image), new PaintRegion(Dark, false));
+        recipe.Images = [new PatternImage("tile.png", 1, 0.5, new Rgb(240, 228, 204))];
+        var result = SkinRenderer.Render(recipe, 384, 96, Source(), 1, fillImage: _ => image);
+        Assert.Equal(new Rgb(120, 164, 102), At(result, 190, 48));
+    }
+
+    [Fact]
+    public void A_missing_pattern_image_leaves_the_area_as_it_is()
+    {
+        var recipe = Recipe(new PaintRegion(Blue, false), new PaintRegion(Grey, true, 0.33, FillKind.Image, Image: 3), new PaintRegion(Dark, false));
+        var result = SkinRenderer.Render(recipe, 384, 96, Source(), 1, fillImage: _ => null);
+        Assert.Equal(Grey, At(result, 190, 48));
+        recipe.Images = [new PatternImage("gone.png")];
+        recipe.Regions = [new PaintRegion(Blue, false), new PaintRegion(Grey, true, 0.33, FillKind.Image), new PaintRegion(Dark, false)];
+        result = SkinRenderer.Render(recipe, 384, 96, Source(), 1, fillImage: _ => null);
+        Assert.Equal(Grey, At(result, 190, 48));
+    }
+
+    [Fact]
+    public void Each_area_takes_its_own_fill_next_to_the_generated_pattern()
+    {
+        var image = new PixelBuffer(64, 64);
+        Rect(image, 0, 64, new Rgb(0, 160, 0));
+        var recipe = Recipe(
+            new PaintRegion(Blue, true, 0.33),
+            new PaintRegion(Grey, true, 0.33, FillKind.Image),
+            new PaintRegion(Dark, true, 0.33, FillKind.Color, Tint: new Rgb(90, 20, 34)));
+        recipe.Images = [new PatternImage("tile.png", 1)];
+        var result = SkinRenderer.Render(recipe, 384, 96, Source(), 1, fillImage: _ => image);
+        // The generated pattern is a solid near-white on the blue area.
+        var paint = At(result, 60, 48);
+        Assert.True(paint.R > 230 && paint.G > 230 && paint.B > 230, paint.ToString());
+        Assert.Equal(new Rgb(0, 160, 0), At(result, 190, 48));
+        Assert.Equal(new Rgb(90, 20, 34), At(result, 320, 48));
+    }
+}
+
+public class AreaTests
+{
+    private static readonly Rgb Grey = new(120, 120, 120), Red = new(170, 40, 40), White = new(200, 200, 200), Wood = new(105, 85, 65);
+
+    private static PixelBuffer Filled(int width, int height, Rgb color)
+    {
+        var image = new PixelBuffer(width, height);
+        Rect(image, 0, 0, width, height, color);
+        return image;
+    }
+
+    private static void Rect(PixelBuffer image, int x0, int y0, int x1, int y1, Rgb color)
+    {
+        for (int y = y0; y < y1; y++)
+        {
+            for (int x = x0; x < x1; x++)
+            {
+                int o = (y * image.Width + x) * 4;
+                image.Data[o] = color.B; image.Data[o + 1] = color.G; image.Data[o + 2] = color.R; image.Data[o + 3] = 255;
+            }
+        }
+    }
+
+    private static Rgb At(PixelBuffer image, int x, int y)
+    {
+        int o = (y * image.Width + x) * 4;
+        return new Rgb(image.Data[o + 2], image.Data[o + 1], image.Data[o]);
+    }
+
+    private static readonly PaintArea Square = new() { Name = "Deck", Points = [0.25, 0.25, 0.75, 0.25, 0.75, 0.75, 0.25, 0.75], Fill = FillKind.Color, Tint = new Rgb(10, 200, 10) };
+
+    [Fact]
+    public void An_outline_knows_what_is_inside()
+    {
+        Assert.True(Square.Contains(0.5, 0.5));
+        Assert.False(Square.Contains(0.1, 0.5));
+        Assert.False(Square.Contains(0.5, 0.9));
+        var mask = PaintRegions.PolygonMask(Square.Points, 200, 100);
+        Assert.Equal(1f, mask[50 * 200 + 100]);
+        Assert.Equal(0f, mask[50 * 200 + 20]);
+        Assert.Equal(0f, mask[10 * 200 + 100]);
+        var clip = PaintRegions.AreaClip(Square, 200, 100);
+        Assert.Equal(1, clip.Coverage(0.5, 0.5), 3);
+        Assert.Equal(0, clip.Coverage(0.1, 0.5), 3);
+    }
+
+    [Fact]
+    public void An_outlined_area_is_filled_whatever_its_colours_are()
+    {
+        var texture = Filled(200, 100, Grey);
+        Rect(texture, 90, 40, 110, 60, Wood);
+        var recipe = new SkinRecipe { Opacity = 0, Areas = [Square] };
+        var result = SkinRenderer.Render(recipe, 200, 100, texture, 1);
+        Assert.Equal(Grey, At(result, 20, 50));
+        // The fill follows the shading of the source: the grey is a little above the mean of the area, the patch below.
+        var filled = At(result, 70, 50);
+        Assert.InRange(filled.G, 196, 210);
+        Assert.InRange(filled.R, 8, 12);
+        Assert.True(At(result, 100, 50).G < 190);
+
+        recipe.Areas = [Square with { Paint = false }];
+        Assert.Equal(Wood, At(SkinRenderer.Render(recipe, 200, 100, texture, 1), 100, 50));
+    }
+
+    [Fact]
+    public void A_stamp_stays_inside_the_outlined_area_without_a_model()
+    {
+        var texture = Filled(200, 100, Grey);
+        var stamp = Filled(40, 40, new Rgb(0, 0, 250));
+        var recipe = new SkinRecipe
+        {
+            Opacity = 0, Areas = [Square with { Paint = false }],
+            Stamps = [new SkinStamp("s", 0.3, 0.5, 0.4)],
+        };
+        var result = SkinRenderer.Render(recipe, 200, 100, texture, 1, stampImage: _ => stamp);
+        Assert.Equal(new Rgb(0, 0, 250), At(result, 62, 50));
+        Assert.Equal(Grey, At(result, 44, 50));
+
+        recipe.Stamps = [recipe.Stamps[0] with { AcrossParts = true }];
+        Assert.Equal(new Rgb(0, 0, 250), At(SkinRenderer.Render(recipe, 200, 100, texture, 1, stampImage: _ => stamp), 44, 50));
+    }
+
+    [Fact]
+    public void Marking_stripes_are_covered_and_a_striped_area_shows_no_ghost_of_them()
+    {
+        // Red and white stripes across the middle of a grey sheet, 4096 pixels wide so the radii are as in the game.
+        var texture = Filled(512, 256, Grey);
+        for (int x = 128; x < 384; x += 32)
+        {
+            Rect(texture, x, 64, x + 16, 192, Red);
+            Rect(texture, x + 16, 64, x + 32, 192, White);
+        }
+        var tile = Filled(8, 8, new Rgb(20, 90, 160));
+        var recipe = new SkinRecipe
+        {
+            Opacity = 0, CoverStripes = true, StripeImage = 0, Images = [new PatternImage("deck.png", 1)],
+            Regions = [new(Grey, false), new(Red, false), new(White, false)],
+        };
+        var mask = PaintRegions.StripeMask(texture, recipe.Regions);
+        Assert.Equal(1f, mask[128 * 512 + 200]);
+        Assert.Equal(1f, mask[128 * 512 + 216]);
+        Assert.Equal(0f, mask[128 * 512 + 40]);
+        Assert.Equal(0f, mask[20 * 512 + 200]);
+
+        var result = SkinRenderer.Render(recipe, 512, 256, texture, 1, fillImage: _ => tile);
+        Assert.Equal(new Rgb(20, 90, 160), At(result, 200, 128));
+        Assert.Equal(new Rgb(20, 90, 160), At(result, 216, 128));
+        Assert.Equal(Grey, At(result, 40, 128));
+
+        // Without the stripe image nothing is covered.
+        Assert.Equal(Red, At(SkinRenderer.Render(recipe, 512, 256, texture, 1, fillImage: _ => null), 200, 128));
+        recipe.CoverStripes = false;
+        Assert.Equal(Red, At(SkinRenderer.Render(recipe, 512, 256, texture, 1, fillImage: _ => tile), 200, 128));
+    }
+
+    [Fact]
+    public void White_far_from_red_is_not_a_stripe()
+    {
+        var texture = Filled(512, 256, Grey);
+        Rect(texture, 40, 40, 80, 80, White);
+        var mask = PaintRegions.StripeMask(texture, []);
+        Assert.Equal(0f, mask[60 * 512 + 60]);
+    }
+}
+
+public class ShipProfileTests
+{
+    [Fact]
+    public void A_texture_name_finds_its_profile()
+    {
+        var hull = ShipProfiles.ForTexture(Path.Combine("x", "ISB007_Lepanto_1945_a.dd0"));
+        Assert.NotNull(hull);
+        Assert.Equal("Lepanto", hull.Value.Ship.Name);
+        Assert.Equal("Hull", hull.Value.Sheet.Label);
+        Assert.Equal("Main guns", ShipProfiles.ForTexture("igm068_381mm_50_quad_otto_a.DDS")!.Value.Sheet.Label);
+        // A second download of the same file.
+        Assert.Equal("Superstructure and decks", ShipProfiles.ForTexture("ISB007_Lepanto_1945_DeckHouse_a_1.dd0")!.Value.Sheet.Label);
+        Assert.Null(ShipProfiles.ForTexture("ISB007_Lepanto_1945_n.dd0"));
+        Assert.Null(ShipProfiles.ForTexture("ASB001_Other_a.dd0"));
+        Assert.Null(ShipProfiles.ForTexture(null));
+    }
+
+    [Fact]
+    public void A_sheet_of_the_profile_points_its_fills_at_the_pattern_images_of_the_recipe()
+    {
+        var recipe = new SkinRecipe { Images = [new PatternImage("mine.png", 1, Name: null)] };
+        var (ship, profile) = ShipProfiles.ForTexture("ISB007_Lepanto_1945_DeckHouse_a.dd0")!.Value;
+        var sheet = ship.CreateSheet(recipe, profile, Path.Combine("content", "gameplay", "italy", "ship", "battleship", "textures", "ISB007_Lepanto_1945_DeckHouse_a.dd0"));
+        Assert.Equal(5, recipe.Images.Length);
+        Assert.Equal("mine.png", recipe.Images[0].Path);
+        Assert.Equal(["Hull pattern", "Deck pattern", "Superstructure pattern", "Gun pattern"], recipe.Images.Skip(1).Select(i => i.Name));
+        Assert.Equal(0.45, recipe.Images[3].Mix);
+        Assert.True(sheet.RegionMask);
+        Assert.Equal("content/gameplay/italy/ship/battleship/textures/ISB007_Lepanto_1945_DeckHouse_a.dds", sheet.TargetPath);
+        // Walls take the superstructure pattern, the decks the deck pattern: slots 3 and 2 of this recipe.
+        Assert.All(sheet.Regions.Where(r => r.Label == "Walls"), r => Assert.Equal((FillKind.Image, 3), (r.Fill, r.Image)));
+        Assert.All(sheet.Areas, a => Assert.Equal(2, a.Image));
+        Assert.Equal(2, sheet.StripeImage);
+        Assert.True(sheet.CoverStripes);
+        Assert.True(sheet.Areas[0].Striped);
+        Assert.True(sheet.Areas[0].Contains(1750 / 4096.0, 2130 / 4096.0));
+
+        // A second sheet reuses the slots.
+        ship.CreateSheet(recipe, ship.Sheets[0], "ISB007_Lepanto_1945_a.dd0");
+        Assert.Equal(5, recipe.Images.Length);
+    }
+
+    [Fact]
+    public void The_default_placements_are_those_of_the_original_tool()
+    {
+        var hull = ShipProfiles.Lepanto.Sheets[0];
+        Assert.Equal("character", hull.StampFile);
+        Assert.Equal(6, hull.Stamps.Length);
+        var first = hull.Stamps[0].ToStamp("c.png");
+        Assert.Equal((1200 / 4096.0, 3799 / 4096.0, 290 / 4096.0, false, 0.0), (first.X, first.Y, first.Size, first.Flip, first.Rotation));
+        Assert.Equal("Port bow", first.Name);
+        Assert.True(hull.Stamps[2].Flip);
+        var deck = ShipProfiles.Lepanto.Sheets[1].Stamps.Single().ToStamp("d.png");
+        Assert.Equal((1750 / 4096.0, 2130 / 4096.0, 640 / 4096.0, true, 180.0), (deck.X, deck.Y, deck.Size, deck.Flip, deck.Rotation));
+        // Presets: midships strips sit further aft, at 88% of the strip height.
+        var mid = hull.Presets.Single(p => p.Name == "Port midships");
+        Assert.Equal(2600 / 4096.0, mid.X);
+        Assert.Equal((2520 + 2739) / 2.0 / 4096, mid.Y, 9);
+        Assert.Equal((2739 - 2520) * 0.88 / 4096, mid.Size, 9);
+        Assert.Equal(4, ShipProfiles.Lepanto.Sheets[1].Presets.Length);
+    }
+
+    [Fact]
+    public void Colours_are_taken_from_the_pattern_images()
+    {
+        // Mostly pink with a dark plum part: the accent is the pink, the darkest the plum.
+        var hull = new PixelBuffer(48, 48);
+        for (int i = 0; i < 48 * 48; i++)
+        {
+            bool dark = i % 48 < 12;
+            hull.Data[i * 4] = (byte)(dark ? 60 : 150); hull.Data[i * 4 + 1] = (byte)(dark ? 30 : 90); hull.Data[i * 4 + 2] = (byte)(dark ? 70 : 230); hull.Data[i * 4 + 3] = 255;
+        }
+        var palette = PatternColors.Palette(hull);
+        Assert.Equal(1, palette.Sum(c => c.Share), 6);
+        Assert.Equal(new Rgb(230, 90, 150), PatternColors.Accent(palette));
+        Assert.Equal(new Rgb(70, 30, 60), PatternColors.Darkest(palette));
+        Assert.Equal(40, 0.299 * PatternColors.FitLuma(new Rgb(70, 30, 60), 40).R + 0.587 * PatternColors.FitLuma(new Rgb(70, 30, 60), 40).G + 0.114 * PatternColors.FitLuma(new Rgb(70, 30, 60), 40).B, 0);
+        Assert.Equal(2, PatternColors.Swatches([hull, hull]).Count);
+
+        var recipe = new SkinRecipe();
+        ShipProfiles.Lepanto.EnsureImages(recipe);
+        recipe.Images = recipe.Images.Select((image, i) => i == 0 ? image with { Path = "hull.png" } : image).ToArray();
+        var colours = ShipProfiles.Lepanto.MatchColors(recipe, path => path == "hull.png" ? hull : null);
+        Assert.Equal(3, colours.Count);
+        Assert.Equal(PatternColors.FitLuma(new Rgb(230, 90, 150), 45), colours["Waterline band"]);
+        Assert.Equal(PatternColors.FitLuma(new Rgb(70, 30, 60), 40), colours["Dark patches"]);
+        // No superstructure pattern: its dark areas fall back to the hull pattern.
+        Assert.Equal(colours["Dark patches"], colours["Dark areas"]);
+        Assert.Empty(ShipProfiles.Lepanto.MatchColors(recipe, _ => null));
+    }
+}
+
+public class SkinFilesTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "wos-files-" + Guid.NewGuid().ToString("N"));
+
+    public SkinFilesTests() => Directory.CreateDirectory(_root);
+
+    public void Dispose() => Directory.Delete(_root, true);
+
+    [Theory]
+    [InlineData("ISB007_Lepanto_1945_a.dd0", SkinFileKind.Texture)]
+    [InlineData("ISB007_Lepanto_1945_a_1.dd0", SkinFileKind.Texture)]
+    [InlineData("IGS014_152mm55_barrels_3_M1936_a.DDS", SkinFileKind.Texture)]
+    [InlineData("ISB007_Lepanto_1945_n.dd0", SkinFileKind.OtherMap)]
+    [InlineData("ISB007_Lepanto_1945_DeckHouse_mg.dds", SkinFileKind.OtherMap)]
+    [InlineData("IGM068_381mm_50_quad_OTTO_ao.dds", SkinFileKind.OtherMap)]
+    [InlineData("Lepanto.glb", SkinFileKind.Model)]
+    [InlineData("hull.obj", SkinFileKind.Model)]
+    [InlineData("hull_pattern.png", SkinFileKind.Pattern)]
+    [InlineData("Deck_Pattern (2).JPG", SkinFileKind.Pattern)]
+    [InlineData("character.png", SkinFileKind.Stamp)]
+    [InlineData("emblem.jpeg", SkinFileKind.Stamp)]
+    [InlineData("originals.zip", SkinFileKind.Archive)]
+    [InlineData("My skin.wosskin", SkinFileKind.Skin)]
+    [InlineData("notes.txt", SkinFileKind.Unknown)]
+    [InlineData("ISB007_Lepanto_1945_DeckHouse.mfm", SkinFileKind.Unknown)]
+    public void Files_are_sorted_by_name(string name, SkinFileKind kind) => Assert.Equal(kind, SkinFiles.Classify(Path.Combine("some folder", name)));
+
+    [Fact]
+    public void Browser_suffixes_are_dropped()
+    {
+        Assert.Equal("hull_pattern.png", SkinFiles.Normalize("hull_pattern (3).png"));
+        Assert.Equal("ISB007_Lepanto_1945_a.dd0", SkinFiles.Normalize("ISB007_Lepanto_1945_a_2.dd0"));
+        Assert.Equal("a (1) b.png", SkinFiles.Normalize("a (1) b.png"));
+    }
+
+    [Fact]
+    public void A_pattern_file_goes_to_the_slot_its_name_says()
+    {
+        var recipe = new SkinRecipe();
+        ShipProfiles.Lepanto.EnsureImages(recipe);
+        Assert.Equal(0, SkinFiles.PatternSlot(recipe.Images, "hull_pattern.png"));
+        Assert.Equal(1, SkinFiles.PatternSlot(recipe.Images, "Deck_Pattern (1).png"));
+        Assert.Equal(2, SkinFiles.PatternSlot(recipe.Images, "super_pattern_v2.jpg"));
+        Assert.Equal(3, SkinFiles.PatternSlot(recipe.Images, "gun-pattern.png"));
+        Assert.Equal(-1, SkinFiles.PatternSlot(recipe.Images, "floral_pattern.png"));
+        Assert.Equal(-1, SkinFiles.PatternSlot(recipe.Images, "pattern.png"));
+        Assert.Equal("floral", SkinFiles.PatternRole("floral_pattern.png"));
+    }
+
+    [Fact]
+    public void A_coloured_test_grid_is_told_from_ship_paint()
+    {
+        var grid = new PixelBuffer(256, 256);
+        var paint = new PixelBuffer(256, 256);
+        for (int i = 0; i < 256 * 256; i++)
+        {
+            int x = i % 256, y = i / 256;
+            grid.Data[i * 4] = (byte)((x / 32) % 2 * 255); grid.Data[i * 4 + 1] = (byte)((y / 32) % 2 * 255); grid.Data[i * 4 + 2] = (byte)(((x + y) / 32) % 2 * 255); grid.Data[i * 4 + 3] = 255;
+            paint.Data[i * 4] = 148; paint.Data[i * 4 + 1] = 136; paint.Data[i * 4 + 2] = 112; paint.Data[i * 4 + 3] = 255;
+        }
+        Assert.True(SkinFiles.LooksLikeTestGrid(grid));
+        Assert.False(SkinFiles.LooksLikeTestGrid(paint));
+    }
+
+    [Fact]
+    public void A_zip_gives_its_usable_files_and_prefers_copies_outside_res_mods()
+    {
+        string zipPath = Path.Combine(_root, "pack.zip");
+        using (var zip = System.IO.Compression.ZipFile.Open(zipPath, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            void Add(string name, string text)
+            {
+                using var writer = new StreamWriter(zip.CreateEntry(name).Open());
+                writer.Write(text);
+            }
+
+            Add("bin/123/res_mods/content/ship/ISB007_Lepanto_1945_a.dd0", "modded");
+            Add("unpacked/content/ship/ISB007_Lepanto_1945_a.dd0", "original");
+            Add("unpacked/content/ship/ISB007_Lepanto_1945_n.dd0", "normal map");
+            Add("res_mods/only/IGS034_90mm50_barrels_2_M1939_a.dds", "only copy");
+            Add("__MACOSX/unpacked/._hull_pattern.png", "resource fork");
+            Add("art/hull_pattern (1).png", "pattern");
+            Add("art/character.png", "stamp");
+            Add("../outside/Lepanto.glb", "model");
+            Add("readme.txt", "text");
+            Add("nested/more.zip", "zip");
+        }
+
+        string folder = Path.Combine(_root, "out");
+        var files = SkinFiles.ExtractArchive(zipPath, folder);
+        Assert.Equal(["character.png", "hull_pattern.png", "IGS034_90mm50_barrels_2_M1939_a.dds", "ISB007_Lepanto_1945_a.dd0", "Lepanto.glb"],
+            files.Select(Path.GetFileName).Order(StringComparer.OrdinalIgnoreCase));
+        Assert.All(files, file => Assert.Equal(Path.GetFullPath(folder), Path.GetDirectoryName(file)));
+        Assert.Equal("original", File.ReadAllText(Path.Combine(folder, "ISB007_Lepanto_1945_a.dd0")));
+        Assert.Equal("only copy", File.ReadAllText(Path.Combine(folder, "IGS034_90mm50_barrels_2_M1939_a.dds")));
+        Assert.False(File.Exists(Path.Combine(_root, "outside", "Lepanto.glb")));
+    }
+
+    [Fact]
+    public void A_model_texture_is_found_for_a_texture_file()
+    {
+        string[] keys = ["ISB007_Lepanto_1945_DeckHouse", "ISB007_Lepanto_1945", "IGM068_381mm_50_quad_OTTO_skinned", "IM026_Reels"];
+        Assert.Equal("ISB007_Lepanto_1945", ModelCatalog.TextureKey(keys, Path.Combine("t", "ISB007_Lepanto_1945_a.dd0")));
+        Assert.Equal("ISB007_Lepanto_1945_DeckHouse", ModelCatalog.TextureKey(keys, "isb007_lepanto_1945_deckhouse_a_1.dds"));
+        Assert.Equal("IGM068_381mm_50_quad_OTTO_skinned", ModelCatalog.TextureKey(keys, "IGM068_381mm_50_quad_OTTO_a.dd0"));
+        Assert.Null(ModelCatalog.TextureKey(keys, "IGS014_152mm55_barrels_3_M1936_a.dds"));
+        Assert.Null(ModelCatalog.TextureKey(keys, null));
+    }
+}

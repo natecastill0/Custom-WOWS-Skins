@@ -13,12 +13,158 @@ public static class SkinRenderer
     /// UV islands of the ship model, used to keep stamps on one part. Without it stamps are drawn whole: the colours
     /// of a texture do not tell where a part ends (a striped deck is one part).
     /// </param>
+    /// <param name="fillImage">Returns the pattern image read from a path, or null when it is not loaded.</param>
     public static PixelBuffer Render(SkinRecipe recipe, int width, int height, PixelBuffer? baseTexture = null,
         int samples = 2, CancellationToken ct = default, Func<SkinStamp, PixelBuffer?>? stampImage = null,
-        IslandMap? islands = null)
+        IslandMap? islands = null, Func<string, PixelBuffer?>? fillImage = null)
     {
         samples = Math.Clamp(samples, 1, 4);
         var options = new ParallelOptions { CancellationToken = ct };
+        PixelBuffer? baseTex = baseTexture?.Resize(width, height);
+        bool byRegion = baseTex is not null && recipe.RegionMask && recipe.Regions.Length > 0;
+        PixelBuffer output;
+        if (byRegion && !recipe.Regions.Any(r => r.Paint && r.Fill == FillKind.Pattern))
+        {
+            // No area takes the generated pattern: start from the source texture.
+            output = new PixelBuffer(width, height, (byte[])baseTex!.Data.Clone());
+        }
+        else
+        {
+            output = RenderPattern(recipe, width, height, baseTex, samples, options);
+        }
+        if (baseTex is not null && (byRegion || recipe.Areas.Length > 0 || recipe.CoverStripes))
+            ApplyFills(output, baseTex, recipe, fillImage, options);
+
+        // Stamps, then the grade over the whole texture.
+        if (stampImage is not null)
+        {
+            foreach (var stamp in recipe.Stamps)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (stampImage(stamp) is not { } image) continue;
+                Stamps.Draw(output, image, stamp, stamp.AcrossParts ? null : Clip(stamp));
+            }
+        }
+
+        // A stamp stays on the part of the model under its centre. Without a model, an outlined area does the same.
+        ClipMask? Clip(SkinStamp stamp)
+        {
+            if (islands is not null) return islands.Around(stamp.X, stamp.Y);
+            var area = recipe.Areas.FirstOrDefault(a => a.Contains(stamp.X, stamp.Y));
+            return area is null ? null : PaintRegions.AreaClip(area, width, height);
+        }
+        if (recipe.HasGrade) Grade(output, recipe.Saturation, recipe.Gamma, recipe.Contrast, options);
+        return output;
+    }
+
+    /// <summary>
+    /// Fills the painted colour areas that take a pattern image or a single colour, then the outlined areas, then
+    /// the marking stripes. A fill keeps the detail of the source texture unless it is flat: panel lines and
+    /// shading show through.
+    /// </summary>
+    private static void ApplyFills(PixelBuffer output, PixelBuffer baseTex, SkinRecipe recipe,
+        Func<string, PixelBuffer?>? fillImage, ParallelOptions options)
+    {
+        static int Key(PaintRegion r) => r.Fill == FillKind.Image ? r.Image : (r.Tint.R << 16) | (r.Tint.G << 8) | r.Tint.B;
+
+        var ct = options.CancellationToken;
+        int width = output.Width, height = output.Height;
+        PaintRegions.DetailField? field = null;
+        PaintRegions.DetailField Field() => field ??= PaintRegions.DetailField.Build(baseTex, ct);
+        var tiles = new Dictionary<int, PixelBuffer?>();
+
+        // The pattern image at its size for this render, or null when it is not loaded.
+        PixelBuffer? Tile(int index)
+        {
+            if (tiles.TryGetValue(index, out var ready)) return ready;
+            PixelBuffer? tile = null;
+            if (index >= 0 && index < recipe.Images.Length && fillImage?.Invoke(recipe.Images[index].Path) is { } image)
+            {
+                var spec = recipe.Images[index];
+                // Scale 1 puts one image pixel on one pixel of a 4096-pixel texture.
+                double k = Math.Clamp(spec.Scale, 0.02, 8) * recipe.ImageScale * Math.Max(width, height) / 4096.0;
+                int tw = Math.Clamp((int)Math.Round(image.Width * k), 2, 4096);
+                int th = Math.Clamp((int)Math.Round(image.Height * (double)tw / image.Width), 2, 4096);
+                tile = image.Resize(tw, th);
+                double mix = Math.Clamp(spec.Mix, 0, 1);
+                if (mix > 0)
+                {
+                    tile = new PixelBuffer(tw, th, (byte[])tile.Data.Clone());
+                    var d = tile.Data;
+                    for (int o = 0; o < d.Length; o += 4)
+                    {
+                        d[o] = ToByte(d[o] + (spec.MixColor.B - d[o]) * mix);
+                        d[o + 1] = ToByte(d[o + 1] + (spec.MixColor.G - d[o + 1]) * mix);
+                        d[o + 2] = ToByte(d[o + 2] + (spec.MixColor.R - d[o + 2]) * mix);
+                    }
+                }
+            }
+            return tiles[index] = tile;
+        }
+
+        void Fill(float[] mask, FillKind kind, int image, Rgb tint, bool flat)
+        {
+            PixelBuffer? tile = null;
+            if (kind == FillKind.Image && (tile = Tile(image)) is null) return;
+            var detail = flat ? null : Field();
+            float mean = detail?.MeanUnder(mask) ?? 1f;
+            var dst = output.Data;
+            Parallel.For(0, height, options, y =>
+            {
+                for (int x = 0; x < width; x++)
+                {
+                    int i = y * width + x;
+                    float m = mask[i];
+                    if (m <= 0f) continue;
+                    double r, g, b, k = 1;
+                    if (tile is not null)
+                    {
+                        int t = (y % tile.Height * tile.Width + x % tile.Width) * 4;
+                        b = tile.Data[t]; g = tile.Data[t + 1]; r = tile.Data[t + 2];
+                        if (detail is not null) k = detail.Paint(i, mean);
+                    }
+                    else
+                    {
+                        r = tint.R; g = tint.G; b = tint.B;
+                        if (detail is not null) k = detail.Shade(i, mean);
+                    }
+                    int o = i * 4;
+                    dst[o] = ToByte(dst[o] + (b * k - dst[o]) * m);
+                    dst[o + 1] = ToByte(dst[o + 1] + (g * k - dst[o + 1]) * m);
+                    dst[o + 2] = ToByte(dst[o + 2] + (r * k - dst[o + 2]) * m);
+                }
+            });
+        }
+
+        if (recipe.RegionMask)
+        {
+            foreach (var (fill, key) in recipe.Regions.Where(r => r.Paint && r.Fill != FillKind.Pattern)
+                         .Select(r => (r.Fill, Key: Key(r))).Distinct().ToList())
+            {
+                ct.ThrowIfCancellationRequested();
+                if (fill == FillKind.Image && Tile(key) is null) continue;
+                var mask = PaintRegions.Mask(baseTex, recipe.Regions, r => r.Paint && r.Fill == fill && Key(r) == key, ct);
+                Fill(mask, fill, key, new Rgb((byte)(key >> 16), (byte)(key >> 8), (byte)key), flat: false);
+            }
+        }
+
+        bool cover = recipe.CoverStripes && Tile(recipe.StripeImage) is not null;
+        foreach (var area in recipe.Areas)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!area.Paint || area.Fill == FillKind.Pattern) continue;
+            if (area.Fill == FillKind.Image && Tile(area.Image) is null) continue;
+            Fill(PaintRegions.PolygonMask(area.Points, width, height, ct), area.Fill, area.Image, area.Tint, flat: cover && area.Striped);
+        }
+
+        if (cover) Fill(PaintRegions.StripeMask(baseTex, recipe.Regions, ct), FillKind.Image, recipe.StripeImage, default, flat: true);
+    }
+
+    /// <summary>Renders the generated pattern with its weathering, composited onto the source texture when there is one.</summary>
+    private static PixelBuffer RenderPattern(SkinRecipe recipe, int width, int height, PixelBuffer? baseTex, int samples,
+        ParallelOptions options)
+    {
+        var ct = options.CancellationToken;
         double unit = Math.Min(width, height);
         var colors = recipe.Colors;
         int n = recipe.Pattern == PatternKind.Solid ? 1 : recipe.ColorCount;
@@ -79,7 +225,6 @@ public static class SkinRenderer
         }
 
         // Pass 3: weathering and compositing.
-        PixelBuffer? baseTex = baseTexture?.Resize(width, height);
         double meanLuma = baseTex is null ? 1 : Math.Max(0.05, baseTex.MeanLuma());
         var output = new PixelBuffer(width, height);
         var dst = output.Data;
@@ -89,7 +234,7 @@ public static class SkinRenderer
         // With a region mask the pattern goes on the selected colour areas only and takes its detail from the
         // surroundings of each pixel, so decks, the waterline band, and markings keep the source pixels.
         float[]? mask = baseTex is not null && recipe.RegionMask && recipe.Regions.Length > 0
-            ? PaintRegions.Mask(baseTex, recipe.Regions, ct)
+            ? PaintRegions.Mask(baseTex, recipe.Regions, r => r.Paint && r.Fill == FillKind.Pattern, ct)
             : null;
         float[]? localDetail = mask is not null && blend == BlendMode.Tint ? PaintRegions.Detail(baseTex!, mask, ct) : null;
         const double plateW = 0.11, plateH = 0.03;
@@ -171,17 +316,6 @@ public static class SkinRenderer
             }
         });
 
-        // Pass 4: stamps, then the grade over the whole texture.
-        if (stampImage is not null)
-        {
-            foreach (var stamp in recipe.Stamps)
-            {
-                ct.ThrowIfCancellationRequested();
-                if (stampImage(stamp) is not { } image) continue;
-                Stamps.Draw(output, image, stamp, stamp.AcrossParts ? null : islands?.Around(stamp.X, stamp.Y));
-            }
-        }
-        if (recipe.HasGrade) Grade(output, recipe.Saturation, recipe.Gamma, recipe.Contrast, options);
         return output;
     }
 

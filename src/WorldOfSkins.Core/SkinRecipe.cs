@@ -9,7 +9,107 @@ public enum BlendMode { Replace, Tint, Multiply, Overlay }
 
 public enum HullClass { Destroyer, Cruiser, Battleship, Carrier }
 
-/// <summary>All parameters that define a skin. Serialized as the .wosskin project file.</summary>
+/// <summary>What a painted colour area of a source texture is filled with.</summary>
+public enum FillKind
+{
+    /// <summary>The generated pattern with its weathering.</summary>
+    Pattern,
+
+    /// <summary>A pattern image, tiled.</summary>
+    Image,
+
+    /// <summary>One colour.</summary>
+    Color,
+}
+
+/// <summary>An image that tiles over colour areas, such as a fabric or a drawn pattern.</summary>
+/// <param name="Path">File the image is read from.</param>
+/// <param name="Scale">Size of the image on the texture: 1 draws one image pixel on one pixel of a 4096-pixel texture.</param>
+/// <param name="Mix">Share of <paramref name="MixColor"/> blended into the image, 0 to 1.</param>
+/// <param name="MixColor">Colour the image is blended toward, for example ivory to lighten it.</param>
+/// <param name="Name">What the image is for, such as "Hull pattern", or null to show the file name.</param>
+public readonly record struct PatternImage(string Path, double Scale = 0.4, double Mix = 0, Rgb MixColor = default,
+    string? Name = null);
+
+/// <summary>
+/// An outlined area of a texture that is filled whatever its colours are, such as a deck. The outline also keeps a
+/// stamp placed inside it from running over its edge when no ship model is loaded.
+/// </summary>
+public sealed record PaintArea
+{
+    public string Name { get; init; } = "";
+
+    /// <summary>Corners of the outline as x, y pairs in fractions of the texture width and height.</summary>
+    public double[] Points { get; init; } = [];
+
+    /// <summary>True to fill the area. False keeps it as an outline for stamps only.</summary>
+    public bool Paint { get; init; } = true;
+
+    public FillKind Fill { get; init; } = FillKind.Image;
+
+    /// <summary>Index into the pattern images of the recipe, for <see cref="FillKind.Image"/>.</summary>
+    public int Image { get; init; }
+
+    /// <summary>Colour of the area, for <see cref="FillKind.Color"/>.</summary>
+    public Rgb Tint { get; init; }
+
+    /// <summary>
+    /// True when the area carries marking stripes. With the stripe cover of the sheet on, it is filled without the
+    /// detail of the source texture, so no ghost of the stripes shows through.
+    /// </summary>
+    public bool Striped { get; init; }
+
+    /// <summary>True when the point, in fractions of the texture size, lies inside the outline.</summary>
+    public bool Contains(double x, double y)
+    {
+        bool inside = false;
+        for (int i = 0, j = Points.Length / 2 - 1; i < Points.Length / 2; j = i++)
+        {
+            double xi = Points[i * 2], yi = Points[i * 2 + 1], xj = Points[j * 2], yj = Points[j * 2 + 1];
+            if (yi > y != yj > y && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+        }
+        return inside;
+    }
+}
+
+/// <summary>One texture of a skin: its source file, where it is installed, its colour areas, and its stamps.</summary>
+public sealed class SkinSheet
+{
+    /// <summary>Source texture the skin is composited onto.</summary>
+    public string? BaseTexturePath { get; set; }
+
+    /// <summary>Path of the replaced texture relative to the game's res_mods folder.</summary>
+    public string? TargetPath { get; set; }
+
+    public bool RegionMask { get; set; }
+    public PaintRegion[] Regions { get; set; } = [];
+    public SkinStamp[] Stamps { get; set; } = [];
+
+    /// <summary>Multiplier for the size of pattern images on this texture.</summary>
+    public double ImageScale { get; set; } = 1;
+
+    /// <summary>Outlined areas that are filled after the colour areas.</summary>
+    public PaintArea[] Areas { get; set; } = [];
+
+    /// <summary>True to paint over red and white marking stripes with the pattern image <see cref="StripeImage"/>.</summary>
+    public bool CoverStripes { get; set; }
+
+    public int StripeImage { get; set; }
+
+    public SkinSheet Copy() => new()
+    {
+        BaseTexturePath = BaseTexturePath, TargetPath = TargetPath, RegionMask = RegionMask,
+        Regions = [.. Regions], Stamps = [.. Stamps], ImageScale = ImageScale,
+        Areas = [.. Areas], CoverStripes = CoverStripes, StripeImage = StripeImage,
+    };
+}
+
+/// <summary>
+/// All parameters that define a skin. Serialized as the .wosskin project file.
+/// A skin covers one texture or several. The texture being edited is the active sheet: its source file, target
+/// path, colour areas, and stamps are the properties of this class, and <see cref="Sheets"/> keeps the values of
+/// every sheet. The pattern, the colours, the pattern images, and the grade are shared by all sheets.
+/// </summary>
 public sealed class SkinRecipe : ObservableObject
 {
     private string _name = "Untitled skin";
@@ -42,6 +142,13 @@ public sealed class SkinRecipe : ObservableObject
     private PaintRegion[] _regions = [];
     private SkinStamp[] _stamps = [];
     private double _saturation = 1, _gamma = 1, _contrast = 1;
+    private PatternImage[] _images = [];
+    private SkinSheet[] _sheets = [];
+    private int _activeSheet;
+    private double _imageScale = 1;
+    private PaintArea[] _areas = [];
+    private bool _coverStripes;
+    private int _stripeImage;
 
     public string Name { get => _name; set => Set(ref _name, value ?? ""); }
     public PatternKind Pattern { get => _pattern; set => Set(ref _pattern, value); }
@@ -100,6 +207,119 @@ public sealed class SkinRecipe : ObservableObject
     /// <summary>Contrast of the finished texture around middle brightness. 1 leaves it unchanged.</summary>
     public double Contrast { get => _contrast; set => Set(ref _contrast, Range(value, 0.5, 1.6)); }
 
+    /// <summary>Pattern images that colour areas can be filled with. Shared by all sheets.</summary>
+    public PatternImage[] Images { get => _images; set => Set(ref _images, value ?? []); }
+
+    /// <summary>Multiplier for the size of pattern images on the active sheet.</summary>
+    public double ImageScale { get => _imageScale; set => Set(ref _imageScale, double.IsNaN(value) || value <= 0 ? 1 : Math.Clamp(value, 0.05, 20)); }
+
+    /// <summary>Outlined areas of the active sheet that are filled after the colour areas.</summary>
+    public PaintArea[] Areas { get => _areas; set => Set(ref _areas, value ?? []); }
+
+    /// <summary>True to paint over red and white marking stripes of the active sheet with the pattern image <see cref="StripeImage"/>.</summary>
+    public bool CoverStripes { get => _coverStripes; set => Set(ref _coverStripes, value); }
+
+    public int StripeImage { get => _stripeImage; set => Set(ref _stripeImage, Math.Max(0, value)); }
+
+    /// <summary>
+    /// The sheets of a skin with several textures, the active one included. Empty for a skin with one texture.
+    /// </summary>
+    public SkinSheet[] Sheets { get => _sheets; set => Set(ref _sheets, value ?? []); }
+
+    /// <summary>Index of the sheet whose values the sheet properties of this class hold.</summary>
+    public int ActiveSheet { get => _activeSheet; set => Set(ref _activeSheet, Math.Max(0, value)); }
+
+    /// <summary>Number of textures the skin covers, at least one.</summary>
+    [JsonIgnore]
+    public int SheetCount => Math.Max(1, _sheets.Length);
+
+    private int ActiveIndex => Math.Clamp(_activeSheet, 0, SheetCount - 1);
+
+    private SkinSheet CurrentSheet() => new()
+    {
+        BaseTexturePath = BaseTexturePath, TargetPath = TargetPath, RegionMask = RegionMask,
+        Regions = [.. Regions], Stamps = [.. Stamps], ImageScale = ImageScale,
+        Areas = [.. Areas], CoverStripes = CoverStripes, StripeImage = StripeImage,
+    };
+
+    private void LoadSheet(SkinSheet sheet)
+    {
+        BaseTexturePath = sheet.BaseTexturePath; TargetPath = sheet.TargetPath;
+        Regions = [.. sheet.Regions]; RegionMask = sheet.RegionMask;
+        Stamps = [.. sheet.Stamps]; ImageScale = sheet.ImageScale;
+        Areas = [.. sheet.Areas]; CoverStripes = sheet.CoverStripes; StripeImage = sheet.StripeImage;
+    }
+
+    /// <summary>Copies the values of the active sheet into <see cref="Sheets"/>. Does nothing for a skin with one texture.</summary>
+    public void StoreSheet()
+    {
+        if (_sheets.Length > 0) _sheets[ActiveIndex] = CurrentSheet();
+    }
+
+    /// <summary>Returns the values of a sheet. The active sheet is read from the properties of this class.</summary>
+    public SkinSheet SheetAt(int index) =>
+        index == ActiveIndex || _sheets.Length == 0 ? CurrentSheet() : _sheets[Math.Clamp(index, 0, _sheets.Length - 1)].Copy();
+
+    /// <summary>Makes another sheet the active one.</summary>
+    public void SelectSheet(int index)
+    {
+        if (_sheets.Length == 0) return;
+        index = Math.Clamp(index, 0, _sheets.Length - 1);
+        if (index == ActiveIndex) return;
+        StoreSheet();
+        ActiveSheet = index;
+        LoadSheet(_sheets[index]);
+    }
+
+    /// <summary>Adds a sheet after the existing ones and returns its index. The active sheet stays active.</summary>
+    public int AddSheet(SkinSheet sheet)
+    {
+        if (_sheets.Length == 0) _sheets = [CurrentSheet()];
+        else StoreSheet();
+        _activeSheet = ActiveIndex;
+        Sheets = [.. _sheets, sheet.Copy()];
+        return _sheets.Length - 1;
+    }
+
+    /// <summary>Replaces the values of a sheet.</summary>
+    public void SetSheet(int index, SkinSheet sheet)
+    {
+        if (index == ActiveIndex || _sheets.Length == 0) LoadSheet(sheet);
+        else _sheets[Math.Clamp(index, 0, _sheets.Length - 1)] = sheet.Copy();
+    }
+
+    /// <summary>Removes a sheet. The last sheet is emptied instead.</summary>
+    public void RemoveSheet(int index)
+    {
+        if (_sheets.Length <= 1)
+        {
+            _sheets = [];
+            ActiveSheet = 0;
+            LoadSheet(new SkinSheet());
+            Raise(nameof(Sheets));
+            return;
+        }
+        index = Math.Clamp(index, 0, _sheets.Length - 1);
+        StoreSheet();
+        int active = ActiveIndex;
+        var rest = _sheets.Where((_, i) => i != index).ToArray();
+        int next = index < active ? active - 1 : Math.Min(active, rest.Length - 1);
+        _sheets = rest;
+        ActiveSheet = next;
+        LoadSheet(rest[next]);
+        if (rest.Length == 1) _sheets = [];
+        if (_sheets.Length == 0) ActiveSheet = 0;
+        Raise(nameof(Sheets));
+    }
+
+    /// <summary>Returns a copy of the recipe with the given sheet active, for rendering that sheet.</summary>
+    public SkinRecipe ForSheet(int index)
+    {
+        var copy = Clone();
+        copy.SelectSheet(index);
+        return copy;
+    }
+
     /// <summary>True when the grade changes the texture.</summary>
     [JsonIgnore]
     public bool HasGrade => Saturation != 1 || Gamma != 1 || Contrast != 1;
@@ -117,10 +337,21 @@ public sealed class SkinRecipe : ObservableObject
         Converters = { new JsonStringEnumConverter() },
     };
 
-    public string ToJson() => JsonSerializer.Serialize(this, JsonOptions);
+    public string ToJson()
+    {
+        StoreSheet();
+        return JsonSerializer.Serialize(this, JsonOptions);
+    }
 
-    public static SkinRecipe FromJson(string json) =>
-        JsonSerializer.Deserialize<SkinRecipe>(json, JsonOptions) ?? new SkinRecipe();
+    public static SkinRecipe FromJson(string json)
+    {
+        var recipe = JsonSerializer.Deserialize<SkinRecipe>(json, JsonOptions) ?? new SkinRecipe();
+        // The sheet list is the authority for a skin with several textures.
+        if (recipe._sheets.Length == 1) recipe._sheets = [];
+        recipe._activeSheet = recipe.ActiveIndex;
+        if (recipe._sheets.Length > 0) recipe.LoadSheet(recipe._sheets[recipe._activeSheet]);
+        return recipe;
+    }
 
     public SkinRecipe Clone() => FromJson(ToJson());
 
@@ -139,5 +370,10 @@ public sealed class SkinRecipe : ObservableObject
         RegionMask = other.RegionMask; Regions = [.. other.Regions];
         Stamps = [.. other.Stamps];
         Saturation = other.Saturation; Gamma = other.Gamma; Contrast = other.Contrast;
+        Images = [.. other.Images]; ImageScale = other.ImageScale;
+        Areas = [.. other.Areas]; CoverStripes = other.CoverStripes; StripeImage = other.StripeImage;
+        other.StoreSheet();
+        ActiveSheet = other.ActiveSheet;
+        Sheets = other.Sheets.Select(sheet => sheet.Copy()).ToArray();
     }
 }
