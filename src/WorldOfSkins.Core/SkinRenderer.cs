@@ -9,8 +9,13 @@ public static class SkinRenderer
     /// <param name="baseTexture">Texture to composite onto. Resampled to the output size when it differs.</param>
     /// <param name="samples">Supersampling grid size per axis, 1 to 4.</param>
     /// <param name="stampImage">Returns the prepared image of a stamp (see <see cref="Stamps.Cutout"/>), or null to skip it.</param>
+    /// <param name="islands">
+    /// UV islands of the ship model, used to keep stamps on one part. Without it the colour areas of the base texture
+    /// are used; without those, stamps are not clipped.
+    /// </param>
     public static PixelBuffer Render(SkinRecipe recipe, int width, int height, PixelBuffer? baseTexture = null,
-        int samples = 2, CancellationToken ct = default, Func<SkinStamp, PixelBuffer?>? stampImage = null)
+        int samples = 2, CancellationToken ct = default, Func<SkinStamp, PixelBuffer?>? stampImage = null,
+        IslandMap? islands = null)
     {
         samples = Math.Clamp(samples, 1, 4);
         var options = new ParallelOptions { CancellationToken = ct };
@@ -172,7 +177,15 @@ public static class SkinRenderer
             foreach (var stamp in recipe.Stamps)
             {
                 ct.ThrowIfCancellationRequested();
-                if (stampImage(stamp) is { } image) Stamps.Draw(output, image, stamp);
+                if (stampImage(stamp) is not { } image) continue;
+                ClipMask? clip = null;
+                if (!stamp.AcrossParts)
+                {
+                    clip = islands is not null ? islands.Around(stamp.X, stamp.Y)
+                        : baseTex is not null ? PaintRegions.AreaAround(baseTex, recipe.Regions, stamp.X, stamp.Y, ct)
+                        : null;
+                }
+                Stamps.Draw(output, image, stamp, clip);
             }
         }
         if (recipe.HasGrade) Grade(output, recipe.Saturation, recipe.Gamma, recipe.Contrast, options);

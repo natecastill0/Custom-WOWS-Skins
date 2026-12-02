@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.IO;
 using System.Windows.Input;
 using System.Windows.Media.Imaging;
@@ -44,6 +45,11 @@ public sealed class StudioViewModel : ObservableObject
     private StampItem? _activeStamp;
     private bool _syncingStamps;
     private bool _stampsExpanded;
+    private IslandMap? _islands;
+    private CancellationTokenSource? _islandsCts;
+    private IReadOnlyList<ModelEntry> _modelFiles = [];
+    private ModelEntry? _selectedModelFile;
+    private string? _modelsFolderOverride;
 
     public StudioViewModel(MainViewModel main)
     {
@@ -71,6 +77,8 @@ public sealed class StudioViewModel : ObservableObject
         AddStampCommand = new RelayCommand(AddStamp);
         ResetGradeCommand = new RelayCommand(() => { Recipe.Saturation = 1; Recipe.Gamma = 1; Recipe.Contrast = 1; }, () => Recipe.HasGrade);
         ClearModelCommand = new RelayCommand(ClearModel, () => HasCustomModel);
+        ChooseModelsFolderCommand = new RelayCommand(ChooseModelsFolder);
+        OpenModelsFolderCommand = new RelayCommand(OpenModelsFolder);
         ExportCommand = new RelayCommand(Export, () => !IsBusy);
         InstallCommand = new RelayCommand(InstallToGame, () => !IsBusy);
 
@@ -82,6 +90,7 @@ public sealed class StudioViewModel : ObservableObject
         };
         ScheduleRender();
         ScheduleThumbnails();
+        _ = RefreshModelFilesAsync();
     }
 
     public SkinRecipe Recipe { get; } = new();
@@ -109,6 +118,8 @@ public sealed class StudioViewModel : ObservableObject
     public ICommand AddStampCommand { get; }
     public ICommand ResetGradeCommand { get; }
     public ICommand ClearModelCommand { get; }
+    public ICommand ChooseModelsFolderCommand { get; }
+    public ICommand OpenModelsFolderCommand { get; }
     public ICommand ExportCommand { get; }
     public ICommand InstallCommand { get; }
 
@@ -126,6 +137,8 @@ public sealed class StudioViewModel : ObservableObject
             Raise(nameof(SkinTargets));
             Raise(nameof(HasSkinTargets));
             SkinTarget = PickSkinTarget();
+            RebuildIslands();
+            SyncSelectedModelFile();
             RaiseSourceState();
         }
     }
@@ -136,7 +149,153 @@ public sealed class StudioViewModel : ObservableObject
     /// </summary>
     public IReadOnlyList<string> SkinTargets { get; private set; } = [];
     public bool HasSkinTargets => SkinTargets.Count > 0;
-    public string? SkinTarget { get => _skinTarget; set => Set(ref _skinTarget, value); }
+    public string? SkinTarget { get => _skinTarget; set { if (Set(ref _skinTarget, value)) RebuildIslands(); } }
+
+    /// <summary>Number of separate parts found in the texture layout of the imported model. Stamps are kept on one of them.</summary>
+    public int IslandCount => _islands?.Count ?? 0;
+
+    /// <summary>
+    /// Maps the parts of the imported model that show the skin, so stamps can be kept on one of them.
+    /// The built-in hulls project the texture from the side and have no separate parts.
+    /// </summary>
+    private async void RebuildIslands()
+    {
+        _islandsCts?.Cancel();
+        var cts = _islandsCts = new CancellationTokenSource();
+        var token = cts.Token;
+        bool hadMap = _islands is not null;
+        _islands = null;
+        var model = _model;
+        string? target = _skinTarget;
+        bool byTexture = SkinTargets.Count > 0;
+        try
+        {
+            if (model.HasAuthoredUvs && (!byTexture || target is not null))
+            {
+                var map = await Task.Run(() => IslandMap.Build(model,
+                    part => !byTexture || (part.Material is { Blend: false } material && material.TextureKey == target), 1024, token), token);
+                if (token.IsCancellationRequested) return;
+                _islands = map.Count > 0 ? map : null;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or OutOfMemoryException or IndexOutOfRangeException)
+        {
+            AppPaths.Log(ex);
+        }
+        Raise(nameof(IslandCount));
+        if ((hadMap || _islands is not null) && Recipe.Stamps.Length > 0) ScheduleRender();
+    }
+
+    /// <summary>Folder whose .glb files are offered as ship models.</summary>
+    public string ModelsFolder => _modelsFolderOverride
+        ?? (string.IsNullOrWhiteSpace(_main.Settings.ModelsFolder) ? AppPaths.ModelsFolder : _main.Settings.ModelsFolder);
+
+    /// <summary>The .glb files of the models folder.</summary>
+    public IReadOnlyList<ModelEntry> ModelFiles => _modelFiles;
+
+    public bool HasModelFiles => _modelFiles.Count > 0;
+
+    public string ModelFilesLabel => _modelFiles.Count switch
+    {
+        0 => $"No .glb files in {ModelsFolder}",
+        1 => $"1 model in {ModelsFolder}",
+        _ => $"{_modelFiles.Count} models in {ModelsFolder}",
+    };
+
+    /// <summary>Model of the models folder that is loaded. Setting it loads the file.</summary>
+    public ModelEntry? SelectedModelFile
+    {
+        get => _selectedModelFile;
+        set
+        {
+            // The list control reports null while its items are replaced; that does not unload a model.
+            if (value is null || value == _selectedModelFile) return;
+            _selectedModelFile = value;
+            Raise();
+            _ = SelectModelFileAsync(value);
+        }
+    }
+
+    /// <summary>Loads a model of the models folder, as picking it from the list does.</summary>
+    public async Task<bool> SelectModelFileAsync(ModelEntry entry)
+    {
+        if (await LoadModelAsync(entry.Path))
+        {
+            Show3D = true;
+            ViewResetRequested?.Invoke(this, EventArgs.Empty);
+            return true;
+        }
+        SyncSelectedModelFile();
+        return false;
+    }
+
+    /// <summary>Reads the list of .glb files again. Called on start, when the folder changes, and when the list opens.</summary>
+    public async Task RefreshModelFilesAsync()
+    {
+        string folder = ModelsFolder;
+        var files = await Task.Run(() => ModelCatalog.Find(folder));
+        if (folder != ModelsFolder) return;
+        if (!files.SequenceEqual(_modelFiles))
+        {
+            _modelFiles = files;
+            Raise(nameof(ModelFiles));
+            Raise(nameof(HasModelFiles));
+        }
+        Raise(nameof(ModelFilesLabel));
+        SyncSelectedModelFile();
+    }
+
+    private void SyncSelectedModelFile()
+    {
+        string? path = HasCustomModel ? Recipe.ModelPath : null;
+        var entry = path is null ? null : _modelFiles.FirstOrDefault(e => string.Equals(e.Path, path, StringComparison.OrdinalIgnoreCase));
+        _selectedModelFile = entry;
+        Raise(nameof(SelectedModelFile));
+    }
+
+    /// <summary>Changes the models folder and reads its files.</summary>
+    /// <param name="remember">False to use the folder for this run only.</param>
+    public Task SetModelsFolderAsync(string folder, bool remember = true)
+    {
+        if (remember)
+        {
+            _modelsFolderOverride = null;
+            _main.Settings.ModelsFolder = folder;
+            _main.Settings.Save();
+        }
+        else
+        {
+            _modelsFolderOverride = folder;
+        }
+        Raise(nameof(ModelsFolder));
+        return RefreshModelFilesAsync();
+    }
+
+    private async void ChooseModelsFolder()
+    {
+        var dialog = new OpenFolderDialog { Title = "Choose the folder with ship models (.glb)" };
+        if (Directory.Exists(ModelsFolder)) dialog.InitialDirectory = ModelsFolder;
+        if (dialog.ShowDialog() == true) await SetModelsFolderAsync(dialog.FolderName);
+    }
+
+    private async void OpenModelsFolder()
+    {
+        try
+        {
+            Directory.CreateDirectory(ModelsFolder);
+            Process.Start(new ProcessStartInfo { FileName = ModelsFolder, UseShellExecute = true });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception
+                                       or ArgumentException or NotSupportedException)
+        {
+            _main.ReportError("Could not open the models folder", ex);
+        }
+        await RefreshModelFilesAsync();
+    }
 
     private string? PickSkinTarget()
     {
@@ -267,9 +426,24 @@ public sealed class StudioViewModel : ObservableObject
     /// <summary>Loads a source texture from a file, as the Import texture button does after the file dialog.</summary>
     public async Task<bool> ImportTextureFileAsync(string path)
     {
-        bool loaded = await LoadTextureAsync(path, adjustRecipe: true);
-        if (loaded) ScheduleRender();
-        return loaded;
+        if (!await LoadTextureAsync(path, adjustRecipe: true)) return false;
+        await LoadMatchingModelAsync();
+        ScheduleRender();
+        return true;
+    }
+
+    /// <summary>
+    /// After a texture import without a model: loads the model of the models folder whose name fits the texture.
+    /// </summary>
+    private async Task LoadMatchingModelAsync()
+    {
+        if (HasCustomModel) return;
+        await RefreshModelFilesAsync();
+        if (ModelCatalog.Match(_modelFiles, Recipe.BaseTexturePath) is not { } match) return;
+        if (!await LoadModelAsync(match.Path)) return;
+        Show3D = true;
+        ViewResetRequested?.Invoke(this, EventArgs.Empty);
+        _main.Notify(NoticeKind.Info, "Model loaded from the models folder", match.Name);
     }
     public bool HasCustomModel => _model.HasAuthoredUvs;
     public bool UsesBuiltInHull => !HasCustomModel;
@@ -388,14 +562,15 @@ public sealed class StudioViewModel : ObservableObject
         var (width, height) = PreviewSize();
         var basePreview = _basePreview;
         var baseDraft = _baseDraft;
+        var islands = _islands;
         try
         {
             int dw = Math.Max(4, width / 2), dh = Math.Max(4, height / 2);
-            var draft = await Task.Run(() => SkinRenderer.Render(snapshot, dw, dh, baseDraft, 1, token, _stampImages.Resolve), token);
+            var draft = await Task.Run(() => SkinRenderer.Render(snapshot, dw, dh, baseDraft, 1, token, _stampImages.Resolve, islands), token);
             if (token.IsCancellationRequested) return;
             Texture = ImageIO.ToBitmap(draft);
             await Task.Delay(160, token);
-            var full = await Task.Run(() => SkinRenderer.Render(snapshot, width, height, basePreview, 3, token, _stampImages.Resolve), token);
+            var full = await Task.Run(() => SkinRenderer.Render(snapshot, width, height, basePreview, 3, token, _stampImages.Resolve, islands), token);
             if (token.IsCancellationRequested) return;
             Texture = ImageIO.ToBitmap(full);
         }
@@ -517,8 +692,7 @@ public sealed class StudioViewModel : ObservableObject
             Title = "Import source texture",
             Filter = "Textures|*.dds;*.dd0;*.dd1;*.dd2;*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff|All files|*.*",
         };
-        if (dialog.ShowDialog() != true) return;
-        if (await LoadTextureAsync(dialog.FileName, adjustRecipe: true)) ScheduleRender();
+        if (dialog.ShowDialog() == true) await ImportTextureFileAsync(dialog.FileName);
     }
 
     private async Task<bool> LoadTextureAsync(string path, bool adjustRecipe)
@@ -651,7 +825,7 @@ public sealed class StudioViewModel : ObservableObject
     private PixelBuffer RenderFinal(SkinRecipe snapshot)
     {
         var (w, h) = FinalSize();
-        return SkinRenderer.Render(snapshot, w, h, _baseTexture, 3, stampImage: _stampImages.Resolve);
+        return SkinRenderer.Render(snapshot, w, h, _baseTexture, 3, stampImage: _stampImages.Resolve, islands: _islands);
     }
 
     private static byte[] Encode(PixelBuffer image, ExportFormat format, bool mipmaps) => format switch
@@ -792,6 +966,7 @@ public sealed class StudioViewModel : ObservableObject
             string file = LibraryViewModel.FileFor(Recipe.Name);
             var snapshot = Recipe.Clone();
             var basePreview = _basePreview;
+            var islands = _islands;
             var (w, h) = PreviewSize();
             double k = 480.0 / Math.Max(w, h);
             int tw = Math.Max(4, (int)(w * k)), th = Math.Max(4, (int)(h * k));
@@ -799,7 +974,7 @@ public sealed class StudioViewModel : ObservableObject
             {
                 Directory.CreateDirectory(AppPaths.LibraryFolder);
                 File.WriteAllText(file, snapshot.ToJson());
-                File.WriteAllBytes(Path.ChangeExtension(file, ".png"), Png.Encode(SkinRenderer.Render(snapshot, tw, th, basePreview, 2, stampImage: _stampImages.Resolve)));
+                File.WriteAllBytes(Path.ChangeExtension(file, ".png"), Png.Encode(SkinRenderer.Render(snapshot, tw, th, basePreview, 2, stampImage: _stampImages.Resolve, islands: islands)));
             });
             _main.Library.Refresh();
             _main.Notify(NoticeKind.Success, "Saved to library", Path.GetFileName(file));
@@ -838,14 +1013,14 @@ public sealed class StampItem : ObservableObject
     private readonly Action<StampItem> _changed;
     private readonly string _path;
     private double _x, _y, _size, _rotation;
-    private bool _flip, _removeBackground, _isActive;
+    private bool _flip, _removeBackground, _clip, _isActive;
 
     public StampItem(SkinStamp stamp, Action<StampItem> changed, Action<StampItem> remove)
     {
         _changed = changed;
         _path = stamp.ImagePath;
         _x = stamp.X; _y = stamp.Y; _size = stamp.Size; _rotation = stamp.Rotation;
-        _flip = stamp.Flip; _removeBackground = stamp.RemoveBackground;
+        _flip = stamp.Flip; _removeBackground = stamp.RemoveBackground; _clip = !stamp.AcrossParts;
         RemoveCommand = new RelayCommand(() => remove(this));
     }
 
@@ -859,6 +1034,9 @@ public sealed class StampItem : ObservableObject
     public bool Flip { get => _flip; set { if (Set(ref _flip, value)) _changed(this); } }
     public bool RemoveBackground { get => _removeBackground; set { if (Set(ref _removeBackground, value)) _changed(this); } }
 
+    /// <summary>True to keep the stamp on the part of the ship under its centre.</summary>
+    public bool Clip { get => _clip; set { if (Set(ref _clip, value)) _changed(this); } }
+
     /// <summary>True for the stamp that a click in the Texture view moves.</summary>
     public bool IsActive { get => _isActive; set => Set(ref _isActive, value); }
 
@@ -870,7 +1048,7 @@ public sealed class StampItem : ObservableObject
         if (moved) _changed(this);
     }
 
-    public SkinStamp ToStamp() => new(_path, _x, _y, _size, _rotation, _flip, _removeBackground);
+    public SkinStamp ToStamp() => new(_path, _x, _y, _size, _rotation, _flip, _removeBackground, !_clip);
 }
 
 /// <summary>Stamp images read from disk and their prepared versions. Safe to use from the render thread.</summary>

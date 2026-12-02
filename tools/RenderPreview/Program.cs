@@ -59,6 +59,80 @@ if (args.Length == 3 && args[0] == "regions")
     return;
 }
 
+if (args.Length is 3 or 4 && args[0] == "islands")
+{
+    // Builds the UV island map of each texture of a model. With a source texture, draws clipped stamps on it.
+    var ship = GltfLoader.Load(args[1], _ => null);
+    Directory.CreateDirectory(args[2]);
+    string? stem = args.Length == 4 ? Path.GetFileNameWithoutExtension(args[3]) : null;
+    string? wanted = null;
+    foreach (string key in ship.Materials.Where(m => !m.Blend).Select(m => m.TextureKey).Distinct())
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var map = IslandMap.Build(ship, p => p.Material?.TextureKey == key);
+        int used = 0;
+        var sizes = new int[map.Count + 1];
+        for (int y = 0; y < map.Size; y++)
+            for (int x = 0; x < map.Size; x++) { int id = map.IdAt(x, y); sizes[id]++; if (id != 0) used++; }
+        int large = sizes.Skip(1).Count(n => n >= map.Size * map.Size / 1000);
+        Console.WriteLine($"{key}: {map.Count} islands, {large} over 0.1% of the texture, {100.0 * used / (map.Size * map.Size):0.0}% used, {clock.ElapsedMilliseconds} ms");
+        if (stem is not null && (stem.StartsWith(key, StringComparison.OrdinalIgnoreCase)) && (wanted is null || key.Length > wanted.Length)) wanted = key;
+    }
+    wanted ??= ship.Materials.Where(m => !m.Blend).Select(m => m.TextureKey).First();
+    var islands = IslandMap.Build(ship, p => p.Material?.TextureKey == wanted);
+    var picture = new PixelBuffer(islands.Size, islands.Size);
+    for (int y = 0; y < islands.Size; y++)
+    {
+        for (int x = 0; x < islands.Size; x++)
+        {
+            int id = islands.IdAt(x, y), d = (y * islands.Size + x) * 4;
+            uint h = (uint)id * 2654435761u;
+            picture.Data[d] = id == 0 ? (byte)16 : (byte)(64 + (h & 0xBF));
+            picture.Data[d + 1] = id == 0 ? (byte)16 : (byte)(64 + ((h >> 8) & 0xBF));
+            picture.Data[d + 2] = id == 0 ? (byte)16 : (byte)(64 + ((h >> 16) & 0xBF));
+            picture.Data[d + 3] = 255;
+        }
+    }
+    File.WriteAllBytes(Path.Combine(args[2], "islands.png"), Png.Encode(picture));
+    Console.WriteLine($"island picture: {wanted}");
+    if (args.Length == 4)
+    {
+        var source = Dds.Decode(File.ReadAllBytes(args[3]));
+        var emblem = new PixelBuffer(256, 256);
+        for (int y = 0; y < 256; y++)
+        {
+            for (int x = 0; x < 256; x++)
+            {
+                int d = (y * 256 + x) * 4;
+                bool disc = (x - 128) * (x - 128) + (y - 128) * (y - 128) < 120 * 120, bar = Math.Abs(y - 128) < 18 && Math.Abs(x - 128) < 90;
+                emblem.Data[d] = (byte)(bar ? 30 : disc ? 40 : 255); emblem.Data[d + 1] = (byte)(bar ? 30 : disc ? 40 : 255);
+                emblem.Data[d + 2] = (byte)(bar ? 30 : disc ? 210 : 255); emblem.Data[d + 3] = 255;
+            }
+        }
+        var cut = Stamps.Cutout(emblem, true);
+        var recipe = new SkinRecipe { Pattern = PatternKind.Dazzle, Blend = BlendMode.Tint, Opacity = 0 };
+        recipe.Regions = PaintRegions.Detect(source);
+        // A grid of stamps, so some sit across island borders.
+        var stamps = new List<SkinStamp>();
+        for (int j = 0; j < 4; j++)
+            for (int i = 0; i < 6; i++) stamps.Add(new SkinStamp("emblem", (i + 0.5) / 6, (j + 0.5) / 4, 0.2));
+        recipe.Stamps = stamps.ToArray();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var byIsland = SkinRenderer.Render(recipe, source.Width, source.Height, source, 1, stampImage: _ => cut, islands: islands);
+        Console.WriteLine($"24 stamps clipped to islands: {clock.ElapsedMilliseconds} ms");
+        clock.Restart();
+        var byColour = SkinRenderer.Render(recipe, source.Width, source.Height, source, 1, stampImage: _ => cut);
+        Console.WriteLine($"24 stamps clipped to colour areas: {clock.ElapsedMilliseconds} ms");
+        recipe.Stamps = stamps.Select(s => s with { AcrossParts = true }).ToArray();
+        var free = SkinRenderer.Render(recipe, source.Width, source.Height, source, 1, stampImage: _ => cut);
+        int side = 1536;
+        File.WriteAllBytes(Path.Combine(args[2], "stamps-by-island.png"), Png.Encode(byIsland.Resize(side, side * source.Height / source.Width)));
+        File.WriteAllBytes(Path.Combine(args[2], "stamps-by-colour.png"), Png.Encode(byColour.Resize(side, side * source.Height / source.Width)));
+        File.WriteAllBytes(Path.Combine(args[2], "stamps-unclipped.png"), Png.Encode(free.Resize(side, side * source.Height / source.Width)));
+    }
+    return;
+}
+
 if (args.Length is 3 or 4 && args[0] == "glb")
 {
     // Loads a binary glTF model and renders it with its own textures and with a generated skin on one texture.

@@ -8,8 +8,11 @@ namespace WorldOfSkins.Core;
 /// <param name="Rotation">Clockwise rotation in degrees.</param>
 /// <param name="Flip">True to mirror the image left to right.</param>
 /// <param name="RemoveBackground">True to cut a white background away. Images with transparency keep it as it is.</param>
+/// <param name="AcrossParts">
+/// False to keep the stamp on the part of the ship under its centre. True to let it run over neighbouring parts.
+/// </param>
 public readonly record struct SkinStamp(string ImagePath, double X = 0.5, double Y = 0.5, double Size = 0.12,
-    double Rotation = 0, bool Flip = false, bool RemoveBackground = true);
+    double Rotation = 0, bool Flip = false, bool RemoveBackground = true, bool AcrossParts = false);
 
 /// <summary>Prepares stamp images and draws them on a texture.</summary>
 public static class Stamps
@@ -112,7 +115,8 @@ public static class Stamps
     }
 
     /// <summary>Draws a prepared image on the target at the stamp's position, size, and rotation.</summary>
-    public static void Draw(PixelBuffer target, PixelBuffer cutout, SkinStamp stamp)
+    /// <param name="clip">Area the stamp is limited to, or null for none.</param>
+    public static void Draw(PixelBuffer target, PixelBuffer cutout, SkinStamp stamp, ClipMask? clip = null)
     {
         int stampHeight = (int)Math.Round(Math.Clamp(stamp.Size, 0.005, 4) * target.Height);
         int stampWidth = (int)Math.Round(stampHeight * (double)cutout.Width / cutout.Height);
@@ -129,7 +133,7 @@ public static class Stamps
         int y0 = Math.Max(0, (int)Math.Floor(cy - reach)), y1 = Math.Min(target.Height - 1, (int)Math.Ceiling(cy + reach));
         if (x1 < x0 || y1 < y0) return;
         var destination = target.Data;
-        int targetWidth = target.Width;
+        int targetWidth = target.Width, targetHeight = target.Height;
         bool flip = stamp.Flip;
 
         Parallel.For(y0, y1 + 1, y =>
@@ -158,9 +162,11 @@ public static class Stamps
                 }
                 double cover = texel[3] / 255.0;
                 if (cover <= 0.002) continue;
+                double keep = clip is null ? 1 : clip.Coverage((x + 0.5) / targetWidth, (y + 0.5) / targetHeight);
+                if (keep <= 0.002) continue;
                 int d = (y * targetWidth + x) * 4;
                 for (int c = 0; c < 3; c++)
-                    destination[d + c] = (byte)Math.Clamp(destination[d + c] * (1 - cover) + texel[c] + 0.5, 0, 255);
+                    destination[d + c] = (byte)Math.Clamp(destination[d + c] * (1 - cover * keep) + texel[c] * keep + 0.5, 0, 255);
             }
         });
     }

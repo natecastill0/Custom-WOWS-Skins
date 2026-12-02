@@ -921,3 +921,263 @@ public class StampTests
     }
 }
 
+
+public class IslandTests
+{
+    /// <summary>Adds a rectangle to a part: two triangles at height <paramref name="z"/> over the given UV range.</summary>
+    private static void Quad(MeshPart part, double u0, double v0, double u1, double v1, double z = 0, double shiftX = 0)
+    {
+        int a = part.AddVertex(u0 + shiftX, v0, z, u0, v0), b = part.AddVertex(u1 + shiftX, v0, z, u1, v0);
+        int c = part.AddVertex(u1 + shiftX, v1, z, u1, v1), d = part.AddVertex(u0 + shiftX, v1, z, u0, v1);
+        part.Indices.AddRange([a, b, c, a, c, d]);
+    }
+
+    private static ShipModel Model(Action<MeshPart> build)
+    {
+        var model = new ShipModel { HasAuthoredUvs = true };
+        var part = new MeshPart(SurfaceKind.Textured);
+        build(part);
+        model.Parts.Add(part);
+        return model;
+    }
+
+    private static PixelBuffer Filled(int width, int height, Rgb color)
+    {
+        var image = new PixelBuffer(width, height);
+        for (int i = 0; i < image.Data.Length; i += 4)
+        {
+            image.Data[i] = color.B; image.Data[i + 1] = color.G; image.Data[i + 2] = color.R; image.Data[i + 3] = 255;
+        }
+        return image;
+    }
+
+    private static Rgb At(PixelBuffer image, int x, int y)
+    {
+        int o = (y * image.Width + x) * 4;
+        return new Rgb(image.Data[o + 2], image.Data[o + 1], image.Data[o]);
+    }
+
+    private static readonly Rgb Blue = new(30, 60, 200), Red = new(200, 30, 30), Grey = new(120, 120, 120);
+
+    [Fact]
+    public void Separate_rectangles_are_separate_islands()
+    {
+        var model = Model(p => { Quad(p, 0.05, 0.1, 0.45, 0.9); Quad(p, 0.55, 0.1, 0.95, 0.9, z: 1); });
+        var map = IslandMap.Build(model, _ => true, 256);
+        Assert.Equal(2, map.Count);
+        Assert.NotEqual(0, map.IdAt(64, 128));
+        Assert.NotEqual(map.IdAt(64, 128), map.IdAt(192, 128));
+        Assert.Equal(0, map.IdAt(128, 128));
+
+        var left = map.Around(0.25, 0.5)!;
+        Assert.Equal(1, left.Coverage(0.25, 0.5), 3);
+        Assert.Equal(1, left.Coverage(0.44, 0.5), 3);
+        Assert.Equal(0, left.Coverage(0.75, 0.5), 3);
+        Assert.Equal(0, left.Coverage(0.5, 0.5), 3);
+    }
+
+    [Fact]
+    public void Triangles_that_share_corners_form_one_island()
+    {
+        // Two rectangles side by side, with the shared corners stored twice as exporters do at hard edges.
+        var model = Model(p => { Quad(p, 0.1, 0.1, 0.5, 0.9); Quad(p, 0.5, 0.1, 0.9, 0.9); });
+        Assert.Equal(1, IslandMap.Build(model, _ => true, 256).Count);
+    }
+
+    [Fact]
+    public void Islands_that_only_touch_in_the_texture_stay_apart()
+    {
+        // Same texture edge, different places on the ship.
+        var model = Model(p => { Quad(p, 0.1, 0.1, 0.5, 0.9); Quad(p, 0.5, 0.1, 0.9, 0.9, z: 3, shiftX: 7); });
+        var map = IslandMap.Build(model, _ => true, 256);
+        Assert.Equal(2, map.Count);
+        var left = map.Around(0.3, 0.5)!;
+        Assert.Equal(1, left.Coverage(0.3, 0.5), 3);
+        Assert.Equal(0, left.Coverage(0.7, 0.5), 3);
+    }
+
+    [Fact]
+    public void Parts_that_use_the_same_texels_form_one_island()
+    {
+        // Port and starboard sides mapped to the same area.
+        var model = Model(p => { Quad(p, 0.1, 0.1, 0.9, 0.9); Quad(p, 0.3, 0.3, 0.7, 0.7, z: 5, shiftX: 2); });
+        Assert.Equal(1, IslandMap.Build(model, _ => true, 256).Count);
+    }
+
+    [Fact]
+    public void Only_the_chosen_parts_are_mapped()
+    {
+        var model = new ShipModel { HasAuthoredUvs = true };
+        var hull = new MeshPart(SurfaceKind.Textured) { Material = new PartMaterial { Name = "hull" } };
+        var gun = new MeshPart(SurfaceKind.Textured) { Material = new PartMaterial { Name = "gun" } };
+        Quad(hull, 0.1, 0.1, 0.4, 0.4);
+        Quad(gun, 0.6, 0.6, 0.9, 0.9);
+        model.Parts.Add(hull);
+        model.Parts.Add(gun);
+        var map = IslandMap.Build(model, p => p.Material?.TextureKey == "hull", 128);
+        Assert.Equal(1, map.Count);
+        Assert.Equal(0, map.IdAt(96, 96));
+    }
+
+    [Fact]
+    public void Around_takes_the_nearest_island_in_a_gap_and_none_far_away()
+    {
+        var model = Model(p => Quad(p, 0.1, 0.1, 0.4, 0.4));
+        var map = IslandMap.Build(model, _ => true, 256);
+        Assert.NotNull(map.Around(0.41, 0.25));
+        Assert.Null(map.Around(0.8, 0.8));
+    }
+
+    [Fact]
+    public void Repeating_coordinates_land_in_the_first_tile()
+    {
+        var model = Model(p => Quad(p, 2.1, -0.9, 2.4, -0.6));
+        var map = IslandMap.Build(model, _ => true, 128);
+        Assert.Equal(1, map.Count);
+        Assert.NotEqual(0, map.IdAt(32, 32));
+    }
+
+    [Fact]
+    public void A_clipped_stamp_stays_on_its_island()
+    {
+        var model = Model(p => { Quad(p, 0.0, 0.0, 0.48, 1.0); Quad(p, 0.52, 0.0, 1.0, 1.0, z: 1); });
+        var map = IslandMap.Build(model, _ => true, 256);
+        var target = Filled(200, 200, Grey);
+        // The stamp is centred on the left island and wide enough to reach well into the right one.
+        var stamp = new SkinStamp("s", 0.4, 0.5, 0.5);
+        Stamps.Draw(target, Filled(40, 40, Red), stamp, map.Around(stamp.X, stamp.Y));
+        Assert.Equal(Red, At(target, 70, 100));
+        Assert.Equal(Red, At(target, 92, 100));
+        Assert.Equal(Grey, At(target, 110, 100));
+        Assert.Equal(Grey, At(target, 125, 100));
+
+        var open = Filled(200, 200, Grey);
+        Stamps.Draw(open, Filled(40, 40, Red), stamp);
+        Assert.Equal(Red, At(open, 125, 100));
+    }
+
+    [Fact]
+    public void Render_clips_stamps_unless_they_run_across_parts()
+    {
+        var model = Model(p => { Quad(p, 0.0, 0.0, 0.48, 1.0); Quad(p, 0.52, 0.0, 1.0, 1.0, z: 1); });
+        var map = IslandMap.Build(model, _ => true, 256);
+        var recipe = new SkinRecipe
+        {
+            Pattern = PatternKind.Solid, Color1 = Grey, Fade = 0, Rust = 0, Grime = 0, Plating = 0,
+            Stamps = [new SkinStamp("s", 0.4, 0.5, 0.5)],
+        };
+        var image = Filled(40, 40, Red);
+        var clipped = SkinRenderer.Render(recipe, 200, 200, null, 1, stampImage: _ => image, islands: map);
+        Assert.Equal(Red, At(clipped, 70, 100));
+        Assert.Equal(Grey, At(clipped, 125, 100));
+
+        recipe.Stamps = [recipe.Stamps[0] with { AcrossParts = true }];
+        var across = SkinRenderer.Render(recipe, 200, 200, null, 1, stampImage: _ => image, islands: map);
+        Assert.Equal(Red, At(across, 125, 100));
+    }
+
+    [Fact]
+    public void Stamps_saved_without_the_setting_are_clipped()
+    {
+        var recipe = SkinRecipe.FromJson("""{"Stamps":[{"ImagePath":"a.png","X":0.2,"Y":0.3,"Size":0.1,"Rotation":0,"Flip":false,"RemoveBackground":true}]}""");
+        Assert.False(Assert.Single(recipe.Stamps).AcrossParts);
+        recipe.Stamps = [recipe.Stamps[0] with { AcrossParts = true }];
+        Assert.True(SkinRecipe.FromJson(recipe.ToJson()).Stamps[0].AcrossParts);
+    }
+
+    [Fact]
+    public void Colour_area_follows_the_colour_under_the_stamp()
+    {
+        // Blue paint on the left with a small dark fitting in it, grey deck on the right.
+        var texture = Filled(256, 128, Blue);
+        for (int y = 0; y < 128; y++)
+            for (int x = 140; x < 256; x++) { int o = (y * 256 + x) * 4; texture.Data[o] = Grey.B; texture.Data[o + 1] = Grey.G; texture.Data[o + 2] = Grey.R; }
+        for (int y = 56; y < 68; y++)
+            for (int x = 60; x < 72; x++) { int o = (y * 256 + x) * 4; texture.Data[o] = 20; texture.Data[o + 1] = 20; texture.Data[o + 2] = 20; }
+        PaintRegion[] regions = [new(Blue, true, 0.5), new(Grey, false, 0.45), new(new Rgb(20, 20, 20), false, 0.01)];
+
+        var area = PaintRegions.AreaAround(texture, regions, 0.2, 0.3)!;
+        Assert.Equal(1, area.Coverage(0.2, 0.3), 3);
+        Assert.Equal(1, area.Coverage(0.5, 0.9), 3);
+        Assert.Equal(0, area.Coverage(0.8, 0.5), 3);
+        // The fitting is enclosed by the paint, so it belongs to the area.
+        Assert.Equal(1, area.Coverage(66 / 256.0, 62 / 128.0), 3);
+
+        var deck = PaintRegions.AreaAround(texture, regions, 0.8, 0.5)!;
+        Assert.Equal(1, deck.Coverage(0.8, 0.5), 3);
+        Assert.Equal(0, deck.Coverage(0.2, 0.3), 3);
+        Assert.Null(PaintRegions.AreaAround(texture, [], 0.2, 0.3));
+    }
+
+    [Fact]
+    public void Render_without_a_model_clips_stamps_to_the_colour_area()
+    {
+        var texture = Filled(256, 128, Blue);
+        for (int y = 0; y < 128; y++)
+            for (int x = 128; x < 256; x++) { int o = (y * 256 + x) * 4; texture.Data[o] = Grey.B; texture.Data[o + 1] = Grey.G; texture.Data[o + 2] = Grey.R; }
+        var recipe = new SkinRecipe
+        {
+            Blend = BlendMode.Tint, Opacity = 0, Fade = 0, Rust = 0, Grime = 0, Plating = 0,
+            Regions = [new(Blue, true, 0.5), new(Grey, false, 0.5)],
+            Stamps = [new SkinStamp("s", 0.42, 0.5, 0.5)],
+        };
+        var image = Filled(40, 40, Red);
+        var result = SkinRenderer.Render(recipe, 256, 128, texture, 1, stampImage: _ => image);
+        Assert.Equal(Red, At(result, 100, 64));
+        Assert.Equal(Grey, At(result, 136, 64));
+    }
+}
+
+public class ModelCatalogTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "wos-models-" + Guid.NewGuid().ToString("N"));
+
+    public ModelCatalogTests() => Directory.CreateDirectory(_root);
+
+    public void Dispose() => Directory.Delete(_root, true);
+
+    private string Touch(string relative)
+    {
+        string path = Path.Combine(_root, relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path, [0]);
+        return path;
+    }
+
+    [Fact]
+    public void Find_lists_glb_files_of_the_folder_and_its_subfolders()
+    {
+        Touch("Lepanto.glb");
+        Touch("notes.txt");
+        Touch("hull.obj");
+        Touch(Path.Combine("Japan", "Yamato.GLB"));
+        var entries = ModelCatalog.Find(_root);
+        Assert.Equal(["Japan" + Path.DirectorySeparatorChar + "Yamato", "Lepanto"], entries.Select(e => e.Name));
+        Assert.All(entries, e => Assert.True(File.Exists(e.Path)));
+    }
+
+    [Fact]
+    public void Find_returns_nothing_for_a_missing_or_empty_folder()
+    {
+        Assert.Empty(ModelCatalog.Find(Path.Combine(_root, "missing")));
+        Assert.Empty(ModelCatalog.Find(null));
+        Assert.Empty(ModelCatalog.Find("  "));
+        Assert.Empty(ModelCatalog.Find(_root));
+    }
+
+    [Fact]
+    public void Match_fits_model_names_to_texture_names()
+    {
+        ModelEntry[] entries =
+        [
+            new(Path.Combine("m", "Lepanto.glb"), "Lepanto"), new(Path.Combine("m", "Roma.glb"), "Roma"),
+            new(Path.Combine("m", "ISB007_Lepanto_1945.glb"), "ISB007_Lepanto_1945"), new(Path.Combine("m", "ab.glb"), "ab"),
+        ];
+        Assert.Equal("ISB007_Lepanto_1945", ModelCatalog.Match(entries, Path.Combine("x", "ISB007_Lepanto_1945_a.dd0"))?.Name);
+        Assert.Equal("Lepanto", ModelCatalog.Match(entries[..2], "ISB007_Lepanto_1945_DeckHouse_a.dds")?.Name);
+        Assert.Equal("Roma", ModelCatalog.Match(entries, "ISB510_Roma_1943_a.dds")?.Name);
+        Assert.Null(ModelCatalog.Match(entries, "JSB018_Yamato_1945_a.dds"));
+        Assert.Null(ModelCatalog.Match(entries, null));
+        Assert.Null(ModelCatalog.Match([], "ISB007_Lepanto_1945_a.dds"));
+    }
+}

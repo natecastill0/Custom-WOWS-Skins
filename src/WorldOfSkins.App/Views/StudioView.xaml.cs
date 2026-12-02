@@ -36,6 +36,9 @@ public partial class StudioView : UserControl
 
     private void OnFlipChanged(object sender, RoutedEventArgs e) => _viewModel?.ReloadModel();
 
+    /// <summary>Picks up files added to the models folder since the list was read.</summary>
+    private void OnModelListOpened(object? sender, EventArgs e) => _ = _viewModel?.RefreshModelFilesAsync();
+
     /// <summary>Click or drag in the Texture view moves the stamp edited last.</summary>
     private void OnTexturePointer(object sender, System.Windows.Input.MouseEventArgs e)
     {

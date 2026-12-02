@@ -293,7 +293,7 @@
                     <Expander x:Name="StampsSection" Header="Stamps" IsExpanded="{Binding StampsExpanded, Mode=TwoWay}" Margin="0,0,0,8">
                         <StackPanel>
                             <TextBlock Style="{StaticResource WosCaption}" Margin="0,0,0,8"
-                                       Text="Images drawn on the skin, such as an emblem or a character. Click or drag in the Texture view to move the stamp edited last." />
+                                       Text="Images drawn on the skin, such as an emblem or a character. Click or drag in the Texture view to move the stamp edited last. A stamp stays on the part of the ship under its center." />
                             <Button Content="Add stamp" Command="{Binding AddStampCommand}" HorizontalAlignment="Left" />
                             <ItemsControl ItemsSource="{Binding StampItems}" Focusable="False" Margin="0,10,0,0">
                                 <ItemsControl.ItemTemplate>
@@ -325,6 +325,8 @@
                                                 <c:ParamSlider Label="Rotation" Value="{Binding Rotation}" Minimum="-180" Maximum="180" Format="0°" />
                                                 <CheckBox Content="Mirror" IsChecked="{Binding Flip}" />
                                                 <CheckBox Content="Remove white background" IsChecked="{Binding RemoveBackground}" />
+                                                <CheckBox Content="Keep on one part of the ship" IsChecked="{Binding Clip}"
+                                                          ToolTip="Cuts the stamp off at the border of the part under its center. Clear it to let the stamp run over neighboring parts." />
                                             </StackPanel>
                                         </Border>
                                     </DataTemplate>
@@ -379,6 +381,17 @@
                                 <Button Content="Import model" Command="{Binding ImportModelCommand}" />
                                 <Button Content="Remove" Command="{Binding ClearModelCommand}" Margin="8,0,0,0" />
                             </StackPanel>
+                            <TextBlock Text="Models folder" Margin="0,12,0,4" />
+                            <ComboBox x:Name="ModelList" ItemsSource="{Binding ModelFiles}" SelectedItem="{Binding SelectedModelFile}"
+                                      DisplayMemberPath="Name" IsEnabled="{Binding HasModelFiles}" HorizontalAlignment="Stretch"
+                                      DropDownOpened="OnModelListOpened" AutomationProperties.Name="Model from the models folder" />
+                            <TextBlock Style="{StaticResource WosCaption}" Text="{Binding ModelFilesLabel}" TextWrapping="Wrap" Margin="0,6,0,8" />
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="Choose folder" Command="{Binding ChooseModelsFolderCommand}" />
+                                <Button Content="Open folder" Command="{Binding OpenModelsFolderCommand}" Margin="8,0,0,0" />
+                            </StackPanel>
+                            <TextBlock Style="{StaticResource WosCaption}" TextWrapping="Wrap" Margin="0,6,0,0"
+                                       Text="Put any number of .glb files in the folder and pick one from the list. When a texture is imported, the model whose file name fits the texture name is loaded." />
                             <StackPanel Visibility="{Binding HasSkinTargets, Converter={StaticResource BoolToVis}}" Margin="0,12,0,0">
                                 <TextBlock Text="Apply skin to" Margin="0,0,0,4" />
                                 <ComboBox ItemsSource="{Binding SkinTargets}" SelectedItem="{Binding SkinTarget}" HorizontalAlignment="Stretch"

@@ -34,6 +34,9 @@ public static class AppPaths
     public static string LibraryFolder { get; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "World of Skins");
 
+    /// <summary>Folder for ship models (.glb) until another one is chosen.</summary>
+    public static string ModelsFolder => Path.Combine(LibraryFolder, "Models");
+
     public static string SettingsFile => Path.Combine(DataFolder, "settings.json");
     public static string ManifestFile => Path.Combine(DataFolder, "installed.json");
     public static string LogFile => Path.Combine(DataFolder, "error.log");
@@ -61,6 +64,9 @@ public sealed class AppSettings
     public bool ExportSquare { get; set; }
     public bool ExportMipmaps { get; set; } = true;
     public bool InstallMipSet { get; set; } = true;
+
+    /// <summary>Folder that holds ship models (.glb). Null for the default folder.</summary>
+    public string? ModelsFolder { get; set; }
 
     public static AppSettings Load()
     {
