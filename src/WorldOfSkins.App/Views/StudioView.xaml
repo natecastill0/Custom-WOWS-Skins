@@ -585,14 +585,14 @@
                         <StackPanel Visibility="{Binding Step, Converter={StaticResource IsEqual}, ConverterParameter=Placement}">
                             <TextBlock Style="{StaticResource StudioHeading}" Text="Stamps" />
                             <TextBlock Style="{StaticResource WosCaption}" Margin="0,0,0,8"
-                                       Text="Images drawn once on the texture being edited, such as a character or an emblem. Click a stamp below to select it, then click or drag in the Texture view to move it. With a ship model loaded, a stamp stays on the part of the ship under its center." />
+                                       Text="Images drawn once on the texture being edited, such as a character or an emblem. Click a stamp below or in the Texture view to select it, then drag it. A click beside the stamps moves the selected stamp there. With a ship model loaded, a stamp stays on the part of the ship under its center." />
                             <Button Content="Add stamp image" Command="{Binding AddStampCommand}" HorizontalAlignment="Left" />
                             <CheckBox IsChecked="{Binding ShowGrid}" Margin="0,10,0,0">
                                 <TextBlock Text="Show the pixel grid and stamp numbers in the Texture view" TextWrapping="Wrap" />
                             </CheckBox>
                             <CheckBox IsChecked="{Binding PickOnDrag}" Margin="0,2,0,0"
-                                      ToolTip="A drag that starts on the texture being edited moves the stamp. A drag that starts anywhere else turns the view. Holding Shift does the same in any step.">
-                                <TextBlock Text="Move the selected stamp by dragging on the ship in 3D" TextWrapping="Wrap" />
+                                      ToolTip="A drag that starts on a stamp selects and moves it. A drag that starts elsewhere on the texture being edited moves the selected stamp. A drag that starts anywhere else turns the view. Holding Shift does the same in any step.">
+                                <TextBlock Text="Move stamps by dragging on the ship in 3D" TextWrapping="Wrap" />
                             </CheckBox>
                             <ItemsControl ItemsSource="{Binding StampItems}" Focusable="False" Margin="0,12,0,0">
                                 <ItemsControl.ItemTemplate>

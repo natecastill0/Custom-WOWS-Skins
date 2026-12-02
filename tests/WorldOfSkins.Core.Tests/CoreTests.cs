@@ -992,6 +992,46 @@ public class StampTests
     }
 
     [Fact]
+    public void Contains_follows_the_size_aspect_and_rotation_of_a_stamp()
+    {
+        // 40 pixels high and 80 wide on a 200 by 100 texture, centred at 100, 50.
+        var stamp = new SkinStamp("stamp.png", 0.5, 0.5, Size: 0.4);
+        Assert.True(Stamps.Contains(stamp, 2, 0.5, 0.5, 200, 100));
+        Assert.True(Stamps.Contains(stamp, 2, 0.69, 0.5, 200, 100));
+        Assert.False(Stamps.Contains(stamp, 2, 0.71, 0.5, 200, 100));
+        Assert.True(Stamps.Contains(stamp, 2, 0.5, 0.69, 200, 100));
+        Assert.False(Stamps.Contains(stamp, 2, 0.5, 0.71, 200, 100));
+
+        // A quarter turn swaps the reach along the two axes.
+        var turned = stamp with { Rotation = 90 };
+        Assert.False(Stamps.Contains(turned, 2, 0.69, 0.5, 200, 100));
+        Assert.True(Stamps.Contains(turned, 2, 0.59, 0.5, 200, 100));
+        Assert.True(Stamps.Contains(turned, 2, 0.5, 0.89, 200, 100));
+        Assert.False(Stamps.Contains(turned, 2, 0.5, 0.91, 200, 100));
+        Assert.False(Stamps.Contains(stamp, 2, 0.5, 0.5, 0, 0));
+    }
+
+    [Fact]
+    public void HitTest_returns_the_preferred_stamp_then_the_one_drawn_last()
+    {
+        SkinStamp[] stamps =
+        [
+            new("a.png", 0.3, 0.5, Size: 0.4),
+            new("b.png", 0.4, 0.5, Size: 0.4),
+            new("c.png", 0.8, 0.5, Size: 0.2),
+        ];
+        static double Square(SkinStamp stamp) => 1;
+
+        Assert.Equal(0, Stamps.HitTest(stamps, Square, 0.15, 0.5, 100, 100));
+        // Both a and b cover this point.
+        Assert.Equal(1, Stamps.HitTest(stamps, Square, 0.35, 0.5, 100, 100));
+        Assert.Equal(0, Stamps.HitTest(stamps, Square, 0.35, 0.5, 100, 100, preferred: 0));
+        Assert.Equal(2, Stamps.HitTest(stamps, Square, 0.8, 0.5, 100, 100, preferred: 0));
+        Assert.Equal(-1, Stamps.HitTest(stamps, Square, 0.8, 0.9, 100, 100));
+        Assert.Equal(-1, Stamps.HitTest([], Square, 0.5, 0.5, 100, 100, preferred: 3));
+    }
+
+    [Fact]
     public void Render_draws_stamps_through_the_resolver_and_skips_missing_images()
     {
         var recipe = new SkinRecipe

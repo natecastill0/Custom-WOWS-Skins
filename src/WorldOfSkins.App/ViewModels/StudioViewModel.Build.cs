@@ -12,6 +12,7 @@ public sealed partial class StudioViewModel
     private List<StampItem> _stampItems = [];
     private StampItem? _activeStamp;
     private int _activeStampIndex = -1;
+    private double _grabX, _grabY;
     private bool _syncingStamps;
     private bool _showGrid = true;
     private bool _pickOnDrag;
@@ -99,6 +100,30 @@ public sealed partial class StudioViewModel
 
     /// <summary>Moves the selected stamp to a point of the texture, given as fractions of its width and height.</summary>
     public void MoveActiveStamp(double x, double y) => _activeStamp?.MoveTo(Math.Clamp(x, 0, 1), Math.Clamp(y, 0, 1));
+
+    /// <summary>
+    /// Starts a drag at a point of the texture, given as fractions of its width and height. A stamp under the
+    /// point becomes the selected stamp and stays where it is. Without one, the selected stamp moves to the point.
+    /// </summary>
+    public void GrabStamp(double x, double y)
+    {
+        _grabX = _grabY = 0;
+        var (width, height) = SourceSize();
+        var stamps = _stampItems.Select(i => i.ToStamp()).ToArray();
+        int hit = Stamps.HitTest(stamps, _stampImages.Aspect, x, y, width, height, _activeStampIndex);
+        if (hit < 0)
+        {
+            MoveActiveStamp(x, y);
+            return;
+        }
+        SetActiveStamp(_stampItems[hit]);
+        // The stamp keeps its distance to the pointer, so it does not jump when the drag starts.
+        _grabX = stamps[hit].X - x;
+        _grabY = stamps[hit].Y - y;
+    }
+
+    /// <summary>Continues a drag started with <see cref="GrabStamp"/>: the selected stamp follows the point.</summary>
+    public void DragStamp(double x, double y) => MoveActiveStamp(x + _grabX, y + _grabY);
 
     private async void AddStamp()
     {

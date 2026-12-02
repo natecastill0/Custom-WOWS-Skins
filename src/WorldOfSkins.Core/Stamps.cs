@@ -115,6 +115,44 @@ public static class Stamps
         return cut;
     }
 
+    /// <summary>
+    /// True when a point of the texture, given as fractions of its width and height, lies inside the rotated
+    /// rectangle of a stamp.
+    /// </summary>
+    /// <param name="aspect">Width of the stamp image divided by its height.</param>
+    /// <param name="width">Width of the texture in pixels.</param>
+    /// <param name="height">Height of the texture in pixels.</param>
+    public static bool Contains(SkinStamp stamp, double aspect, double x, double y, int width, int height)
+    {
+        if (width < 1 || height < 1) return false;
+        double stampHeight = Math.Clamp(stamp.Size, 0.005, 4) * height;
+        double stampWidth = stampHeight * Math.Clamp(aspect, 0.05, 20);
+        double angle = stamp.Rotation * Math.PI / 180.0;
+        double cos = Math.Cos(angle), sin = Math.Sin(angle);
+        // The point in the stamp's own frame, as in Draw.
+        double dx = (x - stamp.X) * width, dy = (y - stamp.Y) * height;
+        double u = dx * cos + dy * sin, v = -dx * sin + dy * cos;
+        return Math.Abs(u) <= stampWidth / 2 && Math.Abs(v) <= stampHeight / 2;
+    }
+
+    /// <summary>
+    /// Returns the index of the stamp under a point of the texture, or -1 when there is none. Where stamps
+    /// overlap, the preferred one wins, then the one drawn last.
+    /// </summary>
+    /// <param name="aspect">Returns the width of a stamp's image divided by its height.</param>
+    /// <param name="preferred">Index of the stamp that wins an overlap, or -1 for none.</param>
+    public static int HitTest(IReadOnlyList<SkinStamp> stamps, Func<SkinStamp, double> aspect, double x, double y,
+        int width, int height, int preferred = -1)
+    {
+        if (preferred >= 0 && preferred < stamps.Count && Contains(stamps[preferred], aspect(stamps[preferred]), x, y, width, height))
+            return preferred;
+        for (int i = stamps.Count - 1; i >= 0; i--)
+        {
+            if (Contains(stamps[i], aspect(stamps[i]), x, y, width, height)) return i;
+        }
+        return -1;
+    }
+
     /// <summary>Draws a prepared image on the target at the stamp's position, size, and rotation.</summary>
     /// <param name="clip">Area the stamp is limited to, or null for none.</param>
     public static void Draw(PixelBuffer target, PixelBuffer cutout, SkinStamp stamp, ClipMask? clip = null)

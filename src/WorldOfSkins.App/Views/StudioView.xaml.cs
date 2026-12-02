@@ -8,11 +8,16 @@ namespace WorldOfSkins.App.Views;
 public partial class StudioView : UserControl
 {
     private StudioViewModel? _viewModel;
+    private bool _textureDrag;
 
     public StudioView()
     {
         InitializeComponent();
-        Viewport.SurfacePicked += (u, v) => _viewModel?.MoveActiveStamp(u, v);
+        Viewport.SurfacePicked += (u, v, start) =>
+        {
+            if (start) _viewModel?.GrabStamp(u, v);
+            else _viewModel?.DragStamp(u, v);
+        };
         DataContextChanged += (_, e) =>
         {
             if (_viewModel is not null) _viewModel.ViewResetRequested -= OnViewResetRequested;
@@ -56,13 +61,25 @@ public partial class StudioView : UserControl
     /// <summary>Picks up files added to the models folder since the list was read.</summary>
     private void OnModelListOpened(object? sender, EventArgs e) => _ = _viewModel?.RefreshModelFilesAsync();
 
-    /// <summary>Click or drag in the Texture view moves the selected stamp.</summary>
+    /// <summary>
+    /// A press in the Texture view selects the stamp under the pointer, and a drag moves it. A press beside the
+    /// stamps moves the selected stamp there.
+    /// </summary>
     private void OnTexturePointer(object sender, System.Windows.Input.MouseEventArgs e)
     {
-        if (e.LeftButton != System.Windows.Input.MouseButtonState.Pressed) return;
+        if (e.LeftButton != System.Windows.Input.MouseButtonState.Pressed)
+        {
+            _textureDrag = false;
+            return;
+        }
         if (sender is not FrameworkElement image || image.ActualWidth <= 0 || image.ActualHeight <= 0) return;
         var point = e.GetPosition(image);
-        _viewModel?.MoveActiveStamp(point.X / image.ActualWidth, point.Y / image.ActualHeight);
+        double x = point.X / image.ActualWidth, y = point.Y / image.ActualHeight;
+        // A press, or a drag that comes in from outside the texture, starts a new drag.
+        bool start = !_textureDrag || e is System.Windows.Input.MouseButtonEventArgs;
+        _textureDrag = true;
+        if (start) _viewModel?.GrabStamp(x, y);
+        else _viewModel?.DragStamp(x, y);
     }
 
     // A Border does not clip children to its rounded corners, so clip the content explicitly.

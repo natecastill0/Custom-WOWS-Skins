@@ -101,9 +101,9 @@ public partial class ShipViewport : UserControl
 
     /// <summary>
     /// Raised with a point of the skin texture, as fractions of its width and height, while the pointer is dragged
-    /// over the surface that shows it.
+    /// over the surface that shows it. The last value is true for the point a drag starts at.
     /// </summary>
-    public event Action<double, double>? SurfacePicked;
+    public event Action<double, double, bool>? SurfacePicked;
 
     private void Attach()
     {
@@ -247,7 +247,7 @@ public partial class ShipViewport : UserControl
     }
 
     /// <summary>Finds the point of the skin texture under a point of the view and reports it.</summary>
-    private bool Pick(Point point)
+    private bool Pick(Point point, bool start)
     {
         if (_renderer is null || Model is not { } model || Surface.ActualWidth < 8 || Surface.ActualHeight < 8) return false;
         if (!Matrix4x4.Invert(_renderer.World, out var toModel)) return false;
@@ -278,7 +278,7 @@ public partial class ShipViewport : UserControl
 
         var hit = ModelPicker.Pick(model, Shows, Hides, Vector3.Transform(position, toModel), Vector3.TransformNormal(direction, toModel));
         if (hit is not { } uv) return false;
-        SurfacePicked?.Invoke(uv.U, uv.V);
+        SurfacePicked?.Invoke(uv.U, uv.V, start);
         return true;
     }
 
@@ -330,9 +330,9 @@ public partial class ShipViewport : UserControl
             return;
         }
         _lastMouse = e.GetPosition(Surface);
-        // A drag that starts on the skin moves the stamp; one that starts elsewhere turns the view.
+        // A drag that starts on the skin moves a stamp; one that starts elsewhere turns the view.
         _picking = e.ChangedButton == MouseButton.Left && SurfacePicked is not null
-                   && (PickOnDrag || Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) && Pick(_lastMouse);
+                   && (PickOnDrag || Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) && Pick(_lastMouse, start: true);
         Surface.CaptureMouse();
         Focus();
     }
@@ -345,7 +345,7 @@ public partial class ShipViewport : UserControl
         _lastMouse = p;
         if (_picking)
         {
-            if (e.LeftButton == MouseButtonState.Pressed) Pick(p);
+            if (e.LeftButton == MouseButtonState.Pressed) Pick(p, start: false);
             return;
         }
         if (e.LeftButton == MouseButtonState.Pressed)

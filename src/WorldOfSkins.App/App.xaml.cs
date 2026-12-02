@@ -382,7 +382,18 @@ public partial class App : Application
                 Fail("The generated stamp image did not load.");
                 return;
             }
-            studio.MoveActiveStamp(0.3, 0.3);
+            // A press beside the stamp moves it there. A press on it keeps its distance to the pointer during the drag.
+            studio.GrabStamp(0.8, 0.8);
+            var placed = studio.StampItems[^1];
+            bool jumped = Math.Abs(placed.X - 0.8) < 1e-6 && Math.Abs(placed.Y - 0.8) < 1e-6;
+            studio.GrabStamp(0.81, 0.8);
+            bool held = Math.Abs(placed.X - 0.8) < 1e-6 && Math.Abs(placed.Y - 0.8) < 1e-6;
+            studio.DragStamp(0.31, 0.3);
+            if (!jumped || !held || Math.Abs(placed.X - 0.3) > 1e-6 || Math.Abs(placed.Y - 0.3) > 1e-6)
+            {
+                Fail($"A drag in the Texture view left the stamp at {placed.X:0.###}, {placed.Y:0.###}. Moved by a press beside it: {jumped}. Kept by a press on it: {held}.");
+                return;
+            }
             studio.Recipe.Saturation = 1.3;
             studio.Recipe.Gamma = 0.8;
             studio.Step = StudioStep.Placement;
