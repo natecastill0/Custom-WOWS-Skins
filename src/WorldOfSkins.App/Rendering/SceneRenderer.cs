@@ -419,12 +419,12 @@ public sealed unsafe class SceneRenderer : IDisposable
             _context.Draw(part.VertexCount, 0);
         }
 
+        // The ship mirrored in the sea plane, at half size, for the water to reflect.
+        // The shadow map can be read only once it is no longer the depth output.
+        _context.OMSetRenderTargets(_reflect!.View, _reflectDsv);
         _context.RSSetState(_raster);
         _context.PSSetShaderResource(1, _shadowSrv);
         _context.PSSetShaderResource(2, _waveSrv);
-
-        // The ship mirrored in the sea plane, at half size, for the water to reflect.
-        _context.OMSetRenderTargets(_reflect!.View, _reflectDsv);
         _context.ClearRenderTargetView(_reflect.View, new Color4(0f, 0f, 0f, 0f));
         _context.ClearDepthStencilView(_reflectDsv!, DepthStencilClearFlags.Depth, 1f, 0);
         _context.RSSetViewport(new Viewport(_reflect.Width, _reflect.Height));
