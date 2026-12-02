@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/WorldOfSkins.App/WorldOfSkins.App.csproj" />
+    <Project Path="src/WorldOfSkins.Core/WorldOfSkins.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/WorldOfSkins.Core.Tests/WorldOfSkins.Core.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/RenderPreview/RenderPreview.csproj" />
+  </Folder>
+</Solution>

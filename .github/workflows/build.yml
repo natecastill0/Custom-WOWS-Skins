@@ -1,0 +1,82 @@
+name: build
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Test
+        run: dotnet test tests/WorldOfSkins.Core.Tests -c Release
+
+      - name: Publish
+        shell: pwsh
+        run: |
+          $options = @(
+            'publish', 'src/WorldOfSkins.App', '-c', 'Release', '-r', 'win-x64', '--self-contained',
+            '-p:PublishSingleFile=true', '-p:IncludeNativeLibrariesForSelfExtract=true',
+            '-p:EnableCompressionInSingleFile=true', '-p:DebugType=none', '-o', 'publish/win-x64'
+          )
+          if ($env:GITHUB_REF_TYPE -eq 'tag') { $options += "-p:Version=$($env:GITHUB_REF_NAME.TrimStart('v'))" }
+          dotnet @options
+          if ($LASTEXITCODE -ne 0) { throw "Publish failed with exit code $LASTEXITCODE." }
+
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          $process = Start-Process publish/win-x64/WorldOfSkins.exe -ArgumentList '--smoke-test', "$PWD\smoke" -PassThru
+          if (-not $process.WaitForExit(120000)) { $process.Kill(); throw 'Smoke test timed out.' }
+          if (Test-Path smoke/result.txt) { Get-Content smoke/result.txt }
+          if ($process.ExitCode -ne 0) { throw "Smoke test failed with exit code $($process.ExitCode)." }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: smoke-screenshots
+          path: smoke
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: WorldOfSkins-win-x64
+          path: publish/win-x64
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: WorldOfSkins-win-x64
+          path: dist
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          (cd dist && sha256sum WorldOfSkins.exe > WorldOfSkins.exe.sha256)
+          options=(--title "World of Skins ${TAG#v}" --verify-tag)
+          notes="docs/releases/$TAG.md"
+          if [ -f "$notes" ]; then options+=(--notes-file "$notes"); else options+=(--generate-notes); fi
+          case "$TAG" in *-*) options+=(--prerelease) ;; esac
+          gh release create "$TAG" dist/WorldOfSkins.exe dist/WorldOfSkins.exe.sha256 "${options[@]}"

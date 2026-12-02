@@ -1,0 +1,463 @@
+using WorldOfSkins.Core;
+
+namespace WorldOfSkins.Core.Tests;
+
+public class RendererTests
+{
+    [Fact]
+    public void Render_IsDeterministic()
+    {
+        var recipe = new SkinRecipe { Pattern = PatternKind.Dazzle, Seed = 5 };
+        var a = SkinRenderer.Render(recipe, 256, 64);
+        var b = SkinRenderer.Render(recipe.Clone(), 256, 64);
+        Assert.Equal(a.Data, b.Data);
+    }
+
+    [Fact]
+    public void Render_ChangesWithSeed()
+    {
+        var a = SkinRenderer.Render(new SkinRecipe { Seed = 1 }, 128, 64);
+        var b = SkinRenderer.Render(new SkinRecipe { Seed = 2 }, 128, 64);
+        Assert.NotEqual(a.Data, b.Data);
+    }
+
+    [Theory]
+    [MemberData(nameof(Kinds))]
+    public void Render_EveryPatternUsesSeveralColors(PatternKind kind)
+    {
+        var recipe = new SkinRecipe { Pattern = kind, Fade = 0, Rust = 0, Grime = 0, Plating = 0, Distortion = 0 };
+        var image = SkinRenderer.Render(recipe, 512, 128, null, 1);
+        var distinct = new HashSet<int>();
+        for (int i = 0; i < image.Data.Length; i += 4) distinct.Add(image.Data[i + 2] >> 3 << 10 | image.Data[i + 1] >> 3 << 5 | image.Data[i] >> 3);
+        if (kind == PatternKind.Solid) Assert.True(distinct.Count <= 3);
+        else Assert.True(distinct.Count >= 2, $"{kind} produced {distinct.Count} colors");
+        for (int i = 3; i < image.Data.Length; i += 4) Assert.Equal(255, image.Data[i]);
+    }
+
+    public static IEnumerable<object[]> Kinds() => Enum.GetValues<PatternKind>().Select(k => new object[] { k });
+
+    [Fact]
+    public void Render_KeepsBaseAlphaAndHonorsOpacity()
+    {
+        var baseTex = new PixelBuffer(64, 64);
+        for (int i = 0; i < baseTex.Data.Length; i += 4)
+        {
+            baseTex.Data[i] = 10; baseTex.Data[i + 1] = 200; baseTex.Data[i + 2] = 30; baseTex.Data[i + 3] = (byte)(i / 4 % 256);
+        }
+        var recipe = new SkinRecipe { Opacity = 0, Blend = BlendMode.Multiply };
+        var image = SkinRenderer.Render(recipe, 64, 64, baseTex);
+        Assert.Equal(baseTex.Data, image.Data);
+    }
+
+    [Fact]
+    public void Render_HonorsCancellation()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        Assert.ThrowsAny<OperationCanceledException>(() => SkinRenderer.Render(new SkinRecipe(), 256, 256, null, 2, cts.Token));
+    }
+
+    [Fact]
+    public void Recipe_RoundTripsThroughJson()
+    {
+        var recipe = new SkinRecipe { Name = "Test", Pattern = PatternKind.Hex, Color2 = Rgb.FromHex("#123456"), Scale = 2.5, TargetPath = "content/a.dds" };
+        var copy = SkinRecipe.FromJson(recipe.ToJson());
+        Assert.Equal(recipe.ToJson(), copy.ToJson());
+        Assert.Equal(Rgb.FromHex("#123456"), copy.Color2);
+        Assert.Contains("\"Hex\"", recipe.ToJson());
+    }
+
+    [Theory]
+    [InlineData("#FFF", 255, 255, 255)]
+    [InlineData("1a2B3c", 0x1A, 0x2B, 0x3C)]
+    public void Rgb_ParsesHex(string text, byte r, byte g, byte b)
+    {
+        Assert.True(Rgb.TryParse(text, out var c));
+        Assert.Equal(new Rgb(r, g, b), c);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("#12345")]
+    [InlineData("zzzzzz")]
+    public void Rgb_RejectsInvalidHex(string text) => Assert.False(Rgb.TryParse(text, out _));
+}
+
+public class DdsTests
+{
+    private static PixelBuffer Gradient(int w, int h)
+    {
+        var image = new PixelBuffer(w, h);
+        for (int y = 0; y < h; y++)
+        {
+            for (int x = 0; x < w; x++)
+            {
+                int i = (y * w + x) * 4;
+                image.Data[i] = (byte)(x * 255 / Math.Max(1, w - 1));
+                image.Data[i + 1] = (byte)(y * 255 / Math.Max(1, h - 1));
+                image.Data[i + 2] = (byte)((x + y) * 127 / Math.Max(1, w + h - 2));
+                image.Data[i + 3] = (byte)(255 - x * 200 / Math.Max(1, w - 1));
+            }
+        }
+        return image;
+    }
+
+    private static double MeanError(PixelBuffer a, PixelBuffer b, bool alpha)
+    {
+        double sum = 0; int n = 0;
+        for (int i = 0; i < a.Data.Length; i++)
+        {
+            if (!alpha && i % 4 == 3) continue;
+            sum += Math.Abs(a.Data[i] - b.Data[i]); n++;
+        }
+        return sum / n;
+    }
+
+    [Fact]
+    public void Bgra8_RoundTripsExactly()
+    {
+        var image = Gradient(40, 24);
+        var decoded = Dds.Decode(Dds.Encode(image, DdsFormat.Bgra8));
+        Assert.Equal(image.Data, decoded.Data);
+    }
+
+    [Theory]
+    [InlineData(DdsFormat.Bc1, false)]
+    [InlineData(DdsFormat.Bc3, true)]
+    public void BlockFormats_RoundTripWithLowError(DdsFormat format, bool alpha)
+    {
+        var image = Gradient(64, 64);
+        var decoded = Dds.Decode(Dds.Encode(image, format));
+        Assert.Equal(64, decoded.Width);
+        Assert.True(MeanError(image, decoded, alpha) < 4.0, $"mean error {MeanError(image, decoded, alpha)}");
+    }
+
+    [Fact]
+    public void Encode_WritesExpectedSizes()
+    {
+        var image = Gradient(64, 32);
+        Assert.Equal(128 + 64 * 32 / 2, Dds.Encode(image, DdsFormat.Bc1, mipmaps: false).Length);
+        Assert.Equal(128 + 64 * 32, Dds.Encode(image, DdsFormat.Bc3, mipmaps: false).Length);
+        var withMips = Dds.Encode(image, DdsFormat.Bc1);
+        Assert.Equal(7, BitConverter.ToInt32(withMips, 28));
+    }
+
+    [Fact]
+    public void Encode_HandlesNonMultipleOfFour()
+    {
+        var image = Gradient(30, 18);
+        var decoded = Dds.Decode(Dds.Encode(image, DdsFormat.Bc3));
+        Assert.Equal((30, 18), (decoded.Width, decoded.Height));
+    }
+
+    [Fact]
+    public void Decode_RejectsGarbage()
+    {
+        Assert.Throws<InvalidDataException>(() => Dds.Decode(new byte[200]));
+        Assert.Throws<InvalidDataException>(() => Dds.Decode(new byte[10]));
+    }
+
+    [Fact]
+    public void Png_HasSignatureAndEndChunk()
+    {
+        var png = Png.Encode(Gradient(8, 8));
+        Assert.Equal(new byte[] { 0x89, 0x50, 0x4E, 0x47 }, png[..4]);
+        Assert.Equal("IEND", System.Text.Encoding.ASCII.GetString(png, png.Length - 8, 4));
+    }
+}
+
+public class GameLocatorTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "wos-tests-" + Guid.NewGuid().ToString("N"));
+
+    public GameLocatorTests() => Directory.CreateDirectory(_root);
+
+    public void Dispose() => Directory.Delete(_root, recursive: true);
+
+    [Fact]
+    public void ParseLibraryFolders_ReadsCurrentFormat()
+    {
+        const string vdf = """
+            "libraryfolders"
+            {
+                "0" { "path"   "C:\\Program Files (x86)\\Steam"  "label" "" }
+                "1" { "path"   "D:\\SteamLibrary" }
+            }
+            """;
+        Assert.Equal([@"C:\Program Files (x86)\Steam", @"D:\SteamLibrary"], GameLocator.ParseLibraryFolders(vdf));
+    }
+
+    [Fact]
+    public void ParseLibraryFolders_ReadsLegacyFormat()
+    {
+        const string vdf = "\"LibraryFolders\"\n{\n \"TimeNextStatsReport\" \"123\"\n \"1\" \"E:\\\\Games\\\\Steam\"\n}";
+        Assert.Equal([@"E:\Games\Steam"], GameLocator.ParseLibraryFolders(vdf));
+    }
+
+    [Fact]
+    public void ParseInstallDir_ReadsManifest() =>
+        Assert.Equal("World of Warships", GameLocator.ParseInstallDir("\"AppState\"\n{\n\t\"appid\"\t\"552990\"\n\t\"installdir\"\t\"World of Warships\"\n}"));
+
+    [Fact]
+    public void Inspect_PicksNewestBuild()
+    {
+        string game = Path.Combine(_root, "game");
+        Directory.CreateDirectory(Path.Combine(game, "bin", "999999"));
+        Directory.CreateDirectory(Path.Combine(game, "bin", "10000001", "res_mods"));
+        Directory.CreateDirectory(Path.Combine(game, "bin", "clientrunner"));
+        var install = GameLocator.Inspect(game);
+        Assert.NotNull(install);
+        Assert.Equal("10000001", install.Build);
+        Assert.Equal(Path.Combine(Path.GetFullPath(game), "bin", "10000001", "res_mods"), Path.GetFullPath(install.ModsPath));
+    }
+
+    [Fact]
+    public void Inspect_UsesVersionSubfolderWhenPresent()
+    {
+        string game = Path.Combine(_root, "old");
+        Directory.CreateDirectory(Path.Combine(game, "bin", "42", "res_mods", "0.7.2.0"));
+        Directory.CreateDirectory(Path.Combine(game, "bin", "42", "res_mods", "0.7.10.1"));
+        Assert.EndsWith("0.7.10.1", GameLocator.Inspect(game)!.ModsPath);
+    }
+
+    [Fact]
+    public void Inspect_RejectsFoldersWithoutBuilds()
+    {
+        Assert.Null(GameLocator.Inspect(_root));
+        Directory.CreateDirectory(Path.Combine(_root, "bin", "notabuild"));
+        Assert.Null(GameLocator.Inspect(_root));
+    }
+
+    [Fact]
+    public void FindInSteam_FollowsLibraryFoldersAndManifest()
+    {
+        string steam = Path.Combine(_root, "Steam"), library = Path.Combine(_root, "Lib2");
+        Directory.CreateDirectory(Path.Combine(steam, "steamapps"));
+        Directory.CreateDirectory(Path.Combine(library, "steamapps", "common", "WoWS", "bin", "777"));
+        File.WriteAllText(Path.Combine(steam, "steamapps", "libraryfolders.vdf"),
+            $"\"libraryfolders\" {{ \"1\" {{ \"path\" \"{library.Replace("\\", "\\\\")}\" }} }}");
+        File.WriteAllText(Path.Combine(library, "steamapps", "appmanifest_552990.acf"), "\"AppState\" { \"installdir\" \"WoWS\" }");
+        var install = GameLocator.FindInSteam(steam);
+        Assert.NotNull(install);
+        Assert.True(install.IsSteam);
+        Assert.Equal("777", install.Build);
+    }
+
+    [Fact]
+    public void Installer_WritesBacksUpAndRestores()
+    {
+        string game = Path.Combine(_root, "game2");
+        string mods = Path.Combine(game, "bin", "5", "res_mods");
+        Directory.CreateDirectory(Path.Combine(mods, "content", "ship"));
+        string existing = Path.Combine(mods, "content", "ship", "Hull_a.dds");
+        File.WriteAllText(existing, "original");
+        var install = GameLocator.Inspect(game)!;
+        var installer = new ModInstaller(Path.Combine(_root, "manifest.json"));
+
+        var files = new Dictionary<string, byte[]> { [".dds"] = [1, 2, 3], [".dd0"] = [4, 5] };
+        var skin = installer.Install(install, "Test", @"content\ship\Hull_a.dds", files);
+        Assert.Equal(new byte[] { 1, 2, 3 }, File.ReadAllBytes(existing));
+        Assert.True(File.Exists(Path.ChangeExtension(existing, ".dd0")));
+        Assert.Equal("original", File.ReadAllText(existing + ModInstaller.BackupSuffix));
+        Assert.Single(installer.Load());
+
+        // Reinstalling replaces the entry and keeps the first backup.
+        skin = installer.Install(install, "Test 2", "content/ship/Hull_a.dds", new Dictionary<string, byte[]> { [".dds"] = [9] });
+        Assert.Single(installer.Load());
+        Assert.False(File.Exists(Path.ChangeExtension(existing, ".dd0")));
+        Assert.Equal("original", File.ReadAllText(existing + ModInstaller.BackupSuffix));
+
+        installer.Remove(skin);
+        Assert.Equal("original", File.ReadAllText(existing));
+        Assert.False(File.Exists(existing + ModInstaller.BackupSuffix));
+        Assert.Empty(installer.Load());
+    }
+
+    [Fact]
+    public void Installer_PrunesFoldersItCreated()
+    {
+        string game = Path.Combine(_root, "game3");
+        Directory.CreateDirectory(Path.Combine(game, "bin", "5", "res_mods"));
+        var install = GameLocator.Inspect(game)!;
+        var installer = new ModInstaller(Path.Combine(_root, "manifest3.json"));
+        var skin = installer.Install(install, "T", "content/a/b/c.dds", new Dictionary<string, byte[]> { [".dds"] = [1] });
+        installer.Remove(skin);
+        Assert.False(Directory.Exists(Path.Combine(install.ModsPath, "content")));
+        Assert.True(Directory.Exists(install.ModsPath));
+    }
+
+    [Theory]
+    [InlineData("../evil.dds")]
+    [InlineData("content/../../evil.dds")]
+    [InlineData("C:/Windows/evil.dds")]
+    [InlineData("content/texture.png")]
+    [InlineData("")]
+    public void NormalizeRelative_RejectsUnsafePaths(string path) =>
+        Assert.Throws<ArgumentException>(() => ModInstaller.NormalizeRelative(path));
+
+    [Fact]
+    public void NormalizeRelative_CleansSeparators() =>
+        Assert.Equal("content/gameplay/a.dds", ModInstaller.NormalizeRelative(@"\res_mods\content\gameplay\a.dds"));
+
+    [Fact]
+    public void DeriveRelativePath_StartsAtContentFolder()
+    {
+        Assert.Equal("content/gameplay/japan/ship/x_a.dds",
+            ModInstaller.DeriveRelativePath(@"D:\unpacked\content\gameplay\japan\ship\x_a.dd0"));
+        Assert.Null(ModInstaller.DeriveRelativePath(@"D:\textures\x_a.dds"));
+    }
+}
+
+public class ModelTests
+{
+    [Theory]
+    [InlineData(HullClass.Destroyer)]
+    [InlineData(HullClass.Cruiser)]
+    [InlineData(HullClass.Battleship)]
+    [InlineData(HullClass.Carrier)]
+    public void Build_ProducesValidMeshes(HullClass hull)
+    {
+        var model = ShipBuilder.Build(hull);
+        Assert.True(model.TriangleCount > 500);
+        foreach (var part in model.Parts)
+        {
+            Assert.Equal(part.Positions.Count / 3, part.Uvs.Count / 2);
+            Assert.Equal(0, part.Indices.Count % 3);
+            Assert.All(part.Indices, i => Assert.InRange(i, 0, part.VertexCount - 1));
+            Assert.All(part.Positions, p => Assert.True(float.IsFinite(p)));
+            Assert.All(part.Uvs, p => Assert.True(float.IsFinite(p)));
+        }
+        Assert.True(model.Max.X - model.Min.X > 100);
+        Assert.True(model.Min.Y < 0 && model.Max.Y > 10);
+        Assert.InRange(model.Max.Z + model.Min.Z, -2f, 2f);
+    }
+
+    [Fact]
+    public void Build_KeepsCamoUvsInsideTexture()
+    {
+        foreach (var hull in Enum.GetValues<HullClass>())
+        {
+            var camo = ShipBuilder.Build(hull).Part(SurfaceKind.Camo);
+            for (int i = 1; i < camo.Uvs.Count; i += 2) Assert.InRange(camo.Uvs[i], 0f, 1f);
+        }
+    }
+
+    [Fact]
+    public void Obj_ParsesQuadsNegativeIndicesAndFlipsV()
+    {
+        const string obj = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nf 1/1 2/2 3/3 4/4\nf -4/-4 -3/-3 -2/-2\n";
+        var model = ObjLoader.Parse(new StringReader(obj));
+        var part = model.Parts.Single();
+        Assert.Equal(3, model.TriangleCount);
+        Assert.Equal(4, part.VertexCount);
+        Assert.Equal(1f, part.Uvs[1]);
+        Assert.True(model.HasAuthoredUvs);
+    }
+
+    [Fact]
+    public void Obj_RejectsEmptyAndBrokenFiles()
+    {
+        Assert.Throws<InvalidDataException>(() => ObjLoader.Parse(new StringReader("# nothing\n")));
+        Assert.Throws<InvalidDataException>(() => ObjLoader.Parse(new StringReader("v 0 0 0\nf 1 2 3\n")));
+    }
+}
+
+public class GameTextureSetTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "wos-set-" + Guid.NewGuid().ToString("N"));
+
+    public GameTextureSetTests() => Directory.CreateDirectory(_root);
+
+    public void Dispose() => Directory.Delete(_root, recursive: true);
+
+    private static PixelBuffer Noise(int size)
+    {
+        var image = new PixelBuffer(size, size);
+        new Random(3).NextBytes(image.Data);
+        return image;
+    }
+
+    [Fact]
+    public void BuildSynthetic_MatchesClientLayoutFor4096()
+    {
+        var files = GameTextureSet.BuildSynthetic(Noise(4096), DdsFormat.Bc1);
+        Assert.Equal([".dd0", ".dd1", ".dd2", ".dds"], files.Keys.Order());
+        // Sizes of the client's own 4096 color textures.
+        Assert.Equal(8388736, files[".dd0"].Length);
+        Assert.Equal(2097280, files[".dd1"].Length);
+        Assert.Equal(524416, files[".dd2"].Length);
+        Assert.Equal(174904, files[".dds"].Length);
+
+        var dd0 = files[".dd0"];
+        Assert.Equal(0x1007u, BitConverter.ToUInt32(dd0, 8));
+        Assert.Equal(4096, BitConverter.ToInt32(dd0, 16));
+        Assert.Equal(0, BitConverter.ToInt32(dd0, 28));
+        Assert.Equal(0x1000u, BitConverter.ToUInt32(dd0, 108));
+
+        var dds = files[".dds"];
+        Assert.Equal(0x21007u, BitConverter.ToUInt32(dds, 8));
+        Assert.Equal(512, BitConverter.ToInt32(dds, 16));
+        Assert.Equal(10, BitConverter.ToInt32(dds, 28));
+        Assert.Equal(3, BitConverter.ToInt32(dds, 32));
+        Assert.Equal("QHDD", System.Text.Encoding.ASCII.GetString(dds, 36, 4));
+        Assert.Equal("DXT1", System.Text.Encoding.ASCII.GetString(dds, 84, 4));
+        Assert.Equal(0x401008u, BitConverter.ToUInt32(dds, 108));
+    }
+
+    // Headers of a hull color texture group as shipped with the client.
+    [Theory]
+    [InlineData(".dd0", "444453207c000000071000000010000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000020000000040000004458543100000000000000000000000000000000000000000010000000000000000000000000000000000000")]
+    [InlineData(".dd1", "444453207c000000071000000008000000080000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000020000000040000004458543100000000000000000000000000000000000000000010000000000000000000000000000000000000")]
+    [InlineData(".dd2", "444453207c000000071000000004000000040000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000020000000040000004458543100000000000000000000000000000000000000000010000000000000000000000000000000000000")]
+    [InlineData(".dds", "444453207c00000007100200000200000002000000000000000000000a000000030000005148444400000000000000000000000000000000000000000000000000000000000000000000000020000000040000004458543100000000000000000000000000000000000000000810400000000000000000000000000000000000")]
+    public void BuildSynthetic_HeadersMatchClientFilesByteForByte(string extension, string clientHeader)
+    {
+        var files = GameTextureSet.BuildSynthetic(Noise(4096), DdsFormat.Bc1);
+        Assert.Equal(clientHeader, Convert.ToHexString(files[extension], 0, 128).ToLowerInvariant());
+    }
+
+    [Theory]
+    [InlineData(1024, 1)]
+    [InlineData(512, 0)]
+    [InlineData(256, 0)]
+    public void BuildSynthetic_ScalesPartCount(int size, int parts)
+    {
+        var files = GameTextureSet.BuildSynthetic(Noise(size), DdsFormat.Bc1);
+        Assert.Equal(parts + 1, files.Count);
+        Assert.Equal(parts, BitConverter.ToInt32(files[".dds"], 32));
+        Assert.Equal(Math.Min(size, 512), BitConverter.ToInt32(files[".dds"], 16));
+    }
+
+    [Fact]
+    public void BuildFromOriginals_KeepsHeadersAndSizes()
+    {
+        var originals = GameTextureSet.BuildSynthetic(Noise(1024), DdsFormat.Bc1);
+        string stem = Path.Combine(_root, "Ship_a");
+        foreach (var (ext, bytes) in originals)
+        {
+            bytes[60] = 0xAB; // Unknown header bytes have to survive.
+            File.WriteAllBytes(stem + ext, bytes);
+        }
+
+        var siblings = GameTextureSet.FindSiblings(stem + ".dds");
+        Assert.Equal(2, siblings.Count);
+        Assert.EndsWith(".dd0", GameTextureSet.LargestSibling(stem + ".dds"));
+
+        var rebuilt = GameTextureSet.BuildFromOriginals(Noise(2048), siblings);
+        foreach (var (ext, bytes) in originals)
+        {
+            Assert.Equal(bytes.Length, rebuilt[ext].Length);
+            Assert.Equal(bytes[..128], rebuilt[ext][..128]);
+        }
+        Assert.Equal(1024, Dds.Decode(rebuilt[".dd0"]).Width);
+    }
+
+    [Fact]
+    public void EncodeLike_RejectsUnsupportedOriginals()
+    {
+        var original = Dds.Encode(Noise(64), DdsFormat.Bc1, mipmaps: false);
+        "ATI2"u8.CopyTo(original.AsSpan(84));
+        Assert.Throws<NotSupportedException>(() => Dds.EncodeLike(Noise(64), original));
+        Assert.Throws<InvalidDataException>(() => Dds.EncodeLike(Noise(64), new byte[64]));
+    }
+}

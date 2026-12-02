@@ -1,0 +1,616 @@
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Windows.Input;
+using System.Windows.Media.Imaging;
+using Microsoft.Win32;
+using WorldOfSkins.Core;
+
+namespace WorldOfSkins.App.ViewModels;
+
+public sealed class PatternOption(PatternKind kind, string name, string description) : ObservableObject
+{
+    private BitmapSource? _thumbnail;
+    public PatternKind Kind { get; } = kind;
+    public string Name { get; } = name;
+    public string Description { get; } = description;
+    public BitmapSource? Thumbnail { get => _thumbnail; set => Set(ref _thumbnail, value); }
+}
+
+public sealed record FormatOption(string Name, ExportFormat Value);
+
+public sealed class StudioViewModel : ObservableObject
+{
+    private const int PreviewLongSide = 2048;
+    private readonly MainViewModel _main;
+    private readonly Random _random = new();
+    private CancellationTokenSource? _renderCts;
+    private CancellationTokenSource? _thumbCts;
+    private PixelBuffer? _baseTexture;
+    private PixelBuffer? _basePreview;
+    private PixelBuffer? _baseDraft;
+    private BitmapSource? _texture;
+    private ShipModel _model;
+    private Palette? _selectedPalette;
+    private bool _show3D = true;
+    private bool _autoRotate;
+    private bool _isBusy;
+    private bool _loading;
+
+    public StudioViewModel(MainViewModel main)
+    {
+        _main = main;
+        _model = ShipBuilder.Build(Recipe.Hull);
+        Patterns =
+        [
+            new(PatternKind.Dazzle, "Dazzle", "Striped polygons"),
+            new(PatternKind.Splinter, "Splinter", "Angular shards"),
+            new(PatternKind.Disruptive, "Disruptive", "Organic patches"),
+            new(PatternKind.Bands, "Bands", "Graded horizontal bands"),
+            new(PatternKind.Tiger, "Tiger", "Broken stripes"),
+            new(PatternKind.Digital, "Digital", "Pixel blocks"),
+            new(PatternKind.Hex, "Hex", "Hexagon clusters"),
+            new(PatternKind.Solid, "Solid", "Single color"),
+        ];
+
+        RandomizeCommand = new RelayCommand(Randomize);
+        NewSeedCommand = new RelayCommand(() => Recipe.Seed = _random.Next(1, 100000));
+        NewCommand = new RelayCommand(NewSkin);
+        SaveCommand = new RelayCommand(Save);
+        ImportTextureCommand = new RelayCommand(ImportTexture);
+        ClearTextureCommand = new RelayCommand(ClearTexture, () => HasBaseTexture);
+        ImportModelCommand = new RelayCommand(ImportModel);
+        ClearModelCommand = new RelayCommand(ClearModel, () => HasCustomModel);
+        ExportCommand = new RelayCommand(Export, () => !IsBusy);
+        InstallCommand = new RelayCommand(InstallToGame, () => !IsBusy);
+
+        Recipe.PropertyChanged += (_, e) => OnRecipeChanged(e.PropertyName);
+        ScheduleRender();
+        ScheduleThumbnails();
+    }
+
+    public SkinRecipe Recipe { get; } = new();
+    public ObservableCollection<PatternOption> Patterns { get; }
+    public IReadOnlyList<Palette> PaletteList => Palettes.All;
+    public IReadOnlyList<HullClass> Hulls { get; } = Enum.GetValues<HullClass>();
+    public IReadOnlyList<BlendMode> Blends { get; } = Enum.GetValues<BlendMode>();
+    public IReadOnlyList<int> Sizes { get; } = [1024, 2048, 4096];
+    public IReadOnlyList<FormatOption> Formats { get; } =
+    [
+        new("DDS · BC3 / DXT5 (with alpha)", ExportFormat.Bc3),
+        new("DDS · BC1 / DXT1 (no alpha)", ExportFormat.Bc1),
+        new("DDS · uncompressed BGRA", ExportFormat.Bgra8),
+        new("PNG", ExportFormat.Png),
+    ];
+
+    public MainViewModel Main => _main;
+    public ICommand RandomizeCommand { get; }
+    public ICommand NewSeedCommand { get; }
+    public ICommand NewCommand { get; }
+    public ICommand SaveCommand { get; }
+    public ICommand ImportTextureCommand { get; }
+    public ICommand ClearTextureCommand { get; }
+    public ICommand ImportModelCommand { get; }
+    public ICommand ClearModelCommand { get; }
+    public ICommand ExportCommand { get; }
+    public ICommand InstallCommand { get; }
+
+    /// <summary>Raised when the preview camera should return to its default position.</summary>
+    public event EventHandler? ViewResetRequested;
+
+    public BitmapSource? Texture { get => _texture; private set => Set(ref _texture, value); }
+    public ShipModel Model { get => _model; private set { if (Set(ref _model, value)) RaiseSourceState(); } }
+    public bool IsBusy { get => _isBusy; private set { if (Set(ref _isBusy, value)) CommandManager.InvalidateRequerySuggested(); } }
+    public bool AutoRotate { get => _autoRotate; set => Set(ref _autoRotate, value); }
+
+    public bool Show3D
+    {
+        get => _show3D;
+        set { if (Set(ref _show3D, value)) Raise(nameof(ShowFlat)); }
+    }
+
+    public bool ShowFlat { get => !_show3D; set => Show3D = !value; }
+
+    public Palette? SelectedPalette
+    {
+        get => _selectedPalette;
+        set
+        {
+            if (!Set(ref _selectedPalette, value) || value is null) return;
+            Recipe.Color1 = value.A; Recipe.Color2 = value.B; Recipe.Color3 = value.C; Recipe.Color4 = value.D;
+        }
+    }
+
+    public bool HasBaseTexture => _baseTexture is not null;
+    public bool HasCustomModel => _model.HasAuthoredUvs;
+    public bool UsesBuiltInHull => !HasCustomModel;
+    public bool ShowUvHint => HasBaseTexture && !HasCustomModel;
+
+    public string BaseTextureLabel => _baseTexture is null
+        ? "None. The pattern is generated on its own."
+        : $"{Path.GetFileName(Recipe.BaseTexturePath)} · {_baseTexture.Width} × {_baseTexture.Height}";
+
+    public string ModelLabel => HasCustomModel
+        ? $"{Path.GetFileName(Recipe.ModelPath)} · {_model.TriangleCount:N0} triangles"
+        : "Built-in hull";
+
+    public string ExportSizeLabel => _baseTexture is null ? "" : $"Matches the source texture: {_baseTexture.Width} × {_baseTexture.Height}";
+
+    public ExportFormat ExportFormat
+    {
+        get => _main.Settings.ExportFormat;
+        set { _main.Settings.ExportFormat = value; _main.Settings.Save(); Raise(); }
+    }
+
+    public int ExportSize
+    {
+        get => _main.Settings.ExportSize;
+        set { _main.Settings.ExportSize = value; _main.Settings.Save(); Raise(); }
+    }
+
+    public bool ExportSquare
+    {
+        get => _main.Settings.ExportSquare;
+        set { _main.Settings.ExportSquare = value; _main.Settings.Save(); Raise(); }
+    }
+
+    public bool ExportMipmaps
+    {
+        get => _main.Settings.ExportMipmaps;
+        set { _main.Settings.ExportMipmaps = value; _main.Settings.Save(); Raise(); }
+    }
+
+    public bool HasOriginalFiles => OriginalFiles().Count > 0;
+
+    public string InstallNote
+    {
+        get
+        {
+            var originals = OriginalFiles();
+            return originals.Count > 0
+                ? $"Writes {string.Join(", ", originals.Select(Path.GetExtension))} with the headers and sizes of the files next to the source texture."
+                : "No game files next to the source texture. Import the unpacked .dds file of the ship so the installed files match the originals.";
+        }
+    }
+
+    public bool InstallMipSet
+    {
+        get => _main.Settings.InstallMipSet;
+        set { _main.Settings.InstallMipSet = value; _main.Settings.Save(); Raise(); }
+    }
+
+    private void RaiseSourceState()
+    {
+        foreach (string name in new[] { nameof(HasBaseTexture), nameof(HasCustomModel), nameof(UsesBuiltInHull),
+                     nameof(ShowUvHint), nameof(BaseTextureLabel), nameof(ModelLabel), nameof(ExportSizeLabel),
+                     nameof(HasOriginalFiles), nameof(InstallNote) }) Raise(name);
+        CommandManager.InvalidateRequerySuggested();
+    }
+
+    private void OnRecipeChanged(string? property)
+    {
+        if (_loading) return;
+        switch (property)
+        {
+            case nameof(SkinRecipe.Name):
+            case nameof(SkinRecipe.TargetPath):
+            case nameof(SkinRecipe.PaintDecks):
+            case nameof(SkinRecipe.DeckColor):
+            case nameof(SkinRecipe.BaseTexturePath):
+            case nameof(SkinRecipe.ModelPath):
+            case nameof(SkinRecipe.FlipModelV):
+                break;
+            case nameof(SkinRecipe.Hull):
+                if (!HasCustomModel) Model = ShipBuilder.Build(Recipe.Hull);
+                break;
+            default:
+                ScheduleRender();
+                break;
+        }
+        if (property is nameof(SkinRecipe.Color1) or nameof(SkinRecipe.Color2) or nameof(SkinRecipe.Color3)
+            or nameof(SkinRecipe.Color4) or nameof(SkinRecipe.ColorCount)) ScheduleThumbnails();
+    }
+
+    private (int Width, int Height) PreviewSize()
+    {
+        if (_baseTexture is not { } b) return (PreviewLongSide, PreviewLongSide / ShipBuilder.TextureAspect);
+        double k = Math.Min(1.0, (double)PreviewLongSide / Math.Max(b.Width, b.Height));
+        return (Math.Max(4, (int)(b.Width * k)), Math.Max(4, (int)(b.Height * k)));
+    }
+
+    /// <summary>Renders a quick draft, then a full-quality preview once input settles.</summary>
+    private async void ScheduleRender()
+    {
+        _renderCts?.Cancel();
+        var cts = _renderCts = new CancellationTokenSource();
+        var token = cts.Token;
+        var snapshot = Recipe.Clone();
+        var (width, height) = PreviewSize();
+        var basePreview = _basePreview;
+        var baseDraft = _baseDraft;
+        try
+        {
+            int dw = Math.Max(4, width / 2), dh = Math.Max(4, height / 2);
+            var draft = await Task.Run(() => SkinRenderer.Render(snapshot, dw, dh, baseDraft, 1, token), token);
+            if (token.IsCancellationRequested) return;
+            Texture = ImageIO.ToBitmap(draft);
+            await Task.Delay(160, token);
+            var full = await Task.Run(() => SkinRenderer.Render(snapshot, width, height, basePreview, 3, token), token);
+            if (token.IsCancellationRequested) return;
+            Texture = ImageIO.ToBitmap(full);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            _main.ReportError("Preview failed", ex);
+        }
+    }
+
+    private async void ScheduleThumbnails()
+    {
+        _thumbCts?.Cancel();
+        var cts = _thumbCts = new CancellationTokenSource();
+        var token = cts.Token;
+        var colors = Recipe.Clone();
+        try
+        {
+            await Task.Delay(220, token);
+            foreach (var option in Patterns)
+            {
+                var recipe = new SkinRecipe
+                {
+                    Pattern = option.Kind, ColorCount = colors.ColorCount, Seed = 11, Scale = 1.5,
+                    Color1 = colors.Color1, Color2 = colors.Color2, Color3 = colors.Color3, Color4 = colors.Color4,
+                    Fade = 0, Rust = 0, Grime = 0, Plating = 0, Distortion = 0.1,
+                };
+                var image = await Task.Run(() => SkinRenderer.Render(recipe, 200, 112, null, 2, token), token);
+                if (token.IsCancellationRequested) return;
+                option.Thumbnail = ImageIO.ToBitmap(image);
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            AppPaths.Log(ex);
+        }
+    }
+
+    private void Randomize()
+    {
+        var kinds = Patterns.Select(p => p.Kind).Where(k => k != PatternKind.Solid).ToArray();
+        Recipe.Pattern = kinds[_random.Next(kinds.Length)];
+        Recipe.Seed = _random.Next(1, 100000);
+        Recipe.Scale = Math.Round(0.6 + _random.NextDouble() * 1.4, 2);
+        Recipe.Rotation = Recipe.Pattern is PatternKind.Bands ? 0 : _random.Next(-30, 31);
+        Recipe.Complexity = Math.Round(0.25 + _random.NextDouble() * 0.6, 2);
+        Recipe.Distortion = Math.Round(_random.NextDouble() * 0.35, 2);
+        SelectedPalette = PaletteList[_random.Next(PaletteList.Count)];
+    }
+
+    public void NewSkin()
+    {
+        _loading = true;
+        Recipe.CopyFrom(new SkinRecipe());
+        _loading = false;
+        _selectedPalette = null; Raise(nameof(SelectedPalette));
+        SetBaseTexture(null, null);
+        Model = ShipBuilder.Build(Recipe.Hull);
+        Show3D = true;
+        ScheduleRender();
+        ScheduleThumbnails();
+        ViewResetRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Replaces the current recipe and reloads its texture and model files.</summary>
+    public async void LoadRecipe(SkinRecipe recipe)
+    {
+        _loading = true;
+        Recipe.CopyFrom(recipe);
+        _loading = false;
+        _selectedPalette = null; Raise(nameof(SelectedPalette));
+        SetBaseTexture(null, null);
+        Model = ShipBuilder.Build(Recipe.Hull);
+
+        string? texturePath = recipe.BaseTexturePath, modelPath = recipe.ModelPath;
+        if (!string.IsNullOrEmpty(texturePath))
+        {
+            if (File.Exists(texturePath)) await LoadTextureAsync(texturePath, adjustRecipe: false);
+            else _main.Notify(NoticeKind.Warning, "Source texture is missing", texturePath);
+        }
+        if (!string.IsNullOrEmpty(modelPath))
+        {
+            if (File.Exists(modelPath)) await LoadModelAsync(modelPath);
+            else _main.Notify(NoticeKind.Warning, "Model file is missing", modelPath);
+        }
+        Show3D = !ShowUvHint;
+        ScheduleRender();
+        ScheduleThumbnails();
+        ViewResetRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void SetBaseTexture(PixelBuffer? texture, string? path)
+    {
+        _baseTexture = texture;
+        _basePreview = null;
+        _baseDraft = null;
+        if (texture is not null)
+        {
+            var (w, h) = PreviewSize();
+            _basePreview = texture.Resize(w, h);
+            _baseDraft = _basePreview.Resize(Math.Max(4, w / 2), Math.Max(4, h / 2));
+        }
+        _loading = true;
+        Recipe.BaseTexturePath = path;
+        _loading = false;
+        RaiseSourceState();
+    }
+
+    private async void ImportTexture()
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "Import source texture",
+            Filter = "Textures|*.dds;*.dd0;*.dd1;*.dd2;*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff|All files|*.*",
+        };
+        if (dialog.ShowDialog() != true) return;
+        if (await LoadTextureAsync(dialog.FileName, adjustRecipe: true)) ScheduleRender();
+    }
+
+    private async Task<bool> LoadTextureAsync(string path, bool adjustRecipe)
+    {
+        IsBusy = true;
+        try
+        {
+            // The .dds file of a game texture holds only the smallest size; work from the largest file of the group.
+            path = GameTextureSet.LargestSibling(path);
+            DdsFormat? format = null;
+            var image = await Task.Run(() => ImageIO.Load(path, out format));
+            SetBaseTexture(image, path);
+            if (adjustRecipe)
+            {
+                _loading = true;
+                Recipe.Plating = 0;
+                Recipe.TargetPath = ModInstaller.DeriveRelativePath(path) ?? Recipe.TargetPath;
+                _loading = false;
+                if (format is DdsFormat.Bc1) ExportFormat = ExportFormat.Bc1;
+                else if (format is DdsFormat.Bc3) ExportFormat = ExportFormat.Bc3;
+                if (ShowUvHint) Show3D = false;
+                if (path.Replace('\\', '/').Contains("/res_mods/", StringComparison.OrdinalIgnoreCase))
+                {
+                    _main.Notify(NoticeKind.Warning, "Texture comes from res_mods",
+                        "Files in res_mods may already be modified. Import the texture from unpacked game files instead.");
+                }
+            }
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException
+                                       or UnauthorizedAccessException or System.Runtime.InteropServices.COMException
+                                       or FileFormatException or ArgumentException)
+        {
+            _main.ReportError("Could not read the texture", ex);
+            return false;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private void ClearTexture()
+    {
+        SetBaseTexture(null, null);
+        Show3D = true;
+        ScheduleRender();
+    }
+
+    private async void ImportModel()
+    {
+        var dialog = new OpenFileDialog { Title = "Import ship model", Filter = "Wavefront OBJ|*.obj|All files|*.*" };
+        if (dialog.ShowDialog() != true) return;
+        if (await LoadModelAsync(dialog.FileName))
+        {
+            Show3D = true;
+            ViewResetRequested?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private async Task<bool> LoadModelAsync(string path)
+    {
+        IsBusy = true;
+        try
+        {
+            bool flip = Recipe.FlipModelV;
+            var model = await Task.Run(() => ObjLoader.Load(path, flip));
+            _loading = true;
+            Recipe.ModelPath = path;
+            _loading = false;
+            Model = model;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or FormatException
+                                       or UnauthorizedAccessException or OverflowException)
+        {
+            _main.ReportError("Could not read the model", ex);
+            return false;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    /// <summary>Reloads the imported model after the flip setting changes.</summary>
+    public async void ReloadModel()
+    {
+        if (HasCustomModel && Recipe.ModelPath is { } path && File.Exists(path)) await LoadModelAsync(path);
+    }
+
+    private void ClearModel()
+    {
+        _loading = true;
+        Recipe.ModelPath = null;
+        _loading = false;
+        Model = ShipBuilder.Build(Recipe.Hull);
+        if (ShowUvHint) Show3D = false;
+        ViewResetRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    private (int Width, int Height) FinalSize()
+    {
+        if (_baseTexture is { } b) return (b.Width, b.Height);
+        int size = Sizes.Contains(ExportSize) ? ExportSize : 2048;
+        return ExportSquare ? (size, size) : (size, size / ShipBuilder.TextureAspect);
+    }
+
+    private PixelBuffer RenderFinal(SkinRecipe snapshot)
+    {
+        var (w, h) = FinalSize();
+        return SkinRenderer.Render(snapshot, w, h, _baseTexture, 3);
+    }
+
+    private static byte[] Encode(PixelBuffer image, ExportFormat format, bool mipmaps) => format switch
+    {
+        ExportFormat.Png => Png.Encode(image),
+        ExportFormat.Bc1 => Dds.Encode(image, DdsFormat.Bc1, mipmaps),
+        ExportFormat.Bgra8 => Dds.Encode(image, DdsFormat.Bgra8, mipmaps),
+        _ => Dds.Encode(image, DdsFormat.Bc3, mipmaps),
+    };
+
+    /// <summary>Game files next to the source texture. Their headers and sizes are reused on install.</summary>
+    private IReadOnlyList<string> OriginalFiles()
+    {
+        string? source = Recipe.BaseTexturePath;
+        if (source is null || !GameTextureSet.Extensions.Contains(Path.GetExtension(source).ToLowerInvariant())) return [];
+        return GameTextureSet.FindSiblings(source);
+    }
+
+    private string SafeName()
+    {
+        string name = Path.GetFileNameWithoutExtension(LibraryViewModel.FileFor(Recipe.Name));
+        return Recipe.BaseTexturePath is { } source ? Path.GetFileNameWithoutExtension(source) : name;
+    }
+
+    private async void Export()
+    {
+        var format = ExportFormat;
+        string ext = format == ExportFormat.Png ? ".png" : ".dds";
+        var dialog = new SaveFileDialog
+        {
+            Title = "Export texture",
+            FileName = SafeName() + ext,
+            DefaultExt = ext,
+            Filter = format == ExportFormat.Png ? "PNG image|*.png" : "DirectDraw Surface|*.dds",
+        };
+        if (dialog.ShowDialog() != true) return;
+
+        IsBusy = true;
+        try
+        {
+            var snapshot = Recipe.Clone();
+            bool mips = ExportMipmaps;
+            string file = dialog.FileName;
+            await Task.Run(() => File.WriteAllBytes(file, Encode(RenderFinal(snapshot), format, mips)));
+            _main.Notify(NoticeKind.Success, "Texture exported", file);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OutOfMemoryException)
+        {
+            _main.ReportError("Export failed", ex);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async void InstallToGame()
+    {
+        var game = _main.Game.Install;
+        if (game is null)
+        {
+            _main.Notify(NoticeKind.Warning, "Game not found", "Set the World of Warships folder on the Game page.");
+            return;
+        }
+
+        string relative;
+        try
+        {
+            relative = ModInstaller.NormalizeRelative(Recipe.TargetPath);
+        }
+        catch (ArgumentException ex)
+        {
+            _main.Notify(NoticeKind.Warning, "Texture path needed", ex.Message);
+            return;
+        }
+
+        IsBusy = true;
+        try
+        {
+            var snapshot = Recipe.Clone();
+            // Color textures in the client use DXT1; keep DXT5 only when it was selected.
+            var format = ExportFormat == ExportFormat.Bc3 ? DdsFormat.Bc3 : DdsFormat.Bc1;
+            bool mipSet = InstallMipSet;
+            var originals = OriginalFiles();
+            string name = Recipe.Name;
+            var installer = _main.Game.Installer;
+            await Task.Run(() =>
+            {
+                var top = RenderFinal(snapshot);
+                Dictionary<string, byte[]> files;
+                if (originals.Count > 0)
+                {
+                    // The client rejects files whose header or size differs from its own, so copy both.
+                    files = GameTextureSet.BuildFromOriginals(top, originals);
+                }
+                else if (mipSet)
+                {
+                    files = GameTextureSet.BuildSynthetic(top, format);
+                }
+                else
+                {
+                    files = new() { [".dds"] = Dds.EncodeGame(top, format, mipChain: true, parts: 0) };
+                }
+                installer.Install(game, name, relative, files);
+            });
+            _main.Game.RefreshInstalled();
+            _main.Notify(NoticeKind.Success, "Skin installed", $"res_mods\\{relative.Replace('/', '\\')} · build {game.Build}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or OutOfMemoryException
+                                       or InvalidDataException or NotSupportedException)
+        {
+            _main.ReportError("Install failed", ex);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async void Save()
+    {
+        IsBusy = true;
+        try
+        {
+            string file = LibraryViewModel.FileFor(Recipe.Name);
+            var snapshot = Recipe.Clone();
+            var basePreview = _basePreview;
+            var (w, h) = PreviewSize();
+            double k = 480.0 / Math.Max(w, h);
+            int tw = Math.Max(4, (int)(w * k)), th = Math.Max(4, (int)(h * k));
+            await Task.Run(() =>
+            {
+                Directory.CreateDirectory(AppPaths.LibraryFolder);
+                File.WriteAllText(file, snapshot.ToJson());
+                File.WriteAllBytes(Path.ChangeExtension(file, ".png"), Png.Encode(SkinRenderer.Render(snapshot, tw, th, basePreview, 2)));
+            });
+            _main.Library.Refresh();
+            _main.Notify(NoticeKind.Success, "Saved to library", Path.GetFileName(file));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _main.ReportError("Save failed", ex);
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+}

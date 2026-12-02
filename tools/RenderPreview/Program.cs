@@ -1,0 +1,107 @@
+// Development tool: renders pattern sheets and software-rasterized hull previews to PNG files.
+using WorldOfSkins.Core;
+
+if (args.Length == 2 && args[0] == "icon")
+{
+    IconWriter.Write(args[1]);
+    return;
+}
+
+string outDir = args.Length > 0 ? args[0] : "preview-out";
+Directory.CreateDirectory(outDir);
+
+foreach (var kind in Enum.GetValues<PatternKind>())
+{
+    var recipe = new SkinRecipe { Pattern = kind };
+    var sw = System.Diagnostics.Stopwatch.StartNew();
+    var image = SkinRenderer.Render(recipe, 2048, 512, null, 3);
+    Console.WriteLine($"{kind}: {sw.ElapsedMilliseconds} ms");
+    File.WriteAllBytes(Path.Combine(outDir, $"pattern-{kind}.png"), Png.Encode(image));
+}
+
+var palettes = Palettes.All;
+int index = 0;
+foreach (var hull in Enum.GetValues<HullClass>())
+{
+    var recipe = new SkinRecipe { Hull = hull, Pattern = (PatternKind)(2 + index), Seed = 7 + index };
+    var p = palettes[index * 3 % palettes.Count];
+    recipe.Color1 = p.A; recipe.Color2 = p.B; recipe.Color3 = p.C; recipe.Color4 = p.D;
+    var texture = SkinRenderer.Render(recipe, 2048, 512, null, 2);
+    var model = ShipBuilder.Build(hull);
+    Console.WriteLine($"{hull}: {model.TriangleCount} triangles, bounds {model.Min} .. {model.Max}");
+    File.WriteAllBytes(Path.Combine(outDir, $"ship-{hull}.png"), Png.Encode(Rasterize(model, texture, recipe, 1400, 620, 35, 18)));
+    File.WriteAllBytes(Path.Combine(outDir, $"ship-{hull}-side.png"), Png.Encode(Rasterize(model, texture, recipe, 1400, 420, 90, 2)));
+    index++;
+}
+
+static PixelBuffer Rasterize(ShipModel model, PixelBuffer texture, SkinRecipe recipe, int width, int height, double yawDeg, double pitchDeg)
+{
+    var image = new PixelBuffer(width, height);
+    for (int i = 0; i < image.Data.Length; i += 4) { image.Data[i] = 58; image.Data[i + 1] = 44; image.Data[i + 2] = 34; image.Data[i + 3] = 255; }
+    var depth = new double[width * height];
+    Array.Fill(depth, double.MinValue);
+    double yaw = yawDeg * Math.PI / 180, pitch = pitchDeg * Math.PI / 180;
+    double cxm = (model.Min.X + model.Max.X) / 2, cym = (model.Min.Y + model.Max.Y) / 2, czm = (model.Min.Z + model.Max.Z) / 2;
+    double extent = model.Max.X - model.Min.X;
+    double scale = width * 0.92 / extent;
+
+    (double X, double Y, double Z) Transform(float x, float y, float z)
+    {
+        double px = x - cxm, py = y - cym, pz = z - czm;
+        double rx = px * Math.Sin(yaw) - pz * Math.Cos(yaw);
+        double rz = px * Math.Cos(yaw) + pz * Math.Sin(yaw);
+        double ry = py * Math.Cos(pitch) - rz * Math.Sin(pitch);
+        double rd = py * Math.Sin(pitch) + rz * Math.Cos(pitch);
+        return (width / 2.0 + rx * scale, height / 2.0 - ry * scale, rd);
+    }
+
+    foreach (var part in model.Parts)
+    {
+        for (int t = 0; t < part.Indices.Count; t += 3)
+        {
+            int ia = part.Indices[t], ib = part.Indices[t + 1], ic = part.Indices[t + 2];
+            var a = Transform(part.Positions[ia * 3], part.Positions[ia * 3 + 1], part.Positions[ia * 3 + 2]);
+            var b = Transform(part.Positions[ib * 3], part.Positions[ib * 3 + 1], part.Positions[ib * 3 + 2]);
+            var c = Transform(part.Positions[ic * 3], part.Positions[ic * 3 + 1], part.Positions[ic * 3 + 2]);
+            double nx = (b.Y - a.Y) * (c.Z - a.Z) - (b.Z - a.Z) * (c.Y - a.Y);
+            double ny = (b.Z - a.Z) * (c.X - a.X) - (b.X - a.X) * (c.Z - a.Z);
+            double nz = (b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X);
+            double nl = Math.Sqrt(nx * nx + ny * ny + nz * nz);
+            if (nl < 1e-12) continue;
+            double light = 0.35 + 0.65 * Math.Abs((nx * 0.3 - ny * 0.75 + nz * 0.55) / nl);
+            double area = (b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X);
+            if (Math.Abs(area) < 1e-9) continue;
+            int x0 = Math.Max(0, (int)Math.Floor(Math.Min(a.X, Math.Min(b.X, c.X)))), x1 = Math.Min(width - 1, (int)Math.Ceiling(Math.Max(a.X, Math.Max(b.X, c.X))));
+            int y0 = Math.Max(0, (int)Math.Floor(Math.Min(a.Y, Math.Min(b.Y, c.Y)))), y1 = Math.Min(height - 1, (int)Math.Ceiling(Math.Max(a.Y, Math.Max(b.Y, c.Y))));
+            for (int y = y0; y <= y1; y++)
+            {
+                for (int x = x0; x <= x1; x++)
+                {
+                    double px = x + 0.5, py = y + 0.5;
+                    double w0 = ((b.X - px) * (c.Y - py) - (b.Y - py) * (c.X - px)) / area;
+                    double w1 = ((c.X - px) * (a.Y - py) - (c.Y - py) * (a.X - px)) / area;
+                    double w2 = 1 - w0 - w1;
+                    if (w0 < 0 || w1 < 0 || w2 < 0) continue;
+                    double d = w0 * a.Z + w1 * b.Z + w2 * c.Z;
+                    int di = y * width + x;
+                    if (d <= depth[di]) continue;
+                    depth[di] = d;
+                    double r, g, bl;
+                    if (part.Kind == SurfaceKind.Camo)
+                    {
+                        double u = w0 * part.Uvs[ia * 2] + w1 * part.Uvs[ib * 2] + w2 * part.Uvs[ic * 2];
+                        double v = w0 * part.Uvs[ia * 2 + 1] + w1 * part.Uvs[ib * 2 + 1] + w2 * part.Uvs[ic * 2 + 1];
+                        int tx = (int)((u - Math.Floor(u)) * texture.Width) % texture.Width, ty = (int)((v - Math.Floor(v)) * texture.Height) % texture.Height;
+                        int ti = (ty * texture.Width + tx) * 4;
+                        bl = texture.Data[ti]; g = texture.Data[ti + 1]; r = texture.Data[ti + 2];
+                    }
+                    else if (part.Kind == SurfaceKind.Deck) { r = recipe.DeckColor.R; g = recipe.DeckColor.G; bl = recipe.DeckColor.B; }
+                    else if (part.Kind == SurfaceKind.Antifoul) { r = 120; g = 40; bl = 36; }
+                    else { r = 52; g = 56; bl = 60; }
+                    image.Data[di * 4] = (byte)(bl * light); image.Data[di * 4 + 1] = (byte)(g * light); image.Data[di * 4 + 2] = (byte)(r * light);
+                }
+            }
+        }
+    }
+    return image;
+}
