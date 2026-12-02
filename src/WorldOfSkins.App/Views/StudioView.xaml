@@ -65,6 +65,11 @@
                             <RadioButton Style="{StaticResource WosSegment}" Content="Texture" GroupName="WosView" IsChecked="{Binding ShowFlat}" />
                         </StackPanel>
                     </Border>
+                    <ToggleButton Style="{StaticResource WosSubtleButton}" IsChecked="{Binding ShowSkin}"
+                                  ToolTip="Show skin. Turn off to preview the ship without it."
+                                  AutomationProperties.Name="Show skin">
+                        <TextBlock Style="{StaticResource WosIcon}" Text="&#xE890;" />
+                    </ToggleButton>
                     <ToggleButton Style="{StaticResource WosSubtleButton}" IsChecked="{Binding AutoRotate}" ToolTip="Turntable"
                                   AutomationProperties.Name="Turntable">
                         <TextBlock Style="{StaticResource WosIcon}" Text="&#xE7AD;" />
@@ -90,7 +95,7 @@
                     <c:ShipViewport x:Name="Viewport" Model="{Binding Model}" Texture="{Binding Texture}"
                                     ExtraSkins="{Binding ExtraSkins}" PickOnDrag="{Binding PickOnModel}"
                                     DeckColor="{Binding Recipe.DeckColor}" PaintDecks="{Binding Recipe.PaintDecks}"
-                                    AutoRotate="{Binding AutoRotate}" SkinTarget="{Binding SkinTarget}"
+                                    AutoRotate="{Binding AutoRotate}" SkinTarget="{Binding PreviewSkinTarget}"
                                     Visibility="{Binding Show3D, Converter={StaticResource BoolToVis}}" />
 
                     <Grid Margin="28" Visibility="{Binding ShowFlat, Converter={StaticResource BoolToVis}}">
@@ -106,6 +111,12 @@
                             </Border>
                         </Viewbox>
                     </Grid>
+
+                    <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="16" Padding="10,5" CornerRadius="4"
+                            Background="#E61F2730" BorderBrush="#33FFFFFF" BorderThickness="1" IsHitTestVisible="False"
+                            Visibility="{Binding SkinHidden, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="Skin hidden" Foreground="#FFFFFFFF" FontSize="12" />
+                    </Border>
 
                     <ProgressBar IsIndeterminate="True" Height="3" VerticalAlignment="Top" Margin="8,0"
                                  Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" />

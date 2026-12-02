@@ -36,6 +36,9 @@ public sealed partial class StudioViewModel : ObservableObject
         /// <summary>The preview rendered last.</summary>
         public BitmapSource? Image;
 
+        /// <summary>The texture without the skin, made when the skin is first hidden.</summary>
+        public BitmapSource? Bare;
+
         /// <summary>True when the preview does not show the current settings.</summary>
         public bool Dirty = true;
 
@@ -55,6 +58,7 @@ public sealed partial class StudioViewModel : ObservableObject
     private Palette? _selectedPalette;
     private StudioStep _step = StudioStep.Files;
     private bool _show3D = true;
+    private bool _showSkin = true;
     private bool _autoRotate;
     private int _busy;
     private bool _loading;
@@ -211,11 +215,15 @@ public sealed partial class StudioViewModel : ObservableObject
             Active.Target = value;
             Active.TargetChosen = true;
             Raise();
+            Raise(nameof(PreviewSkinTarget));
             RebuildIslands(Active);
             PublishSkins();
             RebuildSheetItems();
         }
     }
+
+    /// <summary>Texture of the model that shows the texture being edited in the 3D preview. None while the skin is hidden.</summary>
+    public string? PreviewSkinTarget => _showSkin ? Active.Target : null;
 
     /// <summary>
     /// Number of separate parts found in the layout of the texture being edited on the imported model.
@@ -240,6 +248,7 @@ public sealed partial class StudioViewModel : ObservableObject
             RebuildIslands(state);
         }
         Raise(nameof(SkinTarget));
+        Raise(nameof(PreviewSkinTarget));
         PublishSkins();
     }
 
@@ -411,6 +420,28 @@ public sealed partial class StudioViewModel : ObservableObject
 
     public bool AutoRotate { get => _autoRotate; set => Set(ref _autoRotate, value); }
 
+    /// <summary>
+    /// False to preview the ship without the skin. The Texture view shows the source texture, or a plain grey
+    /// without one. The 3D view shows the images stored in an imported model, and the same texture as the
+    /// Texture view on a built-in hull. Build and export are not affected.
+    /// </summary>
+    public bool ShowSkin
+    {
+        get => _showSkin;
+        set
+        {
+            if (!Set(ref _showSkin, value)) return;
+            Raise(nameof(SkinHidden));
+            Raise(nameof(PreviewSkinTarget));
+            Raise(nameof(PickOnModel));
+            // The skin of a texture that has not been rendered yet arrives with its render.
+            if (Shown(Active) is { } image) Texture = image;
+            PublishSkins();
+        }
+    }
+
+    public bool SkinHidden => !_showSkin;
+
     public bool Show3D
     {
         get => _show3D;
@@ -550,6 +581,7 @@ public sealed partial class StudioViewModel : ObservableObject
         state.Base = texture;
         state.Preview = null;
         state.Draft = null;
+        state.Bare = null;
         state.Dirty = true;
         if (texture is null) return;
         var (w, h) = PreviewSize(texture);
@@ -620,8 +652,25 @@ public sealed partial class StudioViewModel : ObservableObject
     private void Show(SheetState state, BitmapSource image)
     {
         state.Image = image;
+        if (!_showSkin)
+        {
+            // The source texture may have changed since the skin was hidden.
+            if (ReferenceEquals(state, Active)) Texture = Bare(state);
+            return;
+        }
         if (ReferenceEquals(state, Active)) Texture = image;
         else PublishSkins();
+    }
+
+    /// <summary>The image that stands for a texture in the preview: its skin, or the texture without it while the skin is hidden.</summary>
+    private BitmapSource? Shown(SheetState state) => _showSkin ? state.Image : Bare(state);
+
+    /// <summary>The source texture at preview size, or a plain grey when the texture has no source.</summary>
+    private static BitmapSource Bare(SheetState state)
+    {
+        if (state.Bare is { } bare) return bare;
+        var (width, height) = PreviewSize(state.Base);
+        return state.Bare = ImageIO.ToBitmap(SkinRenderer.RenderBare(width, height, state.Preview));
     }
 
     /// <summary>Hands the previews of the textures that are not being edited to the 3D preview.</summary>
@@ -631,6 +680,8 @@ public sealed partial class StudioViewModel : ObservableObject
         var active = Active;
         foreach (var state in _states)
         {
+            // While the skin is hidden, the model keeps its own images.
+            if (!_showSkin) break;
             if (ReferenceEquals(state, active) || state.Target is not { } key || key == active.Target || state.Image is not { } image) continue;
             map.TryAdd(key, image);
         }
@@ -686,6 +737,14 @@ public sealed partial class StudioViewModel : ObservableObject
         foreach (var state in _states) state.IslandsCts?.Cancel();
         _states.Clear();
         for (int i = 0; i < Recipe.SheetCount; i++) _states.Add(new SheetState());
+        // A new or opened skin is shown.
+        if (!_showSkin)
+        {
+            _showSkin = true;
+            Raise(nameof(ShowSkin));
+            Raise(nameof(SkinHidden));
+            Raise(nameof(PickOnModel));
+        }
         Texture = null;
         ExtraSkins = new Dictionary<string, BitmapSource>();
     }
