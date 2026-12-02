@@ -79,6 +79,9 @@ public static class ModelCatalog
         if (string.IsNullOrEmpty(textureFile)) return null;
         static string Bare(string name)
         {
+            // Some exports keep the file extension in the image name.
+            string extension = Path.GetExtension(name).ToLowerInvariant();
+            if (extension is ".png" or ".jpg" or ".jpeg" or ".dds" or ".dd0" or ".tga") name = name[..^extension.Length];
             if (name.EndsWith("_skinned", StringComparison.OrdinalIgnoreCase)) name = name[..^8];
             return name.EndsWith("_a", StringComparison.OrdinalIgnoreCase) ? name[..^2] : name;
         }

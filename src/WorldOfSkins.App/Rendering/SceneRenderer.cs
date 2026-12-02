@@ -109,6 +109,23 @@ public sealed unsafe class SceneRenderer : IDisposable
     private ID3D11ShaderResourceView? _albedoSrv;
     private int _albedoWidth, _albedoHeight;
 
+    /// <summary>A live skin texture for the materials with one texture key.</summary>
+    private sealed class SkinTexture(ID3D11Texture2D texture, ID3D11ShaderResourceView view, int width, int height) : IDisposable
+    {
+        public ID3D11Texture2D Texture { get; } = texture;
+        public ID3D11ShaderResourceView View { get; } = view;
+        public int Width { get; } = width;
+        public int Height { get; } = height;
+
+        public void Dispose()
+        {
+            View.Dispose();
+            Texture.Dispose();
+        }
+    }
+
+    private readonly Dictionary<string, SkinTexture> _extraSkins = new(StringComparer.Ordinal);
+
     private ID3D11Texture2D? _hdr, _hdrResolved, _depth, _ldr, _staging;
     private ID3D11RenderTargetView? _hdrRtv, _ldrRtv;
     private ID3D11DepthStencilView? _depthDsv;
@@ -259,6 +276,34 @@ public sealed unsafe class SceneRenderer : IDisposable
         _context.UpdateSubresource(bgra, _albedoTexture, 0, (uint)(width * 4));
         _context.GenerateMips(_albedoSrv!);
     }
+
+    /// <summary>Texture keys that have a live skin besides <see cref="SkinTarget"/>.</summary>
+    public IReadOnlyCollection<string> ExtraSkinKeys => _extraSkins.Keys;
+
+    /// <summary>
+    /// Sets the live skin of the materials with the given texture key, for the textures of a skin that are not
+    /// being edited. Pixels are BGRA, 8 bits per channel, sRGB.
+    /// </summary>
+    public void SetExtraSkin(string key, byte[] bgra, int width, int height)
+    {
+        if (_extraSkins.TryGetValue(key, out var skin) && skin.Width == width && skin.Height == height)
+        {
+            _context.UpdateSubresource(bgra, skin.Texture, 0, (uint)(width * 4));
+            _context.GenerateMips(skin.View);
+            return;
+        }
+        skin?.Dispose();
+        var (texture, view) = CreateMippedTexture(Format.B8G8R8A8_UNorm_SRgb, width, height, bgra);
+        _extraSkins[key] = new SkinTexture(texture, view, width, height);
+    }
+
+    public void RemoveExtraSkin(string key)
+    {
+        if (_extraSkins.Remove(key, out var skin)) skin.Dispose();
+    }
+
+    /// <summary>Transform from model coordinates to the scene.</summary>
+    public Matrix4x4 World => _world;
 
     /// <summary>Uploads the ship geometry and places it in the scene, scaled to metres and floating at its waterline.</summary>
     public void SetModel(ShipModel? model, bool paintDecks)
@@ -539,9 +584,12 @@ public sealed unsafe class SceneRenderer : IDisposable
             ID3D11ShaderResourceView normalMap = _neutralSrv, metalRoughMap = _neutralSrv;
             if (part.Material is { } material && _materials.TryGetValue(material, out var gpu))
             {
-                bool skinned = string.Equals(material.TextureKey, SkinTarget, StringComparison.Ordinal);
+                SkinTexture? extra = null;
+                bool skinned = string.Equals(material.TextureKey, SkinTarget, StringComparison.Ordinal)
+                    || _extraSkins.TryGetValue(material.TextureKey, out extra);
                 bool textured = skinned || gpu.Base is not null;
-                if (!skinned && gpu.Base is not null) albedo = gpu.Base;
+                if (extra is not null) albedo = extra.View;
+                else if (!skinned && gpu.Base is not null) albedo = gpu.Base;
                 normalMap = gpu.Normal ?? _neutralSrv;
                 metalRoughMap = gpu.MetalRough ?? _neutralSrv;
                 var factor = material.BaseColorFactor;
@@ -653,6 +701,8 @@ public sealed unsafe class SceneRenderer : IDisposable
         _parts.Clear();
         _albedoSrv?.Dispose();
         _albedoTexture?.Dispose();
+        foreach (var skin in _extraSkins.Values) skin.Dispose();
+        _extraSkins.Clear();
         foreach (var material in _materials.Values) material.Dispose();
         _materials.Clear();
         foreach (IDisposable resource in new IDisposable[]

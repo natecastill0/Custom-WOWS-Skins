@@ -33,6 +33,13 @@ public partial class ShipViewport : UserControl
     public static readonly DependencyProperty AutoRotateProperty =
         DependencyProperty.Register(nameof(AutoRotate), typeof(bool), typeof(ShipViewport), new PropertyMetadata(false));
 
+    public static readonly DependencyProperty ExtraSkinsProperty =
+        DependencyProperty.Register(nameof(ExtraSkins), typeof(IReadOnlyDictionary<string, BitmapSource>), typeof(ShipViewport),
+            new PropertyMetadata(null, (d, _) => ((ShipViewport)d)._extraDirty = true));
+
+    public static readonly DependencyProperty PickOnDragProperty =
+        DependencyProperty.Register(nameof(PickOnDrag), typeof(bool), typeof(ShipViewport), new PropertyMetadata(false));
+
     private const float HorizontalFov = 32f * MathF.PI / 180f;
     private const int MaxPixels = 2560;
 
@@ -42,7 +49,8 @@ public partial class ShipViewport : UserControl
     private static Task<SceneRenderer>? _startup;
     private static bool _failed;
     private WriteableBitmap? _bitmap;
-    private bool _modelDirty = true, _textureDirty = true, _resetOnModel = true, _attached;
+    private bool _modelDirty = true, _textureDirty = true, _extraDirty = true, _resetOnModel = true, _attached, _picking;
+    private readonly Dictionary<string, BitmapSource> _uploadedSkins = new(StringComparer.Ordinal);
     private double _scale = 1, _nextFrame, _lastFrame, _smoothedCost;
 
     private Vector3 _target = new(0, 8, 0);
@@ -74,6 +82,28 @@ public partial class ShipViewport : UserControl
     public bool PaintDecks { get => (bool)GetValue(PaintDecksProperty); set => SetValue(PaintDecksProperty, value); }
     public bool AutoRotate { get => (bool)GetValue(AutoRotateProperty); set => SetValue(AutoRotateProperty, value); }
     public string? SkinTarget { get => (string?)GetValue(SkinTargetProperty); set => SetValue(SkinTargetProperty, value); }
+
+    /// <summary>
+    /// Live textures for the materials of the model other than <see cref="SkinTarget"/>, keyed by texture key.
+    /// Replace the dictionary to change it.
+    /// </summary>
+    public IReadOnlyDictionary<string, BitmapSource>? ExtraSkins
+    {
+        get => (IReadOnlyDictionary<string, BitmapSource>?)GetValue(ExtraSkinsProperty);
+        set => SetValue(ExtraSkinsProperty, value);
+    }
+
+    /// <summary>
+    /// True to report the texture point under the pointer when a left drag starts on the skinned surface.
+    /// A drag that starts with Shift held does so in any case.
+    /// </summary>
+    public bool PickOnDrag { get => (bool)GetValue(PickOnDragProperty); set => SetValue(PickOnDragProperty, value); }
+
+    /// <summary>
+    /// Raised with a point of the skin texture, as fractions of its width and height, while the pointer is dragged
+    /// over the surface that shows it.
+    /// </summary>
+    public event Action<double, double>? SurfacePicked;
 
     private void Attach()
     {
@@ -131,6 +161,8 @@ public partial class ShipViewport : UserControl
             _startup ??= Task.Run(() => new SceneRenderer());
             if (!_startup.IsCompleted) return;
             _renderer = _startup.GetAwaiter().GetResult();
+            _uploadedSkins.Clear();
+            _modelDirty = _textureDirty = _extraDirty = true;
         }
 
         if (_modelDirty)
@@ -145,6 +177,11 @@ public partial class ShipViewport : UserControl
         {
             _textureDirty = false;
             UploadTexture();
+        }
+        if (_extraDirty)
+        {
+            _extraDirty = false;
+            UploadExtraSkins();
         }
         _renderer.PaintDecks = PaintDecks;
         _renderer.DeckColor = DeckColor;
@@ -173,15 +210,76 @@ public partial class ShipViewport : UserControl
         }
     }
 
-    private void UploadTexture()
+    private static byte[] Pixels(BitmapSource source)
     {
-        if (Texture is not BitmapSource source || _renderer is null) return;
         if (source.Format != PixelFormats.Bgra32 && source.Format != PixelFormats.Pbgra32 && source.Format != PixelFormats.Bgr32)
             source = new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
         int stride = source.PixelWidth * 4;
         var pixels = new byte[stride * source.PixelHeight];
         source.CopyPixels(pixels, stride, 0);
-        _renderer.SetTexture(pixels, source.PixelWidth, source.PixelHeight);
+        return pixels;
+    }
+
+    private void UploadTexture()
+    {
+        if (Texture is not BitmapSource source || _renderer is null) return;
+        _renderer.SetTexture(Pixels(source), source.PixelWidth, source.PixelHeight);
+    }
+
+    /// <summary>Sends the textures that changed since the last frame and drops the ones that left the list.</summary>
+    private void UploadExtraSkins()
+    {
+        if (_renderer is null) return;
+        var wanted = ExtraSkins;
+        foreach (string key in _renderer.ExtraSkinKeys.ToList())
+        {
+            if (wanted is not null && wanted.ContainsKey(key)) continue;
+            _renderer.RemoveExtraSkin(key);
+            _uploadedSkins.Remove(key);
+        }
+        if (wanted is null) return;
+        foreach (var (key, image) in wanted)
+        {
+            if (_uploadedSkins.TryGetValue(key, out var sent) && ReferenceEquals(sent, image)) continue;
+            _renderer.SetExtraSkin(key, Pixels(image), image.PixelWidth, image.PixelHeight);
+            _uploadedSkins[key] = image;
+        }
+    }
+
+    /// <summary>Finds the point of the skin texture under a point of the view and reports it.</summary>
+    private bool Pick(Point point)
+    {
+        if (_renderer is null || Model is not { } model || Surface.ActualWidth < 8 || Surface.ActualHeight < 8) return false;
+        if (!Matrix4x4.Invert(_renderer.World, out var toModel)) return false;
+
+        var position = CameraPosition();
+        var forward = _target - position;
+        if (forward.LengthSquared() < 1e-9f) return false;
+        forward = Vector3.Normalize(forward);
+        var right = Vector3.Cross(forward, Vector3.UnitY);
+        if (right.LengthSquared() < 1e-9f) return false;
+        right = Vector3.Normalize(right);
+        var up = Vector3.Cross(right, forward);
+        float aspect = (float)(Surface.ActualWidth / Surface.ActualHeight);
+        float tanX = MathF.Tan(HorizontalFov / 2);
+        // The renderer limits the vertical angle the same way.
+        float tanY = MathF.Tan(Math.Clamp(2f * MathF.Atan(tanX / aspect), 0.05f, 1.6f) / 2);
+        tanX = tanY * aspect;
+        float x = (float)(point.X / Surface.ActualWidth * 2 - 1), y = (float)(1 - point.Y / Surface.ActualHeight * 2);
+        var direction = forward + right * (x * tanX) + up * (y * tanY);
+
+        string? target = SkinTarget;
+        bool byTexture = model.Parts.Any(part => part.Material is not null);
+        bool paintDecks = PaintDecks;
+        bool Shows(MeshPart part) => byTexture
+            ? part.Material is { Blend: false } material && string.Equals(material.TextureKey, target, StringComparison.Ordinal)
+            : part.Kind is SurfaceKind.Camo or SurfaceKind.Textured || (part.Kind == SurfaceKind.Deck && paintDecks);
+        static bool Hides(MeshPart part) => part.Material is not { Blend: true };
+
+        var hit = ModelPicker.Pick(model, Shows, Hides, Vector3.Transform(position, toModel), Vector3.TransformNormal(direction, toModel));
+        if (hit is not { } uv) return false;
+        SurfacePicked?.Invoke(uv.U, uv.V);
+        return true;
     }
 
     private void Fail(Exception ex)
@@ -193,6 +291,7 @@ public partial class ShipViewport : UserControl
         catch (Exception disposeError) when (disposeError is SharpGen.Runtime.SharpGenException or InvalidOperationException) { }
         _renderer = null;
         _startup = null;
+        _uploadedSkins.Clear();
         ShowError(ex.Message);
     }
 
@@ -231,6 +330,9 @@ public partial class ShipViewport : UserControl
             return;
         }
         _lastMouse = e.GetPosition(Surface);
+        // A drag that starts on the skin moves the stamp; one that starts elsewhere turns the view.
+        _picking = e.ChangedButton == MouseButton.Left && SurfacePicked is not null
+                   && (PickOnDrag || Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) && Pick(_lastMouse);
         Surface.CaptureMouse();
         Focus();
     }
@@ -241,6 +343,11 @@ public partial class ShipViewport : UserControl
         var p = e.GetPosition(Surface);
         double dx = p.X - _lastMouse.X, dy = p.Y - _lastMouse.Y;
         _lastMouse = p;
+        if (_picking)
+        {
+            if (e.LeftButton == MouseButtonState.Pressed) Pick(p);
+            return;
+        }
         if (e.LeftButton == MouseButtonState.Pressed)
         {
             _yaw = (_yaw + dx * 0.35) % 360;
@@ -263,6 +370,7 @@ public partial class ShipViewport : UserControl
 
     private void OnMouseUp(object sender, MouseButtonEventArgs e)
     {
+        if (e.LeftButton == MouseButtonState.Released) _picking = false;
         if (e.LeftButton == MouseButtonState.Released && e.RightButton == MouseButtonState.Released &&
             e.MiddleButton == MouseButtonState.Released) Surface.ReleaseMouseCapture();
     }

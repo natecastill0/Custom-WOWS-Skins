@@ -57,12 +57,29 @@ public partial class App : Application
         }
     }
 
-    /// <summary>
-    /// Opens every page, saves a screenshot of each, and exits with code 0 on success.
-    /// Started with <c>--smoke-test &lt;folder&gt;</c>. Used by the build pipeline.
-    /// </summary>
     /// <summary>Stand-in for a hull texture: grey paint with panel lines and a white marking, a dark deck, a red band.</summary>
-    private static PixelBuffer SmokeSheet()
+    private static PixelBuffer SmokeSheet(int size = 512)
+    {
+        var sheet = new PixelBuffer(size, size);
+        for (int py = 0; py < size; py++)
+        {
+            for (int px = 0; px < size; px++)
+            {
+                int x = px * 512 / size, y = py * 512 / size;
+                (byte r, byte g, byte b) = y < 280 ? ((byte)115, (byte)137, (byte)148)
+                    : y < 410 ? ((byte)61, (byte)64, (byte)64)
+                    : ((byte)124, (byte)43, (byte)39);
+                if (y < 280 && (x % 64 == 0 || y % 40 == 0)) (r, g, b) = ((byte)(r * 0.7), (byte)(g * 0.7), (byte)(b * 0.7));
+                if (x is > 360 and < 470 && y is > 60 and < 120) (r, g, b) = (232, 232, 228);
+                int o = (py * size + px) * 4;
+                sheet.Data[o] = b; sheet.Data[o + 1] = g; sheet.Data[o + 2] = r; sheet.Data[o + 3] = 255;
+            }
+        }
+        return sheet;
+    }
+
+    /// <summary>Stand-in for a deckhouse texture: grey paint with panel lines above a dark roof.</summary>
+    private static PixelBuffer SmokeHouseSheet()
     {
         const int size = 512;
         var sheet = new PixelBuffer(size, size);
@@ -70,16 +87,31 @@ public partial class App : Application
         {
             for (int x = 0; x < size; x++)
             {
-                (byte r, byte g, byte b) = y < 280 ? ((byte)115, (byte)137, (byte)148)
-                    : y < 410 ? ((byte)61, (byte)64, (byte)64)
-                    : ((byte)124, (byte)43, (byte)39);
-                if (y < 280 && (x % 64 == 0 || y % 40 == 0)) (r, g, b) = ((byte)(r * 0.7), (byte)(g * 0.7), (byte)(b * 0.7));
-                if (x is > 360 and < 470 && y is > 60 and < 120) (r, g, b) = (232, 232, 228);
+                (byte r, byte g, byte b) = y < 256 ? ((byte)122, (byte)143, (byte)152) : ((byte)58, (byte)60, (byte)62);
+                if (y < 256 && (x % 48 == 0 || y % 32 == 0)) (r, g, b) = ((byte)(r * 0.7), (byte)(g * 0.7), (byte)(b * 0.7));
                 int o = (y * size + x) * 4;
                 sheet.Data[o] = b; sheet.Data[o + 1] = g; sheet.Data[o + 2] = r; sheet.Data[o + 3] = 255;
             }
         }
         return sheet;
+    }
+
+    /// <summary>Stand-in for a pattern image: navy and cream diagonal bands that repeat at the edges.</summary>
+    private static PixelBuffer SmokePattern()
+    {
+        const int size = 96;
+        var tile = new PixelBuffer(size, size);
+        for (int y = 0; y < size; y++)
+        {
+            for (int x = 0; x < size; x++)
+            {
+                bool band = (x + y) % 48 < 24;
+                (byte r, byte g, byte b) = band ? ((byte)28, (byte)52, (byte)96) : ((byte)236, (byte)226, (byte)200);
+                int o = (y * size + x) * 4;
+                tile.Data[o] = b; tile.Data[o + 1] = g; tile.Data[o + 2] = r; tile.Data[o + 3] = 255;
+            }
+        }
+        return tile;
     }
 
     /// <summary>Stand-in for a stamp image: a red disc with a dark bar on a white background.</summary>
@@ -102,11 +134,12 @@ public partial class App : Application
     }
 
     /// <summary>
-    /// Stand-in for a ship export: a hull box and a deckhouse box in a binary glTF file, with the long axis on Z,
-    /// one material, and the given PNG as its base colour image. Port side, starboard side, deck, deckhouse, and
-    /// underside each have their own area of the texture.
+    /// Stand-in for a ship export: a hull box and a deckhouse box in a binary glTF file, with the long axis on Z.
+    /// Each box has its own material and base colour image, as the parts of a ship have in the game. On the hull
+    /// texture the port side, starboard side, deck, and underside each have their own area; on the deckhouse
+    /// texture the walls and the roof have.
     /// </summary>
-    private static byte[] SmokeModel(byte[] png, string imageName)
+    private static byte[] SmokeModel(byte[] hullPng, string hullName, byte[] housePng, string houseName)
     {
         var positions = new List<float>();
         var normals = new List<float>();
@@ -140,49 +173,76 @@ public partial class App : Application
             Quad(new(min.X, min.Y, max.Z), new(max.X, min.Y, max.Z), new(max.X, max.Y, max.Z), new(min.X, max.Y, max.Z), Vector3.UnitZ, rest.U0, rest.V0, rest.U1, rest.V1);
         }
 
-        var underside = (0.02f, 0.82f, 0.98f, 0.98f);
-        var house = (0.70f, 0.02f, 0.98f, 0.52f);
-        Box(new(-1.2f, -0.5f, -9f), new(1.2f, 0.7f, 9f), (0.02f, 0.02f, 0.66f, 0.26f), (0.02f, 0.28f, 0.66f, 0.52f), (0.02f, 0.56f, 0.98f, 0.78f), underside);
-        Box(new(-0.7f, 0.7f, -3f), new(0.7f, 1.7f, 2f), house, house, house, underside);
+        var walls = (0.04f, 0.04f, 0.96f, 0.46f);
+        var roof = (0.04f, 0.54f, 0.96f, 0.96f);
+        Box(new(-1.2f, -0.5f, -9f), new(1.2f, 0.7f, 9f), (0.02f, 0.02f, 0.66f, 0.26f), (0.02f, 0.28f, 0.66f, 0.52f),
+            (0.02f, 0.56f, 0.98f, 0.78f), (0.02f, 0.82f, 0.98f, 0.98f));
+        int hullIndices = indices.Count;
+        Box(new(-0.7f, 0.7f, -3f), new(0.7f, 1.7f, 2f), walls, walls, roof, roof);
+        int houseIndices = indices.Count - hullIndices;
 
         using var bin = new MemoryStream();
+        int hullImageOffset, houseImageOffset;
         using (var writer = new BinaryWriter(bin, System.Text.Encoding.UTF8, leaveOpen: true))
         {
+            void Pad()
+            {
+                while (bin.Length % 4 != 0) writer.Write((byte)0);
+            }
+
             foreach (float f in positions) writer.Write(f);
             foreach (float f in normals) writer.Write(f);
             foreach (float f in uvs) writer.Write(f);
             foreach (ushort i in indices) writer.Write(i);
-            while (bin.Length % 4 != 0) writer.Write((byte)0);
-            writer.Write(png);
+            writer.Flush();
+            Pad();
+            writer.Flush();
+            hullImageOffset = (int)bin.Length;
+            writer.Write(hullPng);
+            writer.Flush();
+            Pad();
+            writer.Flush();
+            houseImageOffset = (int)bin.Length;
+            writer.Write(housePng);
         }
         int vertices = positions.Count / 3;
-        int positionBytes = vertices * 12, uvBytes = vertices * 8, indexBytes = indices.Count * 2;
-        int imageOffset = (positionBytes * 2 + uvBytes + indexBytes + 3) & ~3;
+        int positionBytes = vertices * 12, uvBytes = vertices * 8, indexStart = positionBytes * 2 + uvBytes;
+        object Material(string name, int texture) =>
+            new { name, pbrMetallicRoughness = new { baseColorTexture = new { index = texture }, metallicFactor = 0.0, roughnessFactor = 0.7 } };
+        object Primitive(int indexAccessor, int material) =>
+            new { attributes = new Dictionary<string, int> { ["POSITION"] = 0, ["NORMAL"] = 1, ["TEXCOORD_0"] = 2 }, indices = indexAccessor, material };
         string json = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object>
         {
             ["asset"] = new { version = "2.0" },
             ["scene"] = 0,
             ["scenes"] = new[] { new { nodes = new[] { 0 } } },
             ["nodes"] = new[] { new { mesh = 0 } },
-            ["meshes"] = new[] { new { primitives = new[] { new { attributes = new Dictionary<string, int> { ["POSITION"] = 0, ["NORMAL"] = 1, ["TEXCOORD_0"] = 2 }, indices = 3, material = 0 } } } },
-            ["materials"] = new[] { new { name = "Hull", pbrMetallicRoughness = new { baseColorTexture = new { index = 0 }, metallicFactor = 0.0, roughnessFactor = 0.7 } } },
-            ["textures"] = new[] { new { source = 0 } },
-            ["images"] = new[] { new { name = imageName, bufferView = 4, mimeType = "image/png" } },
+            ["meshes"] = new[] { new { primitives = new[] { Primitive(3, 0), Primitive(4, 1) } } },
+            ["materials"] = new[] { Material("Hull", 0), Material("DeckHouse", 1) },
+            ["textures"] = new[] { new { source = 0 }, new { source = 1 } },
+            ["images"] = new[]
+            {
+                new { name = hullName, bufferView = 5, mimeType = "image/png" },
+                new { name = houseName, bufferView = 6, mimeType = "image/png" },
+            },
             ["buffers"] = new[] { new { byteLength = bin.Length } },
             ["bufferViews"] = new[]
             {
                 new { buffer = 0, byteOffset = 0, byteLength = positionBytes },
                 new { buffer = 0, byteOffset = positionBytes, byteLength = positionBytes },
                 new { buffer = 0, byteOffset = positionBytes * 2, byteLength = uvBytes },
-                new { buffer = 0, byteOffset = positionBytes * 2 + uvBytes, byteLength = indexBytes },
-                new { buffer = 0, byteOffset = imageOffset, byteLength = png.Length },
+                new { buffer = 0, byteOffset = indexStart, byteLength = hullIndices * 2 },
+                new { buffer = 0, byteOffset = indexStart + hullIndices * 2, byteLength = houseIndices * 2 },
+                new { buffer = 0, byteOffset = hullImageOffset, byteLength = hullPng.Length },
+                new { buffer = 0, byteOffset = houseImageOffset, byteLength = housePng.Length },
             },
             ["accessors"] = new object[]
             {
                 new { bufferView = 0, componentType = 5126, count = vertices, type = "VEC3", min = new[] { -1.2f, -0.5f, -9f }, max = new[] { 1.2f, 1.7f, 9f } },
                 new { bufferView = 1, componentType = 5126, count = vertices, type = "VEC3" },
                 new { bufferView = 2, componentType = 5126, count = vertices, type = "VEC2" },
-                new { bufferView = 3, componentType = 5123, count = indices.Count, type = "SCALAR" },
+                new { bufferView = 3, componentType = 5123, count = hullIndices, type = "SCALAR" },
+                new { bufferView = 4, componentType = 5123, count = houseIndices, type = "SCALAR" },
             },
         });
 
@@ -212,6 +272,10 @@ public partial class App : Application
         return null;
     }
 
+    /// <summary>
+    /// Opens every page, walks through the steps of the Studio with generated files, saves screenshots, and exits
+    /// with code 0 on success. Started with <c>--smoke-test &lt;folder&gt;</c>. Used by the build pipeline.
+    /// </summary>
     private async void RunSmokeTest(Window window, MainViewModel main, string folder)
     {
         DispatcherUnhandledException += (_, e) =>
@@ -220,8 +284,14 @@ public partial class App : Application
             e.Handled = true;
             Shutdown(1);
         };
+        void Fail(string message)
+        {
+            WriteSmokeResult(folder, "FAILED\n" + message);
+            Shutdown(1);
+        }
         try
         {
+            var studio = main.Studio;
             Directory.CreateDirectory(folder);
             await Task.Delay(9000);
             foreach (var page in Enum.GetValues<AppPage>())
@@ -231,97 +301,196 @@ public partial class App : Application
                 Capture(window, Path.Combine(folder, $"{page}.png"));
             }
             main.Page = AppPage.Studio;
-            main.Studio.Show3D = false;
+            studio.Show3D = false;
             await Task.Delay(600);
             Capture(window, Path.Combine(folder, "Studio-texture.png"));
             SettingsViewModel.ApplyTheme("Light");
-            main.Studio.Show3D = true;
+            studio.Show3D = true;
             await Task.Delay(2500);
             Capture(window, Path.Combine(folder, "Studio-light.png"));
 
-            // Source texture import with colour regions, on a generated sheet.
-            string sheet = Path.Combine(Path.GetTempPath(), "WorldOfSkins-smoke", "hull_sheet.png");
-            Directory.CreateDirectory(Path.GetDirectoryName(sheet)!);
-            File.WriteAllBytes(sheet, Png.Encode(SmokeSheet()));
-            if (!await main.Studio.ImportTextureFileAsync(sheet))
-            {
-                WriteSmokeResult(folder, "FAILED\nThe generated source texture did not load.");
-                Shutdown(1);
-                return;
-            }
-            await Task.Delay(2500);
-            FindByName<ScrollViewer>(window, "OptionsScroll")?.ScrollToEnd();
-            await Task.Delay(800);
-            Capture(window, Path.Combine(folder, "Studio-regions.png"));
-            int regionCount = main.Studio.RegionItems.Count, painted = main.Studio.RegionItems.Count(r => r.Paint);
+            string work = Path.Combine(Path.GetTempPath(), "WorldOfSkins-smoke");
+            if (Directory.Exists(work)) Directory.Delete(work, true);
+            Directory.CreateDirectory(work);
 
-            // A stamp with a white background, and a colour grade, on the same sheet.
-            string emblem = Path.Combine(Path.GetDirectoryName(sheet)!, "emblem.png");
-            File.WriteAllBytes(emblem, Png.Encode(SmokeEmblem()));
-            if (!await main.Studio.AddStampFileAsync(emblem))
+            // One source texture without a model: areas by colour, then a pattern image for the painted areas.
+            string sheet = Path.Combine(work, "hull_sheet.png");
+            File.WriteAllBytes(sheet, Png.Encode(SmokeSheet()));
+            if (!await studio.ImportTextureFileAsync(sheet))
             {
-                WriteSmokeResult(folder, "FAILED\nThe generated stamp image did not load.");
-                Shutdown(1);
+                Fail("The generated source texture did not load.");
                 return;
             }
-            main.Studio.MoveActiveStamp(0.3, 0.3);
-            main.Studio.Recipe.Saturation = 1.3;
-            main.Studio.Recipe.Gamma = 0.8;
-            main.Studio.SourceExpanded = false;
+            studio.Step = StudioStep.Look;
             await Task.Delay(2500);
-            FindByName<Expander>(window, "StampsSection")?.BringIntoView();
-            await Task.Delay(800);
+            Capture(window, Path.Combine(folder, "Studio-regions.png"));
+            int regionCount = studio.AreaRows.Count, painted = studio.AreaRows.Count(r => r.IsPainted);
+
+            string pattern = Path.Combine(work, "hull_pattern.png");
+            File.WriteAllBytes(pattern, Png.Encode(SmokePattern()));
+            if (!await studio.AddPatternFileAsync(pattern) || studio.ImageItems.Count != 1
+                || !studio.AreaRows.Any(r => r.Fill?.Kind == FillKind.Image))
+            {
+                Fail($"The pattern image did not become the fill of the painted areas. Images {studio.ImageItems.Count}.");
+                return;
+            }
+            await Task.Delay(2500);
+            Capture(window, Path.Combine(folder, "Studio-pattern.png"));
+
+            // A stamp with a white background, and a colour grade, on the same texture.
+            string emblem = Path.Combine(work, "emblem.png");
+            File.WriteAllBytes(emblem, Png.Encode(SmokeEmblem()));
+            if (!await studio.AddStampFileAsync(emblem))
+            {
+                Fail("The generated stamp image did not load.");
+                return;
+            }
+            studio.MoveActiveStamp(0.3, 0.3);
+            studio.Recipe.Saturation = 1.3;
+            studio.Recipe.Gamma = 0.8;
+            studio.Step = StudioStep.Placement;
+            await Task.Delay(2500);
             Capture(window, Path.Combine(folder, "Studio-stamps.png"));
 
-            // A model from the models folder: a generated ship export, picked by the name of the imported texture.
-            // The stamp is centred on the port side and reaches over the starboard side's area of the texture.
-            string models = Path.Combine(Path.GetDirectoryName(sheet)!, "Models");
+            // A ship as it comes out of the game files: two textures in an unpacked folder, a model in the models
+            // folder that is picked by the texture names, a pattern image, and a stamp image, added in one go.
+            studio.NewSkin();
+            const string ship = "JSC901_SmokeShip_1945";
+            string relativeFolder = "content/gameplay/japan/ship/cruiser/textures";
+            string textures = Path.Combine(work, "unpacked", relativeFolder.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(textures);
+            var hullSheet = SmokeSheet(1024);
+            var houseSheet = SmokeHouseSheet();
+            var originals = new Dictionary<string, long>();
+            foreach (var (name, image) in new[] { (ship + "_a", hullSheet), (ship + "_DeckHouse_a", houseSheet) })
+            {
+                foreach (var (extension, bytes) in GameTextureSet.BuildSynthetic(image, DdsFormat.Bc1))
+                {
+                    File.WriteAllBytes(Path.Combine(textures, name + extension), bytes);
+                    originals[$"{relativeFolder}/{name}{extension}"] = bytes.LongLength;
+                }
+            }
+            string models = Path.Combine(work, "Models");
             Directory.CreateDirectory(models);
-            byte[] sheetPng = Png.Encode(SmokeSheet());
-            File.WriteAllBytes(Path.Combine(models, "SmokeShip.glb"), SmokeModel(sheetPng, "SMK001_SmokeShip_1945"));
-            string named = Path.Combine(Path.GetDirectoryName(sheet)!, "SMK001_SmokeShip_1945_a.png");
-            File.WriteAllBytes(named, sheetPng);
-            await main.Studio.SetModelsFolderAsync(models, remember: false);
-            if (!await main.Studio.ImportTextureFileAsync(named) || !main.Studio.HasCustomModel
-                || main.Studio.SelectedModelFile?.Name != "SmokeShip" || main.Studio.SkinTarget != "SMK001_SmokeShip_1945")
-            {
-                WriteSmokeResult(folder, "FAILED\nThe model from the models folder did not load with the texture. "
-                    + $"Models {main.Studio.ModelFiles.Count}, selected {main.Studio.SelectedModelFile?.Name}, skin target {main.Studio.SkinTarget}.");
-                Shutdown(1);
-                return;
-            }
-            main.Studio.StampItems[^1].Size = 0.3;
-            main.Studio.MoveActiveStamp(0.3, 0.2);
-            main.Studio.StampsExpanded = false;
-            main.Studio.SourceExpanded = true;
+            File.WriteAllBytes(Path.Combine(models, "SmokeShip.glb"),
+                SmokeModel(Png.Encode(hullSheet), ship, Png.Encode(houseSheet), ship + "_DeckHouse"));
+            await studio.SetModelsFolderAsync(models, remember: false);
+            await studio.AddFilesAsync([Path.Combine(work, "unpacked"), pattern, emblem]);
             await Task.Delay(4000);
-            FindByName<ScrollViewer>(window, "OptionsScroll")?.ScrollToEnd();
-            await Task.Delay(800);
-            Capture(window, Path.Combine(folder, "Studio-model.png"));
-            int islands = main.Studio.IslandCount;
-            main.Studio.Show3D = false;
-            await Task.Delay(1200);
-            Capture(window, Path.Combine(folder, "Studio-clip.png"));
-            if (islands != 5)
+            if (studio.Recipe.SheetCount != 2 || !studio.HasCustomModel || studio.SelectedModelFile?.Name != "SmokeShip"
+                || studio.SkinTarget != ship || studio.ExtraSkins.Count != 1 || studio.ImageItems.Count != 1 || studio.StampItems.Count != 1)
             {
-                WriteSmokeResult(folder, $"FAILED\nThe generated model has 5 texture parts; {islands} were found.");
-                Shutdown(1);
+                Fail("The dropped files were not sorted as expected. "
+                    + $"Textures {studio.Recipe.SheetCount}, models {studio.ModelFiles.Count}, selected {studio.SelectedModelFile?.Name}, "
+                    + $"skin target {studio.SkinTarget}, other textures shown {studio.ExtraSkins.Count}, pattern images {studio.ImageItems.Count}, "
+                    + $"stamps {studio.StampItems.Count}.");
                 return;
             }
+            studio.Step = StudioStep.Files;
+            await Task.Delay(1500);
+            Capture(window, Path.Combine(folder, "Studio-files.png"));
+            studio.Step = StudioStep.Look;
+            await Task.Delay(1500);
+            Capture(window, Path.Combine(folder, "Studio-model.png"));
+
+            // The stamp is centred on the port side and reaches over the starboard side's area of the texture.
+            int hullParts = studio.IslandCount;
+            studio.StampItems[^1].Size = 0.3;
+            studio.MoveActiveStamp(0.3, 0.2);
+            studio.Step = StudioStep.Placement;
+            studio.Show3D = false;
+            await Task.Delay(3000);
+            Capture(window, Path.Combine(folder, "Studio-clip.png"));
+            studio.SelectSheet(1);
+            await Task.Delay(2500);
+            int houseParts = studio.IslandCount;
+            if (hullParts != 4 || houseParts != 2 || studio.SkinTarget != ship + "_DeckHouse")
+            {
+                Fail($"The generated model has 4 hull parts and 2 deckhouse parts; {hullParts} and {houseParts} were found. Skin target {studio.SkinTarget}.");
+                return;
+            }
+            studio.SelectSheet(0);
+            studio.Show3D = true;
+
+            // Build: a folder and a ZIP, each with res_mods and every file of both textures at its original size.
+            studio.Step = StudioStep.Build;
+            string output = Path.Combine(work, "out");
+            string zip = Path.Combine(work, "smoke_res_mods.zip");
+            if (!await studio.BuildToFolderAsync(output) || !await studio.BuildZipAsync(zip))
+            {
+                Fail("The build did not finish.\n" + studio.BuildLog);
+                return;
+            }
+            foreach (var (relative, length) in originals)
+            {
+                var written = new FileInfo(Path.Combine(output, "res_mods", relative.Replace('/', Path.DirectorySeparatorChar)));
+                if (!written.Exists || written.Length != length)
+                {
+                    Fail($"{relative}: expected {length} bytes in the output folder, found {(written.Exists ? written.Length : 0)}.\n" + studio.BuildLog);
+                    return;
+                }
+            }
+            using (var archive = System.IO.Compression.ZipFile.OpenRead(zip))
+            {
+                var entries = archive.Entries.ToDictionary(e => e.FullName, e => e.Length);
+                if (entries.Count != originals.Count || originals.Any(o => !entries.TryGetValue("res_mods/" + o.Key, out long length) || length != o.Value))
+                {
+                    Fail($"The ZIP holds {string.Join(", ", entries.Keys)}; expected {string.Join(", ", originals.Keys)} below res_mods.");
+                    return;
+                }
+            }
+            await Task.Delay(1500);
+            Capture(window, Path.Combine(folder, "Studio-build.png"));
+
+            // A copy of a stamp and its removal, the skin opened again from its saved form, and a texture removed.
+            studio.StampItems[0].DuplicateCommand.Execute(null);
+            int withCopy = studio.StampItems.Count;
+            studio.StampItems[^1].RemoveCommand.Execute(null);
+            if (withCopy != 2 || studio.StampItems.Count != 1)
+            {
+                Fail($"A stamp and its copy make 2 stamps, and 1 after the copy is removed; {withCopy} and {studio.StampItems.Count} were found.");
+                return;
+            }
+            string saved = studio.Recipe.ToJson();
+            studio.NewSkin();
+            if (studio.Recipe.SheetCount != 1 || studio.HasBaseTexture || studio.StampItems.Count != 0 || studio.ImageItems.Count != 0)
+            {
+                Fail("A new skin still holds files of the one before.");
+                return;
+            }
+            studio.LoadRecipe(SkinRecipe.FromJson(saved));
+            await Task.Delay(6000);
+            if (studio.Recipe.SheetCount != 2 || !studio.HasBaseTexture || !studio.HasCustomModel || studio.ExtraSkins.Count != 1
+                || studio.StampItems.Count != 1 || studio.ImageItems.Count != 1 || studio.IslandCount != 4)
+            {
+                Fail("The saved skin did not open as it was saved. "
+                    + $"Textures {studio.Recipe.SheetCount}, model {studio.HasCustomModel}, other textures shown {studio.ExtraSkins.Count}, "
+                    + $"stamps {studio.StampItems.Count}, pattern images {studio.ImageItems.Count}, hull parts {studio.IslandCount}.");
+                return;
+            }
+            studio.Step = StudioStep.Files;
+            studio.SheetItems[1].RemoveCommand.Execute(null);
+            await Task.Delay(2500);
+            if (studio.Recipe.SheetCount != 1 || studio.ExtraSkins.Count != 0 || studio.SkinTarget != ship)
+            {
+                Fail($"Removing the deckhouse texture leaves the hull; textures {studio.Recipe.SheetCount}, other textures shown {studio.ExtraSkins.Count}, skin target {studio.SkinTarget}.");
+                return;
+            }
+            Capture(window, Path.Combine(folder, "Studio-reopened.png"));
 
             if (Controls.ShipViewport.LastError is { } error)
             {
-                WriteSmokeResult(folder, "FAILED\n3D preview: " + error);
-                Shutdown(1);
+                Fail("3D preview: " + error);
                 return;
             }
             if (Controls.ShipViewport.Status is null)
             {
-                WriteSmokeResult(folder, "FAILED\n3D preview did not render a frame.");
-                Shutdown(1);
+                Fail("3D preview did not render a frame.");
                 return;
             }
-            WriteSmokeResult(folder, "OK\n" + Controls.ShipViewport.Status + $"\nregions {regionCount}, painted {painted}\nmodels {main.Studio.ModelFiles.Count}, parts {islands}");
+            WriteSmokeResult(folder, "OK\n" + Controls.ShipViewport.Status + $"\nregions {regionCount}, painted {painted}"
+                + $"\nmodels {studio.ModelFiles.Count}, hull parts {hullParts}, deckhouse parts {houseParts}"
+                + $"\nbuilt {studio.BuildFiles.Count} files\n" + studio.BuildLog);
             Shutdown(0);
         }
         catch (Exception ex)

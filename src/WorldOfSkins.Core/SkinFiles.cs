@@ -57,6 +57,10 @@ public static partial class SkinFiles
         if (GameTextureSet.Extensions.Contains(extension))
             return stem.EndsWith("_n") || stem.EndsWith("_mg") || stem.EndsWith("_ao") ? SkinFileKind.OtherMap : SkinFileKind.Texture;
         if (!ImageExtensions.Contains(extension)) return SkinFileKind.Unknown;
+        // A game texture converted to an ordinary image keeps its suffix: _a for the colour texture.
+        if (stem.EndsWith("_a")) return SkinFileKind.Texture;
+        bool gameName = stem.Length > 6 && stem[..3].All(char.IsAsciiLetter) && stem[3..6].All(char.IsAsciiDigit);
+        if (gameName && (stem.EndsWith("_n") || stem.EndsWith("_mg") || stem.EndsWith("_ao"))) return SkinFileKind.OtherMap;
         return stem.Contains("pattern") ? SkinFileKind.Pattern : SkinFileKind.Stamp;
     }
 

@@ -1,0 +1,407 @@
+using System.IO;
+using System.Windows.Input;
+using System.Windows.Media.Imaging;
+using WorldOfSkins.Core;
+
+namespace WorldOfSkins.App.ViewModels;
+
+/// <summary>The parts of making a skin, in the order they are done.</summary>
+public enum StudioStep { Files, Look, Placement, Build }
+
+public sealed class PatternOption(PatternKind kind, string name, string description) : ObservableObject
+{
+    private BitmapSource? _thumbnail;
+    public PatternKind Kind { get; } = kind;
+    public string Name { get; } = name;
+    public string Description { get; } = description;
+    public BitmapSource? Thumbnail { get => _thumbnail; set => Set(ref _thumbnail, value); }
+}
+
+public sealed record FormatOption(string Name, ExportFormat Value);
+
+/// <summary>One texture of the skin in the Files and Build steps.</summary>
+public sealed class SheetItem : ObservableObject
+{
+    private readonly Action<SheetItem> _targetChanged;
+    private string _targetPath;
+
+    public SheetItem(int index, string title, string fileLabel, string? warning, string modelLabel, string note, string? targetPath,
+        bool isActive, Action<SheetItem> select, Action<SheetItem> replace, Action<SheetItem> remove, Action<SheetItem> targetChanged)
+    {
+        Index = index;
+        Title = title;
+        FileLabel = fileLabel;
+        Warning = warning;
+        ModelLabel = modelLabel;
+        Note = note;
+        IsActive = isActive;
+        _targetPath = targetPath ?? "";
+        _targetChanged = targetChanged;
+        SelectCommand = new RelayCommand(() => select(this));
+        ReplaceCommand = new RelayCommand(() => replace(this));
+        RemoveCommand = new RelayCommand(() => remove(this));
+    }
+
+    public int Index { get; }
+    public string Title { get; }
+    public string FileLabel { get; }
+    public string? Warning { get; }
+    public bool HasWarning => !string.IsNullOrEmpty(Warning);
+
+    /// <summary>Says whether the loaded model shows this texture.</summary>
+    public string ModelLabel { get; }
+
+    /// <summary>Says which files a build writes for this texture.</summary>
+    public string Note { get; }
+
+    public bool IsActive { get; }
+    public ICommand SelectCommand { get; }
+    public ICommand ReplaceCommand { get; }
+    public ICommand RemoveCommand { get; }
+
+    /// <summary>Path of the replaced texture inside res_mods.</summary>
+    public string TargetPath
+    {
+        get => _targetPath;
+        set { if (Set(ref _targetPath, value ?? "")) _targetChanged(this); }
+    }
+
+    public override string ToString() => Title;
+}
+
+/// <summary>A choice of what an area is filled with.</summary>
+/// <param name="Paint">False to keep the source texture in the area.</param>
+/// <param name="Image">Index of the pattern image, for <see cref="FillKind.Image"/>.</param>
+public sealed record FillOption(string Name, bool Paint, FillKind Kind, int Image)
+{
+    public override string ToString() => Name;
+}
+
+/// <summary>
+/// One row of the area list: the colour areas of the source texture that share a label, one colour area without a
+/// label, or one outlined area.
+/// </summary>
+public sealed class AreaRow : ObservableObject
+{
+    private readonly Action<AreaRow> _changed;
+    private FillOption _fill;
+    private Rgb _tint;
+
+    public AreaRow(string title, string detail, IReadOnlyList<Rgb> colors, IReadOnlyList<int> indices, bool isOutline,
+        IReadOnlyList<FillOption> options, FillOption fill, Rgb tint, IReadOnlyList<Rgb> swatches, Action<AreaRow> changed)
+    {
+        Title = title;
+        Detail = detail;
+        Colors = colors;
+        Indices = indices;
+        IsOutline = isOutline;
+        Options = options;
+        _fill = fill;
+        _tint = tint;
+        Swatches = swatches;
+        _changed = changed;
+        PickSwatchCommand = new RelayCommand(color => { if (color is Rgb rgb) Tint = rgb; });
+    }
+
+    public string Title { get; }
+    public string Detail { get; }
+    public bool HasDetail => Detail.Length > 0;
+
+    /// <summary>Colours of the source texture that belong to the row.</summary>
+    public IReadOnlyList<Rgb> Colors { get; }
+
+    /// <summary>Positions of the row's entries in the colour areas or the outlined areas of the recipe.</summary>
+    public IReadOnlyList<int> Indices { get; }
+
+    /// <summary>True for an outlined area, false for colour areas.</summary>
+    public bool IsOutline { get; }
+
+    public IReadOnlyList<FillOption> Options { get; }
+
+    /// <summary>Colours taken from the pattern images, offered for a single-colour fill.</summary>
+    public IReadOnlyList<Rgb> Swatches { get; }
+
+    public ICommand PickSwatchCommand { get; }
+
+    public FillOption Fill
+    {
+        get => _fill;
+        set
+        {
+            // A list control reports null while its items are replaced.
+            if (value is null || value == _fill) return;
+            _fill = value;
+            if (value.Paint && value.Kind == FillKind.Color && _tint == default)
+                _tint = Colors.Count > 0 ? Colors[0] : new Rgb(128, 128, 128);
+            Raise();
+            Raise(nameof(Tint));
+            Raise(nameof(IsColor));
+            Raise(nameof(IsPainted));
+            _changed(this);
+        }
+    }
+
+    public Rgb Tint
+    {
+        get => _tint;
+        set { if (Set(ref _tint, value)) _changed(this); }
+    }
+
+    public bool IsPainted => _fill.Paint;
+    public bool IsColor => _fill.Paint && _fill.Kind == FillKind.Color;
+    public bool ShowSwatches => Swatches.Count > 0;
+}
+
+/// <summary>One pattern image of the skin with its size and mix controls.</summary>
+public sealed class PatternImageItem : ObservableObject
+{
+    private readonly Action<PatternImageItem> _changed;
+    private double _scale, _mix;
+    private Rgb _mixColor;
+
+    public PatternImageItem(int index, string title, string fileLabel, bool hasFile, BitmapSource? thumbnail, PatternImage image,
+        Action<PatternImageItem> changed, Action<PatternImageItem> replace, Action<PatternImageItem> remove)
+    {
+        Index = index;
+        Title = title;
+        FileLabel = fileLabel;
+        HasFile = hasFile;
+        Thumbnail = thumbnail;
+        _scale = image.Scale;
+        _mix = image.Mix;
+        _mixColor = image.MixColor;
+        _changed = changed;
+        ReplaceCommand = new RelayCommand(() => replace(this));
+        RemoveCommand = new RelayCommand(() => remove(this), () => HasFile);
+    }
+
+    public int Index { get; }
+    public string Title { get; }
+    public string FileLabel { get; }
+    public bool HasFile { get; }
+    public BitmapSource? Thumbnail { get; }
+    public string ReplaceLabel => HasFile ? "Replace" : "Choose image";
+    public ICommand ReplaceCommand { get; }
+    public ICommand RemoveCommand { get; }
+
+    /// <summary>Size of the image on the texture. 1 draws one image pixel on one pixel of a 4096-pixel texture.</summary>
+    public double Scale { get => _scale; set { if (Set(ref _scale, value)) _changed(this); } }
+
+    /// <summary>Share of <see cref="MixColor"/> blended into the image.</summary>
+    public double Mix { get => _mix; set { if (Set(ref _mix, value)) _changed(this); } }
+
+    public Rgb MixColor { get => _mixColor; set { if (Set(ref _mixColor, value)) _changed(this); } }
+
+    public override string ToString() => Title;
+}
+
+/// <summary>Placement controls of one stamp.</summary>
+public sealed class StampItem : ObservableObject
+{
+    private readonly Action<StampItem> _changed;
+    private readonly Func<(int Width, int Height)> _sourceSize;
+    private readonly Func<SkinStamp, double> _aspect;
+    private readonly string _path;
+    private string _name;
+    private double _x, _y, _size, _rotation;
+    private bool _flip, _removeBackground, _clip, _isActive;
+    private StampPreset? _preset;
+
+    public StampItem(SkinStamp stamp, int number, IReadOnlyList<StampPreset> presets, Func<(int Width, int Height)> sourceSize,
+        Func<SkinStamp, double> aspect, Action<StampItem> changed, Action<StampItem> remove, Action<StampItem> duplicate,
+        Action<StampItem> activate)
+    {
+        _changed = changed;
+        _sourceSize = sourceSize;
+        _aspect = aspect;
+        _path = stamp.ImagePath;
+        _name = stamp.Name ?? "";
+        Number = number;
+        Presets = presets;
+        _x = stamp.X; _y = stamp.Y; _size = stamp.Size; _rotation = stamp.Rotation;
+        _flip = stamp.Flip; _removeBackground = stamp.RemoveBackground; _clip = !stamp.AcrossParts;
+        RemoveCommand = new RelayCommand(() => remove(this));
+        DuplicateCommand = new RelayCommand(() => duplicate(this));
+        ActivateCommand = new RelayCommand(() => activate(this));
+    }
+
+    /// <summary>Number of the stamp in the list and in the grid of the Texture view, starting at 1.</summary>
+    public int Number { get; }
+
+    public string FileName => Path.GetFileName(_path);
+
+    /// <summary>Label of the stamp. Empty shows the file name.</summary>
+    public string Name
+    {
+        get => _name;
+        set { if (Set(ref _name, value ?? "")) { Raise(nameof(Title)); _changed(this); } }
+    }
+
+    public string Title => _name.Length > 0 ? $"{Number}. {_name}" : $"{Number}. {FileName}";
+
+    /// <summary>Placements known for the texture, such as the sides of the hull.</summary>
+    public IReadOnlyList<StampPreset> Presets { get; }
+
+    public bool HasPresets => Presets.Count > 0;
+
+    /// <summary>Preset applied last. Setting it moves the stamp there.</summary>
+    public StampPreset? Preset
+    {
+        get => _preset;
+        set
+        {
+            if (value is null || value == _preset) return;
+            _preset = value;
+            _x = value.X; _y = value.Y; _size = value.Size; _rotation = value.Rotation; _flip = value.Flip;
+            if (_name.Length == 0 || Presets.Any(p => p.Name == _name)) _name = value.Name;
+            foreach (string property in new[] { nameof(Preset), nameof(X), nameof(Y), nameof(Size), nameof(Rotation), nameof(Flip),
+                         nameof(Name), nameof(Title), nameof(PixelX), nameof(PixelY), nameof(PixelHeight) }) Raise(property);
+            _changed(this);
+        }
+    }
+
+    public ICommand RemoveCommand { get; }
+    public ICommand DuplicateCommand { get; }
+    public ICommand ActivateCommand { get; }
+
+    public double X { get => _x; set { if (Set(ref _x, value)) Moved(nameof(PixelX)); } }
+    public double Y { get => _y; set { if (Set(ref _y, value)) Moved(nameof(PixelY)); } }
+    public double Size { get => _size; set { if (Set(ref _size, value)) Moved(nameof(PixelHeight)); } }
+    public double Rotation { get => _rotation; set { if (Set(ref _rotation, value)) _changed(this); } }
+    public bool Flip { get => _flip; set { if (Set(ref _flip, value)) _changed(this); } }
+    public bool RemoveBackground { get => _removeBackground; set { if (Set(ref _removeBackground, value)) _changed(this); } }
+
+    /// <summary>Centre of the stamp in pixels of the source texture, from its left edge.</summary>
+    public int PixelX
+    {
+        get => (int)Math.Round(_x * _sourceSize().Width);
+        set => X = Math.Clamp(value / (double)Math.Max(1, _sourceSize().Width), 0, 1);
+    }
+
+    /// <summary>Centre of the stamp in pixels of the source texture, from its top edge.</summary>
+    public int PixelY
+    {
+        get => (int)Math.Round(_y * _sourceSize().Height);
+        set => Y = Math.Clamp(value / (double)Math.Max(1, _sourceSize().Height), 0, 1);
+    }
+
+    /// <summary>Height of the stamp in pixels of the source texture.</summary>
+    public int PixelHeight
+    {
+        get => (int)Math.Round(_size * _sourceSize().Height);
+        set => Size = Math.Clamp(value / (double)Math.Max(1, _sourceSize().Height), 0.005, 1);
+    }
+
+    /// <summary>Width of the stamp image divided by its height.</summary>
+    public double Aspect => _aspect(ToStamp());
+
+    /// <summary>True to keep the stamp on the part of the ship under its centre.</summary>
+    public bool Clip { get => _clip; set { if (Set(ref _clip, value)) _changed(this); } }
+
+    /// <summary>True for the stamp that a click in the Texture view or a drag on the ship moves.</summary>
+    public bool IsActive { get => _isActive; set => Set(ref _isActive, value); }
+
+    private void Moved(string pixelProperty)
+    {
+        Raise(pixelProperty);
+        if (_preset is not null)
+        {
+            _preset = null;
+            Raise(nameof(Preset));
+        }
+        _changed(this);
+    }
+
+    /// <summary>Sets both coordinates and reports one change.</summary>
+    public void MoveTo(double x, double y)
+    {
+        bool moved = Set(ref _x, x, nameof(X));
+        moved |= Set(ref _y, y, nameof(Y));
+        if (!moved) return;
+        Raise(nameof(PixelY));
+        Moved(nameof(PixelX));
+    }
+
+    public SkinStamp ToStamp() =>
+        new(_path, _x, _y, _size, _rotation, _flip, _removeBackground, !_clip, _name.Length > 0 ? _name : null);
+}
+
+/// <summary>One file a build wrote.</summary>
+public sealed record BuildFileRow(string Path, string Detail);
+
+/// <summary>Stamp images read from disk and their prepared versions. Safe to use from the render thread.</summary>
+public sealed class StampLibrary
+{
+    private const int MaxSide = 2048;
+    private readonly object _gate = new();
+    private readonly Dictionary<string, PixelBuffer> _images = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<(string Path, bool Removed), PixelBuffer> _prepared = [];
+
+    /// <summary>Reads an image file, replacing an earlier copy of the same path.</summary>
+    public void Load(string path)
+    {
+        var image = ImageIO.Load(path, out _);
+        int longest = Math.Max(image.Width, image.Height);
+        if (longest > MaxSide) image = image.Resize(Math.Max(1, image.Width * MaxSide / longest), Math.Max(1, image.Height * MaxSide / longest));
+        lock (_gate)
+        {
+            _images[path] = image;
+            foreach (var key in _prepared.Keys.Where(k => string.Equals(k.Path, path, StringComparison.OrdinalIgnoreCase)).ToList())
+                _prepared.Remove(key);
+        }
+    }
+
+    /// <summary>Returns the image of a stamp, cut out as the stamp asks, or null when its file was not loaded.</summary>
+    public PixelBuffer? Resolve(SkinStamp stamp)
+    {
+        var key = (stamp.ImagePath.ToUpperInvariant(), stamp.RemoveBackground);
+        PixelBuffer? image;
+        lock (_gate)
+        {
+            if (_prepared.TryGetValue(key, out var ready)) return ready;
+            if (!_images.TryGetValue(stamp.ImagePath, out image)) return null;
+        }
+        var cut = Stamps.Cutout(image, stamp.RemoveBackground);
+        lock (_gate) _prepared[key] = cut;
+        return cut;
+    }
+
+    /// <summary>
+    /// Width divided by height of a stamp's image: of the cut-out version once a render has prepared it, of the
+    /// file before that, and 1 when the file was not loaded.
+    /// </summary>
+    public double Aspect(SkinStamp stamp)
+    {
+        lock (_gate)
+        {
+            if (_prepared.TryGetValue((stamp.ImagePath.ToUpperInvariant(), stamp.RemoveBackground), out var ready))
+                return ready.Width / (double)Math.Max(1, ready.Height);
+            return _images.TryGetValue(stamp.ImagePath, out var image) ? image.Width / (double)Math.Max(1, image.Height) : 1;
+        }
+    }
+}
+
+/// <summary>Pattern images read from disk. Safe to use from the render thread.</summary>
+public sealed class PatternLibrary
+{
+    private const int MaxSide = 4096;
+    private readonly object _gate = new();
+    private readonly Dictionary<string, PixelBuffer> _images = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Reads an image file, replacing an earlier copy of the same path.</summary>
+    public PixelBuffer Load(string path)
+    {
+        var image = ImageIO.Load(path, out _);
+        int longest = Math.Max(image.Width, image.Height);
+        if (longest > MaxSide) image = image.Resize(Math.Max(1, image.Width * MaxSide / longest), Math.Max(1, image.Height * MaxSide / longest));
+        lock (_gate) _images[path] = image;
+        return image;
+    }
+
+    /// <summary>Returns the image read from a path, or null when it was not loaded.</summary>
+    public PixelBuffer? Resolve(string path)
+    {
+        if (string.IsNullOrEmpty(path)) return null;
+        lock (_gate) return _images.TryGetValue(path, out var image) ? image : null;
+    }
+}
