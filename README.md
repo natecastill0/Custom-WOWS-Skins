@@ -12,9 +12,10 @@ The images in `docs/` are produced by `tools/RenderPreview`, not captured from t
 - Thirteen built-in palettes and a color picker for each of the four colors
 - Scale, rotation, detail, distortion, edge softness, and seed controls
 - Weathering layers: hull plating, grime, rust, fade
-- 3D preview with orbit, zoom, pan, and turntable on four built-in hulls (destroyer, cruiser, battleship, carrier)
+- 3D preview at sea with orbit, zoom, pan, and turntable, rendered with Direct3D 11: physically based shading, sun shadows, animated ocean, procedural sky, filmic tone mapping
+- Four built-in hulls (destroyer, cruiser, battleship, carrier)
 - Import of a ship texture (DDS, PNG, JPEG, BMP, TIFF) to recolor it with tint, multiply, or overlay blending
-- Import of a Wavefront OBJ model to preview a texture on the ship's own UV layout
+- Import of a ship model (binary glTF `.glb` or Wavefront OBJ) to preview the skin on the ship's own geometry and UV layout. GLB files keep their base colour, normal, and metallic-roughness textures.
 - Export to DDS (BC1, BC3, uncompressed BGRA, with mipmaps) or PNG
 - Detection of the Steam install, the current build folder, and its `res_mods` folder
 - Install and removal of skins, with a backup of any file that is replaced
@@ -28,6 +29,7 @@ Download `WorldOfSkins.exe` from the [releases page](https://github.com/natecast
 ## Requirements
 
 - Windows 10 version 1809 or later. The Mica backdrop requires Windows 11.
+- A graphics adapter with Direct3D 11 support for the 3D preview. Without one, the preview runs on the Windows software rasterizer at reduced resolution.
 - .NET 10 SDK to build. The published executable is self-contained.
 
 ## Build
@@ -63,7 +65,7 @@ The app project sets `EnableWindowsTargeting`, so the build and publish commands
 
 1. Extract the ship's albedo texture (`_a`) from the game files with an unpacker. Keep the `.dd0`, `.dd1`, `.dd2`, and `.dds` files together in one folder.
 2. In **Source files**, select **Import texture** and choose any file of the group. The largest one is loaded.
-3. Optional: select **Import OBJ** to load the ship's model for the 3D preview.
+3. Optional: select **Import model** to load the ship's model for the 3D preview. [WoWS Toolkit](https://github.com/landaire/wows-toolkit) exports ships as GLB files with their textures. In **Apply skin to**, choose the material that shows the skin; the material that uses the imported texture is selected when the names match.
 4. Select **Install to game**. The texture path is filled in when the imported file sits under a `content` folder.
 
 ### Install location
@@ -114,7 +116,10 @@ Pushing a tag named `v<version>` runs the workflow, then publishes the built exe
 ## Limitations
 
 - BC7 textures cannot be imported. Convert them to PNG or DXT5 first.
-- The built-in hulls are generic shapes. They do not match the UV layout of game textures; import the ship's OBJ model for that.
+- The built-in hulls are generic shapes. They do not match the UV layout of game textures; import the ship's model for that.
+- The preview does not use the game's engine. Lighting, water, and sky are separate implementations and differ from the client.
+- GLB import is covered by unit tests with generated files. It has not been run against a WoWS Toolkit export yet. Normal maps are read with the glTF convention (+Y up).
+- Embedded model textures are reduced to 2048 pixels on the longer side.
 - Game models are not read from the game files.
 - The file layout was taken from the hull textures of one ship. Other texture types can differ; import the originals so their headers are copied.
 - Installed files have not been loaded in the game client yet.

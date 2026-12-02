@@ -17,12 +17,15 @@ cbuffer Object : register(b1)
     float4x4 World;
     float4 BaseColor;   // rgb linear colour, a 1 to use the albedo map
     float4 Finish;      // x roughness, y metallic
+    float4 Flags;       // x 1 with a normal map, y 1 with a metallic-roughness map, z alpha cutoff
 };
 
 Texture2D AlbedoMap : register(t0);
 Texture2D ShadowMap : register(t1);
 Texture2D WaveMap : register(t2);
 Texture2D HdrMap : register(t3);
+Texture2D NormalMap : register(t4);
+Texture2D MetalRoughMap : register(t5);
 SamplerState WrapSampler : register(s0);
 SamplerComparisonState ShadowSampler : register(s1);
 
@@ -227,7 +230,13 @@ void ShadowPixel()
 
 float4 ShipPixel(ShipVS i) : SV_Target
 {
-    float3 sampled = AlbedoMap.Sample(WrapSampler, i.uv).rgb;
+    float4 texel = AlbedoMap.Sample(WrapSampler, i.uv);
+    float3 sampled = texel.rgb;
+    float3 tangentNormal = NormalMap.Sample(WrapSampler, i.uv).xyz * 2.0 - 1.0;
+    float3 metalRough = MetalRoughMap.Sample(WrapSampler, i.uv).rgb;
+    float3 dp1 = ddx(i.world), dp2 = ddy(i.world);
+    float2 duv1 = ddx(i.uv), duv2 = ddy(i.uv);
+    clip(lerp(1.0, texel.a, BaseColor.a) - Flags.z);
     float3 toCamera = CameraPos.xyz - i.world;
     float dist = length(toCamera);
     float3 v = toCamera / dist;
@@ -238,9 +247,19 @@ float4 ShipPixel(ShipVS i) : SV_Target
     float3 n = normalize(i.normal);
     n = dot(n, face) < 0.0 ? -n : n;
 
+    // Tangent frame from screen-space derivatives, so models need no tangents.
+    float3 dp2perp = cross(dp2, n), dp1perp = cross(n, dp1);
+    float3 tangent = dp2perp * duv1.x + dp1perp * duv2.x;
+    float3 bitangent = dp2perp * duv1.y + dp1perp * duv2.y;
+    float frameScale = rsqrt(max(max(dot(tangent, tangent), dot(bitangent, bitangent)), 1e-20));
+    // glTF normal maps point +Y up the image while texture coordinates run down it.
+    float3 mapped = tangent * (frameScale * tangentNormal.x) - bitangent * (frameScale * tangentNormal.y) + n * tangentNormal.z;
+    n = Flags.x > 0.5 && dot(mapped, mapped) > 1e-8 ? normalize(mapped) : n;
+
     float3 albedo = lerp(BaseColor.rgb, sampled, BaseColor.a);
-    float roughness = Finish.x;
-    float metallic = Finish.y;
+    float roughness = Flags.y > 0.5 ? Finish.x * metalRough.g : Finish.x;
+    float metallic = Flags.y > 0.5 ? Finish.y * metalRough.b : Finish.y;
+    roughness = clamp(roughness, 0.06, 1.0);
 
     // Wet band above the waterline.
     float wet = 1.0 - smoothstep(0.2, 2.4, i.world.y + 0.9 * Noise2(i.world.xz * 0.3));

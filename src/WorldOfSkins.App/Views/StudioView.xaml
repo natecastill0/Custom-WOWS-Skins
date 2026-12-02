@@ -57,7 +57,7 @@
                 <Grid x:Name="PreviewContent" SizeChanged="OnPreviewSizeChanged">
                     <c:ShipViewport x:Name="Viewport" Model="{Binding Model}" Texture="{Binding Texture}"
                                     DeckColor="{Binding Recipe.DeckColor}" PaintDecks="{Binding Recipe.PaintDecks}"
-                                    AutoRotate="{Binding AutoRotate}"
+                                    AutoRotate="{Binding AutoRotate}" SkinTarget="{Binding SkinTarget}"
                                     Visibility="{Binding Show3D, Converter={StaticResource BoolToVis}}" />
 
                     <Grid Margin="28" Visibility="{Binding ShowFlat, Converter={StaticResource BoolToVis}}">
@@ -294,10 +294,17 @@
                             <TextBlock Style="{StaticResource WosBodyStrong}" Text="3D model" />
                             <TextBlock Style="{StaticResource WosCaption}" Text="{Binding ModelLabel}" Margin="0,2,0,8" />
                             <StackPanel Orientation="Horizontal">
-                                <Button Content="Import OBJ" Command="{Binding ImportModelCommand}" />
+                                <Button Content="Import model" Command="{Binding ImportModelCommand}" />
                                 <Button Content="Remove" Command="{Binding ClearModelCommand}" Margin="8,0,0,0" />
                             </StackPanel>
-                            <CheckBox Content="Flip texture V coordinate" IsChecked="{Binding Recipe.FlipModelV}" Margin="0,10,0,0"
+                            <StackPanel Visibility="{Binding HasSkinTargets, Converter={StaticResource BoolToVis}}" Margin="0,12,0,0">
+                                <TextBlock Text="Apply skin to" Margin="0,0,0,4" />
+                                <ComboBox ItemsSource="{Binding SkinTargets}" SelectedItem="{Binding SkinTarget}" HorizontalAlignment="Stretch"
+                                          AutomationProperties.Name="Material that shows the skin" />
+                                <TextBlock Style="{StaticResource WosCaption}" Margin="0,6,0,0"
+                                           Text="The other materials keep the textures stored in the model." />
+                            </StackPanel>
+                            <CheckBox Content="Flip texture V coordinate (OBJ)" IsChecked="{Binding Recipe.FlipModelV}" Margin="0,10,0,0"
                                       Click="OnFlipChanged" />
                         </StackPanel>
                     </Expander>

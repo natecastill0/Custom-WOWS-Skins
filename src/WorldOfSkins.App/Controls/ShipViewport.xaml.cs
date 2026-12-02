@@ -27,6 +27,9 @@ public partial class ShipViewport : UserControl
     public static readonly DependencyProperty PaintDecksProperty =
         DependencyProperty.Register(nameof(PaintDecks), typeof(bool), typeof(ShipViewport), new PropertyMetadata(false));
 
+    public static readonly DependencyProperty SkinTargetProperty =
+        DependencyProperty.Register(nameof(SkinTarget), typeof(string), typeof(ShipViewport), new PropertyMetadata(null));
+
     public static readonly DependencyProperty AutoRotateProperty =
         DependencyProperty.Register(nameof(AutoRotate), typeof(bool), typeof(ShipViewport), new PropertyMetadata(false));
 
@@ -34,10 +37,12 @@ public partial class ShipViewport : UserControl
     private const int MaxPixels = 2560;
 
     private readonly Stopwatch _clock = Stopwatch.StartNew();
-    private SceneRenderer? _renderer;
-    private Task<SceneRenderer>? _startup;
+    // One renderer for the process: the device and compiled shaders outlive any single view.
+    private static SceneRenderer? _renderer;
+    private static Task<SceneRenderer>? _startup;
+    private static bool _failed;
     private WriteableBitmap? _bitmap;
-    private bool _failed, _modelDirty = true, _textureDirty = true, _resetOnModel = true, _attached;
+    private bool _modelDirty = true, _textureDirty = true, _resetOnModel = true, _attached;
     private double _scale = 1, _nextFrame, _lastFrame, _smoothedCost;
 
     private Vector3 _target = new(0, 8, 0);
@@ -50,7 +55,8 @@ public partial class ShipViewport : UserControl
         Loaded += (_, _) => Attach();
         Unloaded += (_, _) => Detach();
         IsVisibleChanged += (_, _) => _nextFrame = 0;
-        Dispatcher.ShutdownStarted += (_, _) => { Detach(); _renderer?.Dispose(); _renderer = null; };
+        Dispatcher.ShutdownStarted += (_, _) => { Detach(); _renderer?.Dispose(); _renderer = null; _startup = null; };
+        Loaded += (_, _) => { if (_failed && LastError is { } error) ShowError(error); };
     }
 
     /// <summary>Message of the last renderer failure in this process, or null.</summary>
@@ -67,6 +73,7 @@ public partial class ShipViewport : UserControl
     public Rgb DeckColor { get => (Rgb)GetValue(DeckColorProperty); set => SetValue(DeckColorProperty, value); }
     public bool PaintDecks { get => (bool)GetValue(PaintDecksProperty); set => SetValue(PaintDecksProperty, value); }
     public bool AutoRotate { get => (bool)GetValue(AutoRotateProperty); set => SetValue(AutoRotateProperty, value); }
+    public string? SkinTarget { get => (string?)GetValue(SkinTargetProperty); set => SetValue(SkinTargetProperty, value); }
 
     private void Attach()
     {
@@ -84,7 +91,7 @@ public partial class ShipViewport : UserControl
 
     private void OnRendering(object? sender, EventArgs e)
     {
-        if (_failed || !IsVisible || Surface.ActualWidth < 8 || Surface.ActualHeight < 8) return;
+        if (_failed || !_attached || !IsVisible || Surface.ActualWidth < 8 || Surface.ActualHeight < 8) return;
         double now = _clock.Elapsed.TotalSeconds;
         if (now < _nextFrame) return;
         double delta = Math.Min(0.25, now - _lastFrame);
@@ -141,6 +148,7 @@ public partial class ShipViewport : UserControl
         }
         _renderer.PaintDecks = PaintDecks;
         _renderer.DeckColor = DeckColor;
+        _renderer.SkinTarget = SkinTarget;
 
         var dpi = VisualTreeHelper.GetDpi(this);
         double fit = Math.Min(1, MaxPixels / Math.Max(1, Math.Max(Surface.ActualWidth * dpi.DpiScaleX, Surface.ActualHeight * dpi.DpiScaleY)));
@@ -184,8 +192,14 @@ public partial class ShipViewport : UserControl
         try { _renderer?.Dispose(); }
         catch (Exception disposeError) when (disposeError is SharpGen.Runtime.SharpGenException or InvalidOperationException) { }
         _renderer = null;
+        _startup = null;
+        ShowError(ex.Message);
+    }
+
+    private void ShowError(string message)
+    {
         Frame.Source = null;
-        ErrorText.Text = "The 3D preview could not start on this graphics device. The texture view and all export functions still work.\n\n" + ex.Message;
+        ErrorText.Text = "The 3D preview could not start on this graphics device. The texture view and all export functions still work.\n\n" + message;
         ErrorText.Visibility = Visibility.Visible;
     }
 

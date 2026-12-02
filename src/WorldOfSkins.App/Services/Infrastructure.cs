@@ -112,6 +112,40 @@ public static class ImageIO
         return buffer;
     }
 
+    /// <summary>
+    /// Decodes an image embedded in a model file. Images are reduced to 2048 pixels on the longer side
+    /// to bound memory use. Returns null when the format is not readable.
+    /// </summary>
+    public static PixelBuffer? DecodeModelImage(byte[] bytes)
+    {
+        const int maxSide = 2048;
+        try
+        {
+            PixelBuffer image;
+            if (bytes.Length > 4 && bytes[0] == 'D' && bytes[1] == 'D' && bytes[2] == 'S' && bytes[3] == ' ')
+            {
+                image = Dds.Decode(bytes);
+            }
+            else
+            {
+                using var stream = new MemoryStream(bytes);
+                var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                var converted = new FormatConvertedBitmap(decoder.Frames[0], PixelFormats.Bgra32, null, 0);
+                image = new PixelBuffer(converted.PixelWidth, converted.PixelHeight);
+                converted.CopyPixels(image.Data, image.Stride, 0);
+            }
+            int longest = Math.Max(image.Width, image.Height);
+            return longest <= maxSide
+                ? image
+                : image.Resize(Math.Max(1, image.Width * maxSide / longest), Math.Max(1, image.Height * maxSide / longest));
+        }
+        catch (Exception ex) when (ex is NotSupportedException or InvalidDataException or IOException or ArgumentException
+                                       or System.Runtime.InteropServices.COMException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
     public static BitmapSource ToBitmap(PixelBuffer image)
     {
         var bitmap = BitmapSource.Create(image.Width, image.Height, 96, 96, PixelFormats.Bgra32, null, image.Data, image.Stride);

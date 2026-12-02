@@ -20,6 +20,22 @@ public static class MeshBaker
 
         Vector3 Position(int index) => new(part.Positions[index * 3], part.Positions[index * 3 + 1], part.Positions[index * 3 + 2]);
 
+        if (part.Normals.Count == part.Positions.Count)
+        {
+            int w = 0;
+            foreach (int index in part.Indices)
+            {
+                var p = Position(index);
+                var n = new Vector3(part.Normals[index * 3], part.Normals[index * 3 + 1], part.Normals[index * 3 + 2]);
+                float length = n.Length();
+                n = length > 1e-12f ? n / length : Vector3.UnitY;
+                result[w++] = p.X; result[w++] = p.Y; result[w++] = p.Z;
+                result[w++] = n.X; result[w++] = n.Y; result[w++] = n.Z;
+                result[w++] = part.Uvs[index * 2]; result[w++] = part.Uvs[index * 2 + 1];
+            }
+            return result;
+        }
+
         var min = new Vector3(float.MaxValue);
         var max = new Vector3(float.MinValue);
         for (int i = 0; i < part.VertexCount; i++)

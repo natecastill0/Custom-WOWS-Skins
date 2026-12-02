@@ -26,6 +26,8 @@ public sealed class StudioViewModel : ObservableObject
     private CancellationTokenSource? _renderCts;
     private CancellationTokenSource? _thumbCts;
     private PixelBuffer? _baseTexture;
+    private List<(string Name, string? BaseColorImage)> _materials = [];
+    private string? _skinTarget;
     private PixelBuffer? _basePreview;
     private PixelBuffer? _baseDraft;
     private BitmapSource? _texture;
@@ -98,7 +100,49 @@ public sealed class StudioViewModel : ObservableObject
     public event EventHandler? ViewResetRequested;
 
     public BitmapSource? Texture { get => _texture; private set => Set(ref _texture, value); }
-    public ShipModel Model { get => _model; private set { if (Set(ref _model, value)) RaiseSourceState(); } }
+    public ShipModel Model
+    {
+        get => _model;
+        private set
+        {
+            if (!Set(ref _model, value)) return;
+            _materials = value.Materials.Select(m => (m.Name, m.BaseColorImage)).ToList();
+            SkinTargets = _materials.Select(m => m.Name).Distinct().ToList();
+            Raise(nameof(SkinTargets));
+            Raise(nameof(HasSkinTargets));
+            SkinTarget = PickSkinTarget();
+            RaiseSourceState();
+        }
+    }
+
+    /// <summary>Materials of an imported model. The selected one shows the skin; the rest keep their own textures.</summary>
+    public IReadOnlyList<string> SkinTargets { get; private set; } = [];
+    public bool HasSkinTargets => SkinTargets.Count > 0;
+    public string? SkinTarget { get => _skinTarget; set => Set(ref _skinTarget, value); }
+
+    private string? PickSkinTarget()
+    {
+        if (_materials.Count == 0) return null;
+        // Prefer the material whose base colour image is the imported source texture, then the hull.
+        string? stem = Recipe.BaseTexturePath is { } source ? Path.GetFileNameWithoutExtension(source) : null;
+        if (!string.IsNullOrEmpty(stem))
+        {
+            foreach (var (name, image) in _materials)
+            {
+                string imageStem = Path.GetFileNameWithoutExtension(image ?? "");
+                if (imageStem.Equals(stem, StringComparison.OrdinalIgnoreCase) || name.Equals(stem, StringComparison.OrdinalIgnoreCase)) return name;
+            }
+            foreach (var (name, image) in _materials)
+            {
+                if ((image ?? "").Contains(stem, StringComparison.OrdinalIgnoreCase) || name.Contains(stem, StringComparison.OrdinalIgnoreCase)) return name;
+            }
+        }
+        foreach (var (name, image) in _materials)
+        {
+            if (name.Contains("hull", StringComparison.OrdinalIgnoreCase) || (image ?? "").Contains("hull", StringComparison.OrdinalIgnoreCase)) return name;
+        }
+        return _materials[0].Name;
+    }
     public bool IsBusy { get => _isBusy; private set { if (Set(ref _isBusy, value)) CommandManager.InvalidateRequerySuggested(); } }
     public bool AutoRotate { get => _autoRotate; set => Set(ref _autoRotate, value); }
 
@@ -365,6 +409,7 @@ public sealed class StudioViewModel : ObservableObject
             DdsFormat? format = null;
             var image = await Task.Run(() => ImageIO.Load(path, out format));
             SetBaseTexture(image, path);
+            if (HasSkinTargets) SkinTarget = PickSkinTarget();
             if (adjustRecipe)
             {
                 _loading = true;
@@ -404,7 +449,11 @@ public sealed class StudioViewModel : ObservableObject
 
     private async void ImportModel()
     {
-        var dialog = new OpenFileDialog { Title = "Import ship model", Filter = "Wavefront OBJ|*.obj|All files|*.*" };
+        var dialog = new OpenFileDialog
+        {
+            Title = "Import ship model",
+            Filter = "3D models|*.glb;*.obj|Binary glTF|*.glb|Wavefront OBJ|*.obj|All files|*.*",
+        };
         if (dialog.ShowDialog() != true) return;
         if (await LoadModelAsync(dialog.FileName))
         {
@@ -419,15 +468,17 @@ public sealed class StudioViewModel : ObservableObject
         try
         {
             bool flip = Recipe.FlipModelV;
-            var model = await Task.Run(() => ObjLoader.Load(path, flip));
+            bool gltf = Path.GetExtension(path).Equals(".glb", StringComparison.OrdinalIgnoreCase);
+            var model = await Task.Run(() => gltf ? GltfLoader.Load(path, ImageIO.DecodeModelImage) : ObjLoader.Load(path, flip));
             _loading = true;
             Recipe.ModelPath = path;
             _loading = false;
             Model = model;
             return true;
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or FormatException
-                                       or UnauthorizedAccessException or OverflowException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or FormatException or NotSupportedException
+                                       or UnauthorizedAccessException or OverflowException or InvalidOperationException
+                                       or System.Text.Json.JsonException or OutOfMemoryException)
         {
             _main.ReportError("Could not read the model", ex);
             return false;

@@ -503,3 +503,95 @@ public class MeshBakerTests
         }
     }
 }
+
+public class GltfLoaderTests
+{
+    private static byte[] BuildGlb(string json, byte[] bin)
+    {
+        byte[] jsonBytes = System.Text.Encoding.UTF8.GetBytes(json);
+        int jsonPadded = (jsonBytes.Length + 3) & ~3, binPadded = (bin.Length + 3) & ~3;
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        w.Write(0x46546C67u); w.Write(2u); w.Write((uint)(12 + 8 + jsonPadded + 8 + binPadded));
+        w.Write((uint)jsonPadded); w.Write(0x4E4F534Au); w.Write(jsonBytes); w.Write(new string(' ', jsonPadded - jsonBytes.Length).ToCharArray());
+        w.Write((uint)binPadded); w.Write(0x004E4942u); w.Write(bin); w.Write(new byte[binPadded - bin.Length]);
+        w.Flush();
+        return ms.ToArray();
+    }
+
+    private static byte[] TriangleBin()
+    {
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        foreach (float f in new float[] { 0, 0, 0, 1, 0, 0, 0, 1, 0 }) w.Write(f);            // positions, offset 0
+        foreach (float f in new float[] { 0, 0, 1, 0, 0, 1, 0, 0, 1 }) w.Write(f);            // normals, offset 36
+        foreach (float f in new float[] { 0, 0, 1, 0, 0, 1 }) w.Write(f);                     // uvs, offset 72
+        foreach (ushort i in new ushort[] { 0, 1, 2 }) w.Write(i);                            // indices, offset 96
+        w.Write(new byte[] { 1, 2, 3, 4 });                                                   // image, offset 102
+        w.Flush();
+        return ms.ToArray();
+    }
+
+    private const string TriangleJson = """
+        {
+          "asset": { "version": "2.0" },
+          "scene": 0,
+          "scenes": [ { "nodes": [0] } ],
+          "nodes": [ { "children": [1], "translation": [10, 0, 0] }, { "mesh": 0, "scale": [2, 2, 2] } ],
+          "meshes": [ { "primitives": [ { "attributes": { "POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2 }, "indices": 3, "material": 0 } ] } ],
+          "materials": [ { "name": "Hull", "alphaMode": "MASK",
+            "pbrMetallicRoughness": { "baseColorTexture": { "index": 0 }, "metallicFactor": 0.25, "roughnessFactor": 0.5 } } ],
+          "textures": [ { "source": 0 } ],
+          "images": [ { "name": "Ship_Hull_a", "bufferView": 4, "mimeType": "image/png" } ],
+          "buffers": [ { "byteLength": 106 } ],
+          "bufferViews": [
+            { "buffer": 0, "byteOffset": 0, "byteLength": 36 }, { "buffer": 0, "byteOffset": 36, "byteLength": 36 },
+            { "buffer": 0, "byteOffset": 72, "byteLength": 24 }, { "buffer": 0, "byteOffset": 96, "byteLength": 6 },
+            { "buffer": 0, "byteOffset": 102, "byteLength": 4 } ],
+          "accessors": [
+            { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" },
+            { "bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3" },
+            { "bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC2" },
+            { "bufferView": 3, "componentType": 5123, "count": 3, "type": "SCALAR" } ]
+        }
+        """;
+
+    [Fact]
+    public void Parse_ReadsGeometryTransformsAndMaterial()
+    {
+        byte[]? decoded = null;
+        var model = GltfLoader.Parse(BuildGlb(TriangleJson, TriangleBin()), bytes => { decoded = bytes; return new PixelBuffer(2, 2); });
+
+        Assert.True(model.HasAuthoredUvs);
+        var part = Assert.Single(model.Parts);
+        Assert.Equal(SurfaceKind.Textured, part.Kind);
+        Assert.Equal([0, 1, 2], part.Indices);
+        // Scale by 2 in the child, then translate by 10 in the parent.
+        Assert.Equal([10f, 0f, 0f, 12f, 0f, 0f, 10f, 2f, 0f], part.Positions);
+        Assert.Equal(9, part.Normals.Count);
+        Assert.Equal([0f, 0f, 1f, 0f, 0f, 1f], part.Uvs);
+
+        var material = Assert.Single(model.Materials);
+        Assert.Equal("Hull", material.Name);
+        Assert.Equal("Ship_Hull_a", material.BaseColorImage);
+        Assert.NotNull(material.BaseColor);
+        Assert.Null(material.Normal);
+        Assert.Equal(0.25f, material.Metallic);
+        Assert.Equal(0.5f, material.Roughness);
+        Assert.Equal(0.5f, material.AlphaCutoff);
+        Assert.Equal(new byte[] { 1, 2, 3, 4 }, decoded);
+
+        float[] baked = MeshBaker.Bake(part);
+        Assert.Equal(1f, baked[5], 4); // authored normal kept, length restored after scaling
+    }
+
+    [Fact]
+    public void Parse_RejectsBrokenFiles()
+    {
+        Assert.Throws<InvalidDataException>(() => GltfLoader.Parse(new byte[32], _ => null));
+        string outOfRange = TriangleJson.Replace("\"count\": 3, \"type\": \"SCALAR\"", "\"count\": 300, \"type\": \"SCALAR\"");
+        Assert.Throws<InvalidDataException>(() => GltfLoader.Parse(BuildGlb(outOfRange, TriangleBin()), _ => null));
+        string badIndex = TriangleJson.Replace("\"POSITION\": 0", "\"POSITION\": 9");
+        Assert.Throws<InvalidDataException>(() => GltfLoader.Parse(BuildGlb(badIndex, TriangleBin()), _ => null));
+    }
+}

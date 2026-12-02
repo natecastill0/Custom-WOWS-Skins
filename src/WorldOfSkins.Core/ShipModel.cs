@@ -1,7 +1,31 @@
 namespace WorldOfSkins.Core;
 
 /// <summary>Material slot of a mesh part.</summary>
-public enum SurfaceKind { Camo, Deck, Antifoul, Dark }
+public enum SurfaceKind { Camo, Deck, Antifoul, Dark, Textured }
+
+/// <summary>Material of an imported model part. Textures are BGRA; a null texture means the factor is used alone.</summary>
+public sealed class PartMaterial
+{
+    public string Name { get; init; } = "";
+
+    /// <summary>Name of the base colour image inside the model file, when it has one.</summary>
+    public string? BaseColorImage { get; init; }
+
+    public PixelBuffer? BaseColor { get; set; }
+    public PixelBuffer? Normal { get; set; }
+
+    /// <summary>Roughness in green and metallic in blue, as in glTF.</summary>
+    public PixelBuffer? MetallicRoughness { get; set; }
+
+    /// <summary>Linear colour multiplier.</summary>
+    public (float R, float G, float B) BaseColorFactor { get; init; } = (1, 1, 1);
+
+    public float Metallic { get; init; } = 1;
+    public float Roughness { get; init; } = 1;
+
+    /// <summary>Alpha below this value is not drawn. Zero turns the test off.</summary>
+    public float AlphaCutoff { get; init; }
+}
 
 /// <summary>Indexed triangle mesh with one UV set.</summary>
 public sealed class MeshPart(SurfaceKind kind)
@@ -9,6 +33,11 @@ public sealed class MeshPart(SurfaceKind kind)
     public SurfaceKind Kind { get; } = kind;
     public List<float> Positions { get; } = [];
     public List<float> Uvs { get; } = [];
+
+    /// <summary>Authored normals, three floats per vertex, or empty to have them computed.</summary>
+    public List<float> Normals { get; } = [];
+
+    public PartMaterial? Material { get; init; }
     public List<int> Indices { get; } = [];
 
     public int VertexCount => Positions.Count / 3;
@@ -30,6 +59,9 @@ public sealed class ShipModel
 
     /// <summary>True when the model has its own UV layout rather than the built-in side projection.</summary>
     public bool HasAuthoredUvs { get; init; }
+
+    /// <summary>Distinct materials of the parts, in first-use order.</summary>
+    public IReadOnlyList<PartMaterial> Materials => Parts.Select(p => p.Material).OfType<PartMaterial>().Distinct().ToList();
 
     public MeshPart Part(SurfaceKind kind)
     {

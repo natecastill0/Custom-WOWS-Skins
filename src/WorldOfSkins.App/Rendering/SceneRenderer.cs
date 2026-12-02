@@ -37,10 +37,22 @@ public sealed unsafe class SceneRenderer : IDisposable
     private struct ObjectConstants
     {
         public Matrix4x4 World;
-        public Vector4 BaseColor, Finish;
+        public Vector4 BaseColor, Finish, Flags;
     }
 
-    private sealed record ShipPart(ID3D11Buffer Vertices, uint VertexCount, SurfaceKind Kind);
+    private sealed record ShipPart(ID3D11Buffer Vertices, uint VertexCount, SurfaceKind Kind, PartMaterial? Material);
+
+    private sealed class GpuMaterial : IDisposable
+    {
+        public ID3D11Texture2D? BaseTexture, NormalTexture, MetalRoughTexture;
+        public ID3D11ShaderResourceView? Base, Normal, MetalRough;
+
+        public void Dispose()
+        {
+            Base?.Dispose(); Normal?.Dispose(); MetalRough?.Dispose();
+            BaseTexture?.Dispose(); NormalTexture?.Dispose(); MetalRoughTexture?.Dispose();
+        }
+    }
 
     private readonly ID3D11Device _device;
     private readonly ID3D11DeviceContext _context;
@@ -52,12 +64,14 @@ public sealed unsafe class SceneRenderer : IDisposable
     private readonly ID3D11SamplerState _wrapSampler, _shadowSampler;
     private readonly ID3D11RasterizerState _raster, _shadowRaster;
     private readonly ID3D11DepthStencilState _depthOn, _depthOff;
-    private readonly ID3D11Texture2D _shadowTexture, _waveTexture;
+    private readonly ID3D11Texture2D _shadowTexture, _waveTexture, _neutralTexture;
     private readonly ID3D11DepthStencilView _shadowDsv;
-    private readonly ID3D11ShaderResourceView _shadowSrv, _waveSrv;
+    private readonly ID3D11ShaderResourceView _shadowSrv, _waveSrv, _neutralSrv;
     private readonly uint _samples;
 
     private readonly List<ShipPart> _parts = [];
+    private readonly Dictionary<PartMaterial, GpuMaterial> _materials = [];
+    private ShipModel? _model;
     private Matrix4x4 _world = Matrix4x4.Identity;
     private Vector2 _hullHalf = new(90, 12);
     private bool _paintDecks;
@@ -134,6 +148,8 @@ public sealed unsafe class SceneRenderer : IDisposable
             new ShaderResourceViewDescription(ShaderResourceViewDimension.Texture2D, Format.R32_Float, 0, 1));
 
         (_waveTexture, _waveSrv) = CreateMippedTexture(Format.R8G8B8A8_UNorm, WaveField.Size, WaveField.Size, WaveField.Build());
+        // Stand-in for missing maps: a flat normal, full roughness and metallic factors.
+        (_neutralTexture, _neutralSrv) = CreateMippedTexture(Format.B8G8R8A8_UNorm, 1, 1, [0xFF, 0x80, 0x80, 0xFF]);
         (_waterVertices, _waterIndices, _waterIndexCount) = BuildOcean();
         SetTexture([0x80, 0x80, 0x80, 0xFF], 1, 1);
     }
@@ -148,6 +164,9 @@ public sealed unsafe class SceneRenderer : IDisposable
     public float ShipHeight { get; private set; } = 30;
 
     public Rgb DeckColor { get; set; } = new(0x7A, 0x62, 0x48);
+
+    /// <summary>Name of the imported material that shows the live skin texture instead of its own base colour.</summary>
+    public string? SkinTarget { get; set; }
 
     private static string ReadShaderSource()
     {
@@ -203,16 +222,22 @@ public sealed unsafe class SceneRenderer : IDisposable
     /// <summary>Uploads the ship geometry and places it in the scene, scaled to metres and floating at its waterline.</summary>
     public void SetModel(ShipModel? model, bool paintDecks)
     {
+        _paintDecks = paintDecks;
+        if (ReferenceEquals(model, _model)) return;
+        _model = model;
         foreach (var part in _parts) part.Vertices.Dispose();
         _parts.Clear();
-        _paintDecks = paintDecks;
+        foreach (var material in _materials.Values) material.Dispose();
+        _materials.Clear();
         if (model is null) return;
 
         foreach (var part in model.Parts)
         {
             if (part.Indices.Count == 0) continue;
             float[] vertices = MeshBaker.Bake(part);
-            _parts.Add(new ShipPart(_device.CreateBuffer(vertices, BindFlags.VertexBuffer), (uint)(vertices.Length / MeshBaker.Stride), part.Kind));
+            _parts.Add(new ShipPart(_device.CreateBuffer(vertices, BindFlags.VertexBuffer), (uint)(vertices.Length / MeshBaker.Stride),
+                part.Kind, part.Material));
+            if (part.Material is { } source && !_materials.ContainsKey(source)) _materials[source] = Upload(source);
         }
 
         float sizeX = model.Max.X - model.Min.X, sizeY = model.Max.Y - model.Min.Y, sizeZ = model.Max.Z - model.Min.Z;
@@ -231,6 +256,22 @@ public sealed unsafe class SceneRenderer : IDisposable
     }
 
     public bool PaintDecks { get => _paintDecks; set => _paintDecks = value; }
+
+    private GpuMaterial Upload(PartMaterial source)
+    {
+        var gpu = new GpuMaterial();
+        if (source.BaseColor is { } color)
+            (gpu.BaseTexture, gpu.Base) = CreateMippedTexture(Format.B8G8R8A8_UNorm_SRgb, color.Width, color.Height, color.Data);
+        if (source.Normal is { } normal)
+            (gpu.NormalTexture, gpu.Normal) = CreateMippedTexture(Format.B8G8R8A8_UNorm, normal.Width, normal.Height, normal.Data);
+        if (source.MetallicRoughness is { } metalRough)
+            (gpu.MetalRoughTexture, gpu.MetalRough) = CreateMippedTexture(Format.B8G8R8A8_UNorm, metalRough.Width, metalRough.Height, metalRough.Data);
+        // The textures now live on the graphics device; release the copies in main memory.
+        source.BaseColor = null;
+        source.Normal = null;
+        source.MetallicRoughness = null;
+        return gpu;
+    }
 
     private void Resize(int width, int height)
     {
@@ -335,6 +376,29 @@ public sealed unsafe class SceneRenderer : IDisposable
         foreach (var part in _parts)
         {
             var constants = Material(part.Kind);
+            var albedo = _albedoSrv!;
+            ID3D11ShaderResourceView normalMap = _neutralSrv, metalRoughMap = _neutralSrv;
+            if (part.Material is { } material && _materials.TryGetValue(material, out var gpu))
+            {
+                bool skinned = string.Equals(material.Name, SkinTarget, StringComparison.Ordinal);
+                bool textured = skinned || gpu.Base is not null;
+                if (!skinned && gpu.Base is not null) albedo = gpu.Base;
+                normalMap = gpu.Normal ?? _neutralSrv;
+                metalRoughMap = gpu.MetalRough ?? _neutralSrv;
+                var factor = material.BaseColorFactor;
+                constants = new ObjectConstants
+                {
+                    BaseColor = new Vector4(factor.R, factor.G, factor.B, textured ? 1 : 0),
+                    // Painted steel when the model carries no metallic-roughness map.
+                    Finish = gpu.MetalRough is null && material.Metallic >= 1 && material.Roughness >= 1
+                        ? new Vector4(0.52f, 0, 0, 0)
+                        : new Vector4(material.Roughness, material.Metallic, 0, 0),
+                    Flags = new Vector4(gpu.Normal is null ? 0 : 1, gpu.MetalRough is null ? 0 : 1, skinned ? 0 : material.AlphaCutoff, 0),
+                };
+            }
+            _context.PSSetShaderResource(0, albedo);
+            _context.PSSetShaderResource(4, normalMap);
+            _context.PSSetShaderResource(5, metalRoughMap);
             constants.World = _world;
             _context.UpdateSubresource(in constants, _objectBuffer);
             _context.IASetVertexBuffer(0, part.Vertices, MeshBaker.Stride * sizeof(float));
@@ -457,9 +521,11 @@ public sealed unsafe class SceneRenderer : IDisposable
         _parts.Clear();
         _albedoSrv?.Dispose();
         _albedoTexture?.Dispose();
+        foreach (var material in _materials.Values) material.Dispose();
+        _materials.Clear();
         foreach (IDisposable resource in new IDisposable[]
                  {
-                     _waveSrv, _waveTexture, _shadowSrv, _shadowDsv, _shadowTexture, _depthOn, _depthOff, _raster, _shadowRaster,
+                     _waveSrv, _waveTexture, _neutralSrv, _neutralTexture, _shadowSrv, _shadowDsv, _shadowTexture, _depthOn, _depthOff, _raster, _shadowRaster,
                      _wrapSampler, _shadowSampler, _waterVertices, _waterIndices, _frameBuffer, _objectBuffer, _shipLayout,
                      _waterLayout, _screenVs, _shipVs, _shadowVs, _waterVs, _skyPs, _tonePs, _shipPs, _shadowPs, _waterPs,
                  })
