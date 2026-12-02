@@ -483,24 +483,30 @@ public sealed class StudioViewModel : ObservableObject
         set { _main.Settings.ExportMipmaps = value; _main.Settings.Save(); Raise(); }
     }
 
-    public bool HasOriginalFiles => OriginalFiles().Count > 0;
+    public bool HasOriginalFiles => GroupPlan().Any(f => f.Original is not null);
 
     public string InstallNote
     {
         get
         {
-            IReadOnlyList<string> siblings, originals;
+            IReadOnlyList<string> siblings;
+            IReadOnlyList<GameTextureSet.GroupFile> plan;
             try
             {
                 siblings = SiblingFiles();
-                originals = OriginalFiles();
+                plan = GroupPlan();
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 return "The files next to the source texture could not be read.";
             }
-            if (originals.Count > 0)
-                return $"Writes {string.Join(", ", originals.Select(Path.GetExtension))} with the headers and sizes of the files next to the source texture.";
+            var copied = plan.Where(f => f.Original is not null).Select(f => f.Extension).ToList();
+            var generated = plan.Where(f => f.Original is null).Select(f => f.Extension).ToList();
+            if (copied.Count > 0 && generated.Count == 0)
+                return $"Writes {string.Join(", ", copied)} with the headers and sizes of the files next to the source texture.";
+            if (copied.Count > 0)
+                return $"Writes {string.Join(", ", copied)} with the header of the file next to the source texture, and "
+                    + $"{string.Join(", ", generated)} with generated headers of the same layout. The client needs every file of the group replaced.";
             return siblings.Count > 0
                 ? "The files next to the source texture are not an original group (same size under several extensions, or no mip chain in the .dds file). The standard layout is written instead."
                 : "No game files next to the source texture. Import the unpacked .dds file of the ship so the installed files match the originals.";
@@ -836,11 +842,22 @@ public sealed class StudioViewModel : ObservableObject
         _ => Dds.Encode(image, DdsFormat.Bc3, mipmaps),
     };
 
-    /// <summary>Game files next to the source texture. Their headers and sizes are reused on install.</summary>
-    private IReadOnlyList<string> OriginalFiles()
+    /// <summary>
+    /// Files to write on install, each with the game file next to the source texture whose header it copies.
+    /// Empty without game files next to the source texture.
+    /// </summary>
+    private IReadOnlyList<GameTextureSet.GroupFile> GroupPlan()
     {
         var siblings = SiblingFiles();
-        return siblings.Count > 0 && GameTextureSet.IsConsistent(siblings) ? siblings : [];
+        if (siblings.Count == 0 || _baseTexture is not { } texture) return [];
+        try
+        {
+            return GameTextureSet.Plan(texture.Width, texture.Height, siblings);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
     }
 
     private IReadOnlyList<string> SiblingFiles()
@@ -922,17 +939,18 @@ public sealed class StudioViewModel : ObservableObject
             // Color textures in the client use DXT1; keep DXT5 only when it was selected.
             var format = ExportFormat == ExportFormat.Bc3 ? DdsFormat.Bc3 : DdsFormat.Bc1;
             bool mipSet = InstallMipSet;
-            var originals = OriginalFiles();
+            var plan = GroupPlan();
             string name = Recipe.Name;
             var installer = _main.Game.Installer;
             await Task.Run(() =>
             {
                 var top = RenderFinal(snapshot);
                 Dictionary<string, byte[]> files;
-                if (originals.Count > 0)
+                if (plan.Any(f => f.Original is not null))
                 {
                     // The client rejects files whose header or size differs from its own, so copy both.
-                    files = GameTextureSet.BuildFromOriginals(top, originals);
+                    // Files of the group that have no original next to the texture are written as well.
+                    files = GameTextureSet.Build(top, plan, format);
                 }
                 else if (mipSet)
                 {

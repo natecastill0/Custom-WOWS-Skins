@@ -377,6 +377,81 @@ public class GameTextureSetTests : IDisposable
         return image;
     }
 
+    private string Write(string name, byte[] bytes)
+    {
+        string path = Path.Combine(_root, name);
+        File.WriteAllBytes(path, bytes);
+        return path;
+    }
+
+    [Fact]
+    public void Plan_WritesTheWholeGroupFromTheLargestFileAlone()
+    {
+        // Only the .dd0 file was unpacked. The client still needs all four files replaced.
+        var group = GameTextureSet.BuildSynthetic(Noise(2048), DdsFormat.Bc1);
+        Assert.Equal([".dd0", ".dd1", ".dds"], group.Keys.Order());
+        string dd0 = Write("hull_a.dd0", group[".dd0"]);
+
+        var siblings = GameTextureSet.FindSiblings(dd0);
+        Assert.False(GameTextureSet.IsComplete(siblings));
+        var plan = GameTextureSet.Plan(2048, 2048, siblings);
+        Assert.Equal([".dd0", ".dd1", ".dds"], plan.Select(f => f.Extension));
+        Assert.Equal([dd0, null, null], plan.Select(f => f.Original));
+        Assert.Equal(DdsFormat.Bc1, GameTextureSet.FormatOf(plan));
+
+        var files = GameTextureSet.Build(Noise(2048), plan, DdsFormat.Bc3);
+        Assert.Equal([".dd0", ".dd1", ".dds"], files.Keys.Order());
+        foreach (var (extension, bytes) in files)
+        {
+            // Same size and header as the files of a whole group.
+            Assert.Equal(group[extension].Length, bytes.Length);
+            Assert.Equal(group[extension][..128], bytes[..128]);
+        }
+    }
+
+    [Fact]
+    public void Plan_FillsAFileMissingInTheMiddle()
+    {
+        var group = GameTextureSet.BuildSynthetic(Noise(4096), DdsFormat.Bc1);
+        string dd0 = Write("deck_a.dd0", group[".dd0"]);
+        Write("deck_a.dd1", group[".dd1"]);
+        Write("deck_a.dds", group[".dds"]);
+        var siblings = GameTextureSet.FindSiblings(dd0);
+        Assert.False(GameTextureSet.IsComplete(siblings));
+        var plan = GameTextureSet.Plan(4096, 4096, siblings);
+        Assert.Equal([".dd0", ".dd1", ".dd2", ".dds"], plan.Select(f => f.Extension));
+        Assert.Equal([true, true, false, true], plan.Select(f => f.Original is not null));
+        Assert.Equal((1024, 1024, false, 0), (plan[2].Width, plan[2].Height, plan[2].MipChain, plan[2].Parts));
+    }
+
+    [Fact]
+    public void Plan_DropsCopiesOfTheLargestFileUnderOtherExtensions()
+    {
+        var group = GameTextureSet.BuildSynthetic(Noise(2048), DdsFormat.Bc1);
+        string dd0 = Write("house_a.dd0", group[".dd0"]);
+        Write("house_a.dd1", group[".dd0"]);
+        Write("house_a.dds", group[".dd0"]);
+        var plan = GameTextureSet.Plan(2048, 2048, GameTextureSet.FindSiblings(dd0));
+        Assert.Equal([dd0, null, null], plan.Select(f => f.Original));
+        Assert.Equal((512, true, 2), (plan[2].Width, plan[2].MipChain, plan[2].Parts));
+    }
+
+    [Fact]
+    public void Plan_CopiesAWholeGroupAsItIs()
+    {
+        var group = GameTextureSet.BuildSynthetic(Noise(1024), DdsFormat.Bc1);
+        string dd0 = Write("gun_a.dd0", group[".dd0"]);
+        string dds = Write("gun_a.dds", group[".dds"]);
+        var siblings = GameTextureSet.FindSiblings(dd0);
+        Assert.True(GameTextureSet.IsComplete(siblings));
+        var plan = GameTextureSet.Plan(1024, 1024, siblings);
+        Assert.Equal([dd0, dds], plan.Select(f => f.Original));
+        Assert.Equal(1, plan[1].Parts);
+
+        string alone = Write("small_a.dds", GameTextureSet.BuildSynthetic(Noise(512), DdsFormat.Bc1)[".dds"]);
+        Assert.True(GameTextureSet.IsComplete(GameTextureSet.FindSiblings(alone)));
+    }
+
     [Fact]
     public void BuildSynthetic_MatchesClientLayoutFor4096()
     {
@@ -1086,32 +1161,10 @@ public class IslandTests
     }
 
     [Fact]
-    public void Colour_area_follows_the_colour_under_the_stamp()
+    public void Render_without_a_model_draws_stamps_whole()
     {
-        // Blue paint on the left with a small dark fitting in it, grey deck on the right.
-        var texture = Filled(256, 128, Blue);
-        for (int y = 0; y < 128; y++)
-            for (int x = 140; x < 256; x++) { int o = (y * 256 + x) * 4; texture.Data[o] = Grey.B; texture.Data[o + 1] = Grey.G; texture.Data[o + 2] = Grey.R; }
-        for (int y = 56; y < 68; y++)
-            for (int x = 60; x < 72; x++) { int o = (y * 256 + x) * 4; texture.Data[o] = 20; texture.Data[o + 1] = 20; texture.Data[o + 2] = 20; }
-        PaintRegion[] regions = [new(Blue, true, 0.5), new(Grey, false, 0.45), new(new Rgb(20, 20, 20), false, 0.01)];
-
-        var area = PaintRegions.AreaAround(texture, regions, 0.2, 0.3)!;
-        Assert.Equal(1, area.Coverage(0.2, 0.3), 3);
-        Assert.Equal(1, area.Coverage(0.5, 0.9), 3);
-        Assert.Equal(0, area.Coverage(0.8, 0.5), 3);
-        // The fitting is enclosed by the paint, so it belongs to the area.
-        Assert.Equal(1, area.Coverage(66 / 256.0, 62 / 128.0), 3);
-
-        var deck = PaintRegions.AreaAround(texture, regions, 0.8, 0.5)!;
-        Assert.Equal(1, deck.Coverage(0.8, 0.5), 3);
-        Assert.Equal(0, deck.Coverage(0.2, 0.3), 3);
-        Assert.Null(PaintRegions.AreaAround(texture, [], 0.2, 0.3));
-    }
-
-    [Fact]
-    public void Render_without_a_model_clips_stamps_to_the_colour_area()
-    {
+        // A striped deck: one part of the ship in two colours. Without a model nothing tells where the part ends,
+        // so the stamp is not cut at the stripe.
         var texture = Filled(256, 128, Blue);
         for (int y = 0; y < 128; y++)
             for (int x = 128; x < 256; x++) { int o = (y * 256 + x) * 4; texture.Data[o] = Grey.B; texture.Data[o + 1] = Grey.G; texture.Data[o + 2] = Grey.R; }
@@ -1124,7 +1177,7 @@ public class IslandTests
         var image = Filled(40, 40, Red);
         var result = SkinRenderer.Render(recipe, 256, 128, texture, 1, stampImage: _ => image);
         Assert.Equal(Red, At(result, 100, 64));
-        Assert.Equal(Grey, At(result, 136, 64));
+        Assert.Equal(Red, At(result, 136, 64));
     }
 }
 

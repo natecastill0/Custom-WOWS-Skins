@@ -120,14 +120,10 @@ if (args.Length is 3 or 4 && args[0] == "islands")
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var byIsland = SkinRenderer.Render(recipe, source.Width, source.Height, source, 1, stampImage: _ => cut, islands: islands);
         Console.WriteLine($"24 stamps clipped to islands: {clock.ElapsedMilliseconds} ms");
-        clock.Restart();
-        var byColour = SkinRenderer.Render(recipe, source.Width, source.Height, source, 1, stampImage: _ => cut);
-        Console.WriteLine($"24 stamps clipped to colour areas: {clock.ElapsedMilliseconds} ms");
         recipe.Stamps = stamps.Select(s => s with { AcrossParts = true }).ToArray();
         var free = SkinRenderer.Render(recipe, source.Width, source.Height, source, 1, stampImage: _ => cut);
         int side = 1536;
         File.WriteAllBytes(Path.Combine(args[2], "stamps-by-island.png"), Png.Encode(byIsland.Resize(side, side * source.Height / source.Width)));
-        File.WriteAllBytes(Path.Combine(args[2], "stamps-by-colour.png"), Png.Encode(byColour.Resize(side, side * source.Height / source.Width)));
         File.WriteAllBytes(Path.Combine(args[2], "stamps-unclipped.png"), Png.Encode(free.Resize(side, side * source.Height / source.Width)));
     }
     return;

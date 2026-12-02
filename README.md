@@ -12,7 +12,7 @@ The screenshot is captured by the smoke test on a build machine without a graphi
 - Thirteen built-in palettes and a color picker for each of the four colors
 - Scale, rotation, detail, distortion, edge softness, and seed controls
 - Weathering layers: hull plating, grime, rust, fade
-- Stamps: images such as an emblem or a character, placed on the skin with position, size, rotation, and mirror controls. A white background is cut away. A stamp is cut off at the border of the part of the ship under its centre.
+- Stamps: images such as an emblem or a character, placed on the skin with position, size, rotation, and mirror controls. A white background is cut away. With a ship model loaded, a stamp is cut off at the border of the part of the ship under its centre.
 - Colour grade of the finished texture: saturation, gamma, contrast
 - 3D preview at sea with orbit, zoom, pan, and turntable, rendered with Direct3D 11: physically based shading, sun shadows, animated ocean with ship reflections, procedural sky, ambient occlusion, bloom, filmic tone mapping
 - Four built-in hulls (destroyer, cruiser, battleship, carrier)
@@ -71,7 +71,7 @@ The app project sets `EnableWindowsTargeting`, so the build and publish commands
 2. In **Source files**, select **Import texture** and choose any file of the group. The largest one is loaded.
 3. The colours found in the texture appear under **Paint only the selected colors**, with the hull paint selected. Select or clear colours to change where the pattern goes. Clear the check box to cover the whole texture.
 4. Optional: load the ship's model for the 3D preview. [WoWS Toolkit](https://github.com/landaire/wows-toolkit) exports ships as GLB files with their textures. Pick the model under **Models folder**, or select **Import model** for a file elsewhere. In **Apply skin to**, choose the texture that shows the skin; the one that matches the imported texture file is selected (`ISB007_Lepanto_1945_a.dds` matches `ISB007_Lepanto_1945`).
-5. Optional: in **Stamps**, select **Add stamp** and choose an image. Move it with the sliders, or switch the preview to **Texture** and click or drag where it belongs. Clear **Keep on one part of the ship** to let a stamp run over neighbouring parts.
+5. Optional: in **Stamps**, select **Add stamp** and choose an image. Move it with the sliders, or switch the preview to **Texture** and click or drag where it belongs. With a model loaded, clear **Keep on one part of the ship** to let a stamp run over neighbouring parts.
 6. Optional: in **Color grade**, adjust saturation, gamma, and contrast.
 7. Select **Install to game**. The texture path is filled in when the imported file sits under a `content` folder.
 
@@ -86,11 +86,9 @@ When a texture is imported and no model is loaded, the model whose file name fit
 
 ### Stamps and ship parts
 
-A stamp is cut off at the border of the part of the ship under its centre, so an emblem on the hull side does not spill onto the deck or the superstructure.
+With an imported model, a stamp is cut off at the border of the part of the ship under its centre, so an emblem on the hull side does not spill onto the deck or the superstructure. The parts come from the model's texture layout: triangles that share a corner or use the same texels form one part.
 
-- With an imported model, the parts come from the model's texture layout: triangles that share a corner or use the same texels form one part.
-- Without a model, the part is the connected area of one colour of the source texture around the stamp's centre. The selected paint colours count as one colour.
-- With a built-in hull and no source texture, stamps are not cut off.
+Without a model, and with the built-in hulls, stamps are drawn whole. The colours of a texture do not show where a part ends: a striped deck is one part in several colours.
 
 ### Install location
 
@@ -107,7 +105,9 @@ The client streams a color texture from a group of files and loads the highest r
 
 When the imported texture has its group files next to it, each installed file copies the 128-byte header of its original and matches its size, format, and mip count. The client crashes on headers written by image converters.
 
-Without originals, the files are written with the same layout and header values. The same happens when the files next to the texture are not an original group, for example one file copied under several extensions.
+When only some files of the group are next to the texture, for example the `.dd0` file alone, the whole group is still written. A file with an original copies its header; the others get a generated header with the same layout and values. A file that does not fit its extension, such as the `.dd0` file copied to `.dds`, counts as missing.
+
+Without originals, all files are written with generated headers.
 
 The texture path is taken from the folder of the imported file when it sits under `content`. Otherwise it is guessed from the file name (`ISB` is an Italian battleship, `IGM` an Italian main gun). Check the guess against the game's folder layout. **Write streaming files** controls whether `.dd0`–`.dd2` are written.
 
@@ -158,14 +158,14 @@ Pushing a tag named `v<version>` runs the workflow, then publishes the built exe
 - GLB import was checked with one WoWS Toolkit export (a battleship: 355,069 triangles, 83 materials) through the loader and the development rasterizer in `tools/RenderPreview`. The Direct3D preview has been run with the built-in hulls and with a generated model of two boxes, not with a ship export. Normal maps are read with the glTF convention (+Y up).
 - Colour areas are found by colour alone. Parts of a texture that share the colour of the hull paint are painted with it. The detection was checked with the hull and deckhouse textures of one ship.
 - Stamps are drawn in texture space. Parts of a model that use the same texels, such as mirrored port and starboard sides, all show a stamp placed on one of them.
-- The parts of a model were checked with the hull texture of one ship export (340 parts). Without a model, the colour area under a stamp can span several parts of the ship.
+- The parts of a model were checked with the hull and deckhouse textures of one ship export (340 and 776 parts). Without a model, stamps are not cut off at part borders.
 - The models folder lists `.glb` files only, at most 2,000. A model is matched to a texture by file name alone.
 - The colour grade applies to the whole texture, including areas of a source texture that the pattern leaves alone.
 - Patterns are generated in texture space. On a ship model they break at the borders of the texture's UV islands.
 - The scale of game model exports is estimated at 13.5 metres per unit.
 - Embedded model textures are reduced to 2048 pixels on the longer side.
 - Game models are not read from the game files.
-- The file layout was checked against the colour, ambient occlusion, and metal-gloss textures of one ship and its guns. Normal maps use BC7 and cannot be read or written.
+- The file layout was checked against the colour, ambient occlusion, and metal-gloss textures of one ship and its guns. Generated headers equal the headers of that ship's eight colour texture files byte for byte; other ships were not compared. Normal maps use BC7 and cannot be read or written.
 - Installed files have not been loaded in the game client yet.
 
 ## License

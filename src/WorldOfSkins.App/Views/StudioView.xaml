@@ -326,7 +326,7 @@
                                                 <CheckBox Content="Mirror" IsChecked="{Binding Flip}" />
                                                 <CheckBox Content="Remove white background" IsChecked="{Binding RemoveBackground}" />
                                                 <CheckBox Content="Keep on one part of the ship" IsChecked="{Binding Clip}"
-                                                          ToolTip="Cuts the stamp off at the border of the part under its center. Clear it to let the stamp run over neighboring parts." />
+                                                          ToolTip="With a ship model loaded, cuts the stamp off at the border of the part under its center. Without a model the stamp is drawn whole." />
                                             </StackPanel>
                                         </Border>
                                     </DataTemplate>
