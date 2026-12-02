@@ -4,6 +4,7 @@
              x:Name="Root" MinHeight="32" MinWidth="32">
     <Grid>
         <Button x:Name="SwatchButton" Click="OnOpen" Cursor="Hand" Focusable="True"
+                HorizontalAlignment="Stretch" VerticalAlignment="Stretch" MinWidth="28" MinHeight="28"
                 ToolTip="{Binding HexText, ElementName=Root}" AutomationProperties.Name="Edit color">
             <Button.Template>
                 <ControlTemplate TargetType="Button">

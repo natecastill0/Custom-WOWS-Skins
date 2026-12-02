@@ -156,7 +156,7 @@ public partial class ShipViewport : UserControl
         double midY = model.HasAuthoredUvs ? (model.Min.Y + model.Max.Y) / 2 : model.Max.Y * 0.28;
         _target = new Point3D((model.Min.X + model.Max.X) / 2, midY, (model.Min.Z + model.Max.Z) / 2);
         _yaw = 35; _pitch = 16;
-        _distance = _extent * 0.62 / Math.Tan(Camera.FieldOfView * Math.PI / 360);
+        _distance = _extent * 0.45 / Math.Tan(Camera.FieldOfView * Math.PI / 360);
         UpdateCamera();
     }
 
