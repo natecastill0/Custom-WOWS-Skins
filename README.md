@@ -12,13 +12,14 @@ The screenshot is captured by the smoke test on a build machine without a graphi
 - Thirteen built-in palettes and a color picker for each of the four colors
 - Scale, rotation, detail, distortion, edge softness, and seed controls
 - Weathering layers: hull plating, grime, rust, fade
-- Stamps: images such as an emblem or a character, placed on the skin with position, size, rotation, and mirror controls. A white background is cut away.
+- Stamps: images such as an emblem or a character, placed on the skin with position, size, rotation, and mirror controls. A white background is cut away. A stamp is cut off at the border of the part of the ship under its centre.
 - Colour grade of the finished texture: saturation, gamma, contrast
 - 3D preview at sea with orbit, zoom, pan, and turntable, rendered with Direct3D 11: physically based shading, sun shadows, animated ocean with ship reflections, procedural sky, ambient occlusion, bloom, filmic tone mapping
 - Four built-in hulls (destroyer, cruiser, battleship, carrier)
 - Import of a ship texture (DDS, PNG, JPEG, BMP, TIFF) to recolor it with tint, multiply, or overlay blending
 - Repaint by colour area: the pattern covers the hull paint of an imported texture and leaves decks, the waterline band, and markings as they are. Panel lines and weathering of the texture show through the paint.
 - Import of a ship model (binary glTF `.glb` or Wavefront OBJ) to preview the skin on the ship's own geometry and UV layout. GLB files keep their base colour, normal, and metallic-roughness textures.
+- Models folder: every `.glb` file in the folder is listed in Studio. The model whose file name fits an imported texture is loaded with it.
 - Export to DDS (BC1, BC3, uncompressed BGRA, with mipmaps) or PNG
 - Detection of the Steam install, the current build folder, and its `res_mods` folder
 - Install and removal of skins, with a backup of any file that is replaced
@@ -69,10 +70,27 @@ The app project sets `EnableWindowsTargeting`, so the build and publish commands
 1. Extract the ship's albedo texture (`_a`) from the game files with an unpacker. Keep the `.dd0`, `.dd1`, `.dd2`, and `.dds` files together in one folder.
 2. In **Source files**, select **Import texture** and choose any file of the group. The largest one is loaded.
 3. The colours found in the texture appear under **Paint only the selected colors**, with the hull paint selected. Select or clear colours to change where the pattern goes. Clear the check box to cover the whole texture.
-4. Optional: select **Import model** to load the ship's model for the 3D preview. [WoWS Toolkit](https://github.com/landaire/wows-toolkit) exports ships as GLB files with their textures. In **Apply skin to**, choose the texture that shows the skin; the one that matches the imported texture file is selected (`ISB007_Lepanto_1945_a.dds` matches `ISB007_Lepanto_1945`).
-5. Optional: in **Stamps**, select **Add stamp** and choose an image. Move it with the sliders, or switch the preview to **Texture** and click or drag where it belongs.
+4. Optional: load the ship's model for the 3D preview. [WoWS Toolkit](https://github.com/landaire/wows-toolkit) exports ships as GLB files with their textures. Pick the model under **Models folder**, or select **Import model** for a file elsewhere. In **Apply skin to**, choose the texture that shows the skin; the one that matches the imported texture file is selected (`ISB007_Lepanto_1945_a.dds` matches `ISB007_Lepanto_1945`).
+5. Optional: in **Stamps**, select **Add stamp** and choose an image. Move it with the sliders, or switch the preview to **Texture** and click or drag where it belongs. Clear **Keep on one part of the ship** to let a stamp run over neighbouring parts.
 6. Optional: in **Color grade**, adjust saturation, gamma, and contrast.
 7. Select **Install to game**. The texture path is filled in when the imported file sits under a `content` folder.
+
+### Models folder
+
+The folder holds ship models as binary glTF (`.glb`) files, in any number. Subfolders are read four levels deep. The default folder is `Documents\World of Skins\Models`.
+
+1. In **Source files**, select **Open folder** and copy the `.glb` files into it, or select **Choose folder** to use another folder.
+2. Pick a model from the list under **Models folder**. The list is read again each time it opens.
+
+When a texture is imported and no model is loaded, the model whose file name fits the texture name is loaded: `Lepanto.glb` fits `ISB007_Lepanto_1945_a.dds`. Letters and digits are compared, and the longest fitting name wins.
+
+### Stamps and ship parts
+
+A stamp is cut off at the border of the part of the ship under its centre, so an emblem on the hull side does not spill onto the deck or the superstructure.
+
+- With an imported model, the parts come from the model's texture layout: triangles that share a corner or use the same texels form one part.
+- Without a model, the part is the connected area of one colour of the source texture around the stamp's centre. The selected paint colours count as one colour.
+- With a built-in hull and no source texture, stamps are not cut off.
 
 ### Install location
 
@@ -102,6 +120,7 @@ Each game update creates a new build folder. Install skins again after an update
 | Data | Location |
 | --- | --- |
 | Skin library | `Documents\World of Skins` |
+| Ship models (`.glb`) | `Documents\World of Skins\Models`, or the folder chosen in Studio |
 | Settings, install records, error log | `%AppData%\WorldOfSkins` |
 
 ## Bugs and feature requests
@@ -136,9 +155,11 @@ Pushing a tag named `v<version>` runs the workflow, then publishes the built exe
 - The built-in hulls are generic shapes. They do not match the UV layout of game textures; import the ship's model for that.
 - The preview does not use the game's engine. Lighting, water, and sky are separate implementations and differ from the client.
 - Ship reflections, ambient occlusion, and bloom were checked on the Windows software rasterizer with the built-in hulls. They have not been run on a graphics adapter yet.
-- GLB import was checked with one WoWS Toolkit export (a battleship: 355,069 triangles, 83 materials) through the loader and the development rasterizer in `tools/RenderPreview`. The Direct3D preview has only been run with the built-in hulls. Normal maps are read with the glTF convention (+Y up).
+- GLB import was checked with one WoWS Toolkit export (a battleship: 355,069 triangles, 83 materials) through the loader and the development rasterizer in `tools/RenderPreview`. The Direct3D preview has been run with the built-in hulls and with a generated model of two boxes, not with a ship export. Normal maps are read with the glTF convention (+Y up).
 - Colour areas are found by colour alone. Parts of a texture that share the colour of the hull paint are painted with it. The detection was checked with the hull and deckhouse textures of one ship.
-- Stamps are drawn in texture space and are not clipped to a part of the ship. A stamp that crosses the border of a UV island shows on both parts.
+- Stamps are drawn in texture space. Parts of a model that use the same texels, such as mirrored port and starboard sides, all show a stamp placed on one of them.
+- The parts of a model were checked with the hull texture of one ship export (340 parts). Without a model, the colour area under a stamp can span several parts of the ship.
+- The models folder lists `.glb` files only, at most 2,000. A model is matched to a texture by file name alone.
 - The colour grade applies to the whole texture, including areas of a source texture that the pattern leaves alone.
 - Patterns are generated in texture space. On a ship model they break at the borders of the texture's UV islands.
 - The scale of game model exports is estimated at 13.5 metres per unit.
