@@ -19,6 +19,8 @@ public sealed partial class StudioViewModel
     private IReadOnlyList<Rgb> _swatches = [];
     private bool _syncingAreas;
     private bool _syncingImages;
+    private bool _listsChanging;
+    private bool _imagesChanging;
 
     /// <summary>Every texture of the skin. A skin without a source texture has one entry for its generated pattern.</summary>
     public IReadOnlyList<SheetItem> SheetItems => _sheetItems;
@@ -32,11 +34,11 @@ public sealed partial class StudioViewModel
     /// <summary>The texture being edited. Setting it switches to another texture of the skin.</summary>
     public int SelectedSheetIndex
     {
-        get => ActiveIndex;
+        get => _listsChanging ? -1 : ActiveIndex;
         set
         {
             // The list control reports -1 while its items are replaced.
-            if (value >= 0) SelectSheet(value);
+            if (value >= 0 && !_listsChanging) SelectSheet(value);
         }
     }
 
@@ -94,10 +96,15 @@ public sealed partial class StudioViewModel
             items.Add(new SheetItem(i, SheetTitle(i), label, state.Warning, model, SheetNote(sheet, state), sheet.TargetPath,
                 i == ActiveIndex, item => SelectSheet(item.Index), ReplaceSheet, RemoveSheet, OnSheetTargetChanged));
         }
+        // A list control drops its selection when its items are replaced, and does not take the same value again.
+        // So the selection is cleared first and set again after the new items are in place.
+        _listsChanging = true;
+        Raise(nameof(SelectedSheetIndex));
         _sheetItems = items;
         Raise(nameof(SheetItems));
         Raise(nameof(TextureItems));
         Raise(nameof(HasSeveralSheets));
+        _listsChanging = false;
         Raise(nameof(SelectedSheetIndex));
         Raise(nameof(AreasTitle));
         Raise(nameof(HasTextures));
@@ -475,11 +482,11 @@ public sealed partial class StudioViewModel
     /// <summary>Pattern image painted over marking stripes on the texture being edited.</summary>
     public PatternImageItem? StripeImageItem
     {
-        get => Recipe.StripeImage < _imageItems.Count ? _imageItems[Recipe.StripeImage] : null;
+        get => !_imagesChanging && Recipe.StripeImage < _imageItems.Count ? _imageItems[Recipe.StripeImage] : null;
         set
         {
             // The list control reports null while its items are replaced.
-            if (value is not null) Recipe.StripeImage = value.Index;
+            if (value is not null && !_imagesChanging) Recipe.StripeImage = value.Index;
         }
     }
 
@@ -513,7 +520,10 @@ public sealed partial class StudioViewModel
             items.Add(new PatternImageItem(i, ImageTitle(i), label, hasFile, PatternThumb(image.Path, pixels), image,
                 OnImageChanged, ReplacePatternImage, RemovePatternImage));
         }
+        _imagesChanging = true;
+        Raise(nameof(StripeImageItem));
         ImageItems = items;
+        _imagesChanging = false;
         Raise(nameof(StripeImageItem));
     }
 

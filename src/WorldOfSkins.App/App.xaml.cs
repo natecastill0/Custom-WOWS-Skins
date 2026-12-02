@@ -389,6 +389,12 @@ public partial class App : Application
                     + $"stamps {studio.StampItems.Count}.");
                 return;
             }
+            var picker = FindByName<ComboBox>(window, "SheetPicker");
+            if (picker is null || picker.SelectedIndex != 0 || !picker.IsVisible)
+            {
+                Fail($"The list above the preview does not show the texture being edited: index {picker?.SelectedIndex}, visible {picker?.IsVisible}.");
+                return;
+            }
             // On the deck, where the stamp shows from above.
             studio.MoveActiveStamp(0.75, 0.67);
             studio.Step = StudioStep.Files;
@@ -409,6 +415,11 @@ public partial class App : Application
             studio.SelectSheet(1);
             await Task.Delay(2500);
             int houseParts = studio.IslandCount;
+            if (picker.SelectedIndex != 1)
+            {
+                Fail($"The list above the preview shows index {picker.SelectedIndex} after the deckhouse texture was selected.");
+                return;
+            }
             if (hullParts != 4 || houseParts != 2 || studio.SkinTarget != ship + "_DeckHouse")
             {
                 Fail($"The generated model has 4 hull parts and 2 deckhouse parts; {hullParts} and {houseParts} were found. Skin target {studio.SkinTarget}.");

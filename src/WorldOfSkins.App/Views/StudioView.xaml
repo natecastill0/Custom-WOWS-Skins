@@ -48,7 +48,7 @@
                          MaxWidth="340" HorizontalAlignment="Left" MaxLength="80" ToolTip="Skin name" Margin="0,0,10,0"
                          AutomationProperties.Name="Skin name" />
                 <StackPanel Grid.Column="1" Orientation="Horizontal">
-                    <ComboBox ItemsSource="{Binding SheetItems}" SelectedIndex="{Binding SelectedSheetIndex}" DisplayMemberPath="Title"
+                    <ComboBox x:Name="SheetPicker" ItemsSource="{Binding SheetItems}" SelectedIndex="{Binding SelectedSheetIndex}" DisplayMemberPath="Title"
                               MinWidth="170" MaxWidth="260" Margin="0,0,10,0" ToolTip="Texture being edited"
                               AutomationProperties.Name="Texture being edited"
                               Visibility="{Binding HasSeveralSheets, Converter={StaticResource BoolToVis}}" />
