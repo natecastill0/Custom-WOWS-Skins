@@ -104,6 +104,15 @@ Each game update creates a new build folder. Install skins again after an update
 | Skin library | `Documents\World of Skins` |
 | Settings, install records, error log | `%AppData%\WorldOfSkins` |
 
+## Bugs and feature requests
+
+File both as [GitHub issues](https://github.com/natecastill0/Custom-WOWS-Skins/issues/new/choose).
+
+- Bug reports: include the release tag of the download, the steps to reproduce, and the latest entries of `%AppData%\WorldOfSkins\error.log`.
+- Feature requests: describe the problem first, then the proposed change.
+
+Do not attach textures or models unpacked from the game. Name the ship and the texture file instead.
+
 ## Project layout
 
 | Path | Contents |
