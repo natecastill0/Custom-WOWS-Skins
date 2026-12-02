@@ -1,0 +1,392 @@
+// Development tool: renders pattern sheets and software-rasterized hull previews to PNG files.
+using WorldOfSkins.Core;
+
+if (args.Length == 2 && args[0] == "icon")
+{
+    IconWriter.Write(args[1]);
+    return;
+}
+
+if (args.Length == 3 && args[0] == "regions")
+{
+    // Region check for a source texture: prints the colour areas and writes the mask and a repainted sheet.
+    byte[] bytes = File.ReadAllBytes(args[1]);
+    var source = bytes.Length > 4 && bytes[0] == 'D' && bytes[1] == 'D' ? Dds.Decode(bytes) : Png.Decode(bytes);
+    Directory.CreateDirectory(args[2]);
+    var regions = PaintRegions.Detect(source);
+    foreach (var region in regions)
+        Console.WriteLine($"{region.Color} {region.Share * 100,5:F1}% {(region.Paint ? "paint" : "keep")}");
+    var clock = System.Diagnostics.Stopwatch.StartNew();
+    var mask = PaintRegions.Mask(source, regions);
+    var maskImage = new PixelBuffer(source.Width, source.Height);
+    for (int i = 0; i < mask.Length; i++)
+    {
+        byte v = (byte)(mask[i] * 255);
+        maskImage.Data[i * 4] = v; maskImage.Data[i * 4 + 1] = v; maskImage.Data[i * 4 + 2] = v; maskImage.Data[i * 4 + 3] = 255;
+    }
+    File.WriteAllBytes(Path.Combine(args[2], "regions-mask.png"), Png.Encode(maskImage.Resize(1024, 1024 * source.Height / source.Width)));
+    var masked = new SkinRecipe { Plating = 0, RegionMask = true, Regions = regions };
+    var repainted = SkinRenderer.Render(masked, source.Width, source.Height, source, 2);
+    Console.WriteLine($"mask and repaint at {source.Width} x {source.Height}: {clock.ElapsedMilliseconds} ms");
+    File.WriteAllBytes(Path.Combine(args[2], "regions-repaint.png"), Png.Encode(repainted.Resize(1024, 1024 * source.Height / source.Width)));
+    File.WriteAllBytes(Path.Combine(args[2], "regions-source.png"), Png.Encode(source.Resize(1024, 1024 * source.Height / source.Width)));
+
+    // The same repaint with stamps and a grade: a generated emblem on a white background, placed four times.
+    var emblem = new PixelBuffer(400, 400);
+    for (int y = 0; y < 400; y++)
+    {
+        for (int x = 0; x < 400; x++)
+        {
+            double dx = x - 199.5, dy = y - 199.5;
+            bool disc = dx * dx + dy * dy < 170 * 170, bar = disc && Math.Abs(dy + dx * 0.4) < 26;
+            var c = bar ? new Rgb(24, 28, 36) : disc ? new Rgb(214, 170, 40) : new Rgb(255, 255, 255);
+            int o = (y * 400 + x) * 4;
+            emblem.Data[o] = c.B; emblem.Data[o + 1] = c.G; emblem.Data[o + 2] = c.R; emblem.Data[o + 3] = 255;
+        }
+    }
+    var cut = Stamps.Cutout(emblem, true);
+    Console.WriteLine($"emblem cut to {cut.Width} x {cut.Height}");
+    masked.Stamps =
+    [
+        new SkinStamp("emblem", 1200 / 4096.0, 3799 / 4096.0, 290 / 4096.0), new SkinStamp("emblem", 3000 / 4096.0, 3799 / 4096.0, 290 / 4096.0),
+        new SkinStamp("emblem", 1200 / 4096.0, 3356 / 4096.0, 270 / 4096.0, Flip: true), new SkinStamp("emblem", 3000 / 4096.0, 3356 / 4096.0, 270 / 4096.0, Flip: true),
+    ];
+    masked.Saturation = 1.3; masked.Gamma = 0.78; masked.Contrast = 1.1;
+    clock.Restart();
+    var stamped = SkinRenderer.Render(masked, source.Width, source.Height, source, 2, stampImage: _ => cut);
+    Console.WriteLine($"with stamps and grade: {clock.ElapsedMilliseconds} ms");
+    File.WriteAllBytes(Path.Combine(args[2], "regions-stamped.png"), Png.Encode(stamped.Resize(1024, 1024 * source.Height / source.Width)));
+    return;
+}
+
+if (args.Length is 3 or 4 && args[0] == "islands")
+{
+    // Builds the UV island map of each texture of a model. With a source texture, draws clipped stamps on it.
+    var ship = GltfLoader.Load(args[1], _ => null);
+    Directory.CreateDirectory(args[2]);
+    string? stem = args.Length == 4 ? Path.GetFileNameWithoutExtension(args[3]) : null;
+    string? wanted = null;
+    foreach (string key in ship.Materials.Where(m => !m.Blend).Select(m => m.TextureKey).Distinct())
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var map = IslandMap.Build(ship, p => p.Material?.TextureKey == key);
+        int used = 0;
+        var sizes = new int[map.Count + 1];
+        for (int y = 0; y < map.Size; y++)
+            for (int x = 0; x < map.Size; x++) { int id = map.IdAt(x, y); sizes[id]++; if (id != 0) used++; }
+        int large = sizes.Skip(1).Count(n => n >= map.Size * map.Size / 1000);
+        Console.WriteLine($"{key}: {map.Count} islands, {large} over 0.1% of the texture, {100.0 * used / (map.Size * map.Size):0.0}% used, {clock.ElapsedMilliseconds} ms");
+        if (stem is not null && (stem.StartsWith(key, StringComparison.OrdinalIgnoreCase)) && (wanted is null || key.Length > wanted.Length)) wanted = key;
+    }
+    wanted ??= ship.Materials.Where(m => !m.Blend).Select(m => m.TextureKey).First();
+    var islands = IslandMap.Build(ship, p => p.Material?.TextureKey == wanted);
+    var picture = new PixelBuffer(islands.Size, islands.Size);
+    for (int y = 0; y < islands.Size; y++)
+    {
+        for (int x = 0; x < islands.Size; x++)
+        {
+            int id = islands.IdAt(x, y), d = (y * islands.Size + x) * 4;
+            uint h = (uint)id * 2654435761u;
+            picture.Data[d] = id == 0 ? (byte)16 : (byte)(64 + (h & 0xBF));
+            picture.Data[d + 1] = id == 0 ? (byte)16 : (byte)(64 + ((h >> 8) & 0xBF));
+            picture.Data[d + 2] = id == 0 ? (byte)16 : (byte)(64 + ((h >> 16) & 0xBF));
+            picture.Data[d + 3] = 255;
+        }
+    }
+    File.WriteAllBytes(Path.Combine(args[2], "islands.png"), Png.Encode(picture));
+    Console.WriteLine($"island picture: {wanted}");
+    if (args.Length == 4)
+    {
+        var source = Dds.Decode(File.ReadAllBytes(args[3]));
+        var emblem = new PixelBuffer(256, 256);
+        for (int y = 0; y < 256; y++)
+        {
+            for (int x = 0; x < 256; x++)
+            {
+                int d = (y * 256 + x) * 4;
+                bool disc = (x - 128) * (x - 128) + (y - 128) * (y - 128) < 120 * 120, bar = Math.Abs(y - 128) < 18 && Math.Abs(x - 128) < 90;
+                emblem.Data[d] = (byte)(bar ? 30 : disc ? 40 : 255); emblem.Data[d + 1] = (byte)(bar ? 30 : disc ? 40 : 255);
+                emblem.Data[d + 2] = (byte)(bar ? 30 : disc ? 210 : 255); emblem.Data[d + 3] = 255;
+            }
+        }
+        var cut = Stamps.Cutout(emblem, true);
+        var recipe = new SkinRecipe { Pattern = PatternKind.Dazzle, Blend = BlendMode.Tint, Opacity = 0 };
+        recipe.Regions = PaintRegions.Detect(source);
+        // A grid of stamps, so some sit across island borders.
+        var stamps = new List<SkinStamp>();
+        for (int j = 0; j < 4; j++)
+            for (int i = 0; i < 6; i++) stamps.Add(new SkinStamp("emblem", (i + 0.5) / 6, (j + 0.5) / 4, 0.2));
+        recipe.Stamps = stamps.ToArray();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var byIsland = SkinRenderer.Render(recipe, source.Width, source.Height, source, 1, stampImage: _ => cut, islands: islands);
+        Console.WriteLine($"24 stamps clipped to islands: {clock.ElapsedMilliseconds} ms");
+        recipe.Stamps = stamps.Select(s => s with { AcrossParts = true }).ToArray();
+        var free = SkinRenderer.Render(recipe, source.Width, source.Height, source, 1, stampImage: _ => cut);
+        int side = 1536;
+        File.WriteAllBytes(Path.Combine(args[2], "stamps-by-island.png"), Png.Encode(byIsland.Resize(side, side * source.Height / source.Width)));
+        File.WriteAllBytes(Path.Combine(args[2], "stamps-unclipped.png"), Png.Encode(free.Resize(side, side * source.Height / source.Width)));
+    }
+    return;
+}
+
+if (args.Length is 3 or 4 && args[0] == "glb")
+{
+    // Loads a binary glTF model and renders it with its own textures and with a generated skin on one texture.
+    var watch = System.Diagnostics.Stopwatch.StartNew();
+    var ship = GltfLoader.Load(args[1], bytes =>
+    {
+        try
+        {
+            var decoded = Png.Decode(bytes);
+            int longest = Math.Max(decoded.Width, decoded.Height);
+            return longest <= 1024 ? decoded : decoded.Resize(decoded.Width * 1024 / longest, decoded.Height * 1024 / longest);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or NotSupportedException) { return null; }
+    });
+    Console.WriteLine($"loaded in {watch.ElapsedMilliseconds} ms: {ship.Parts.Count} parts, {ship.TriangleCount} triangles, bounds {ship.Min} .. {ship.Max}");
+    var materials = ship.Materials;
+    Console.WriteLine($"{materials.Count} materials, {materials.Count(m => m.BaseColor is not null)} with base colour, {materials.Count(m => m.Normal is not null)} with normal map, " +
+                      $"{materials.Count(m => m.MetallicRoughness is not null)} with metallic-roughness, {materials.Count(m => m.Blend)} blended");
+    var keys = materials.Select(m => m.TextureKey).Distinct().ToList();
+    Console.WriteLine($"{keys.Count} texture keys: {string.Join(", ", keys.Take(8))} ...");
+    Console.WriteLine($"parts without normals: {ship.Parts.Count(p => p.Normals.Count == 0)}");
+    Directory.CreateDirectory(args[2]);
+    var plain = new SkinRecipe();
+    var skin = SkinRenderer.Render(new SkinRecipe { Pattern = PatternKind.Dazzle, Scale = 0.6 }, 2048, 2048, null, 2);
+    if (args.Length == 4)
+    {
+        // Optional source texture: paint the pattern on its hull paint only, as the app does after an import.
+        var original = Dds.Decode(File.ReadAllBytes(args[3])).Resize(2048, 2048);
+        var masked = new SkinRecipe { Pattern = PatternKind.Dazzle, Scale = 0.6, Plating = 0, RegionMask = true, Regions = PaintRegions.Detect(original) };
+        skin = SkinRenderer.Render(masked, 2048, 2048, original, 2);
+    }
+    File.WriteAllBytes(Path.Combine(args[2], "glb-own.png"), Png.Encode(Rasterize(ship, skin, plain, 1800, 800, 35, 18)));
+    File.WriteAllBytes(Path.Combine(args[2], "glb-skin.png"), Png.Encode(Rasterize(ship, skin, plain, 1800, 800, 35, 18, keys[0])));
+    File.WriteAllBytes(Path.Combine(args[2], "glb-skin-side.png"), Png.Encode(Rasterize(ship, skin, plain, 1800, 520, 90, 2, keys[0])));
+    Console.WriteLine($"rendered in {watch.ElapsedMilliseconds} ms total");
+    return;
+}
+
+if (args.Length is 3 or 4 && args[0] == "ship")
+{
+    // Whole-ship check: every colour texture of a folder that a built-in profile knows becomes a sheet, filled with
+    // generated pattern images and stamps. Writes each sheet and, with a model, the ship seen from three sides.
+    Directory.CreateDirectory(args[2]);
+    var images = new Dictionary<string, PixelBuffer>
+    {
+        ["hull_pattern.png"] = Plaid(512, new Rgb(214, 96, 132), new Rgb(248, 214, 222), new Rgb(120, 40, 80)),
+        ["deck_pattern.png"] = Plaid(384, new Rgb(96, 62, 44), new Rgb(150, 104, 70), new Rgb(60, 36, 28)),
+        ["super_pattern.png"] = Plaid(448, new Rgb(84, 150, 190), new Rgb(232, 240, 244), new Rgb(30, 70, 120)),
+        ["gun_pattern.png"] = Plaid(320, new Rgb(196, 160, 60), new Rgb(240, 226, 170), new Rgb(90, 70, 20)),
+    };
+    var emblem = new PixelBuffer(300, 400);
+    for (int y = 0; y < 400; y++)
+    {
+        for (int x = 0; x < 300; x++)
+        {
+            double dx = x - 149.5, dy = y - 139.5;
+            bool head = dx * dx + dy * dy < 90 * 90, body = y > 230 && Math.Abs(dx) < 110 - (y - 230) * 0.2, eye = Math.Abs(Math.Abs(dx) - 35) < 12 && Math.Abs(dy + 10) < 12;
+            var c = eye ? new Rgb(20, 20, 30) : head ? new Rgb(250, 214, 180) : body ? new Rgb(40, 60, 160) : new Rgb(255, 255, 255);
+            int o = (y * 300 + x) * 4;
+            emblem.Data[o] = c.B; emblem.Data[o + 1] = c.G; emblem.Data[o + 2] = c.R; emblem.Data[o + 3] = 255;
+        }
+    }
+    var cut = Stamps.Cutout(emblem, true);
+
+    var recipe = new SkinRecipe { Name = "Whole ship" };
+    var sources = new List<(SheetProfile Sheet, PixelBuffer Texture)>();
+    foreach (string file in Directory.GetFiles(args[1]).OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+    {
+        if (SkinFiles.Classify(file) != SkinFileKind.Texture || GameTextureSet.LargestSibling(file) != file) continue;
+        if (ShipProfiles.ForTexture(file) is not { } known) continue;
+        var sheet = known.Ship.CreateSheet(recipe, known.Sheet, file);
+        if (known.Sheet.StampFile is not null) sheet.Stamps = known.Sheet.Stamps.Select(p => p.ToStamp(known.Sheet.StampFile)).ToArray();
+        if (sources.Count == 0)
+        {
+            recipe.SetSheet(0, sheet);
+            recipe.Saturation = known.Ship.Saturation; recipe.Gamma = known.Ship.Gamma; recipe.Contrast = known.Ship.Contrast;
+        }
+        else
+        {
+            recipe.AddSheet(sheet);
+        }
+        sources.Add((known.Sheet, Dds.Decode(File.ReadAllBytes(file))));
+    }
+    // Give each slot its image, by the name of the slot.
+    recipe.Images = recipe.Images.Select(slot =>
+        slot with { Path = images.Keys.First(name => SkinFiles.PatternSlot([slot], name) == 0) }).ToArray();
+    foreach (var (label, colour) in ShipProfiles.Lepanto.MatchColors(recipe, path => images[path]))
+        Console.WriteLine($"colour from the patterns for {label}: {colour}");
+    Console.WriteLine($"{recipe.SheetCount} sheets, {recipe.Images.Length} pattern images; saved file is {recipe.ToJson().Length} characters");
+
+    var rendered = new Dictionary<string, PixelBuffer>();
+    for (int i = 0; i < sources.Count; i++)
+    {
+        var (sheet, texture) = sources[i];
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var result = SkinRenderer.Render(recipe.ForSheet(i), texture.Width, texture.Height, texture, 2, stampImage: _ => cut, fillImage: path => images.GetValueOrDefault(path));
+        long full = clock.ElapsedMilliseconds;
+        clock.Restart();
+        int half = Math.Max(4, texture.Width / 4);
+        SkinRenderer.Render(recipe.ForSheet(i), half, half * texture.Height / texture.Width, texture, 1, stampImage: _ => cut, fillImage: path => images.GetValueOrDefault(path));
+        Console.WriteLine($"{sheet.Label}: {texture.Width} x {texture.Height}, {full} ms at full size, {clock.ElapsedMilliseconds} ms at a quarter");
+        rendered[sheet.Stem] = result;
+        int side = Math.Min(1536, texture.Width);
+        File.WriteAllBytes(Path.Combine(args[2], $"sheet-{i}-{sheet.Stem}.png"), Png.Encode(result.Resize(side, side * texture.Height / texture.Width)));
+    }
+
+    if (args.Length == 4)
+    {
+        var ship = GltfLoader.Load(args[3], bytes =>
+        {
+            try
+            {
+                var decoded = Png.Decode(bytes);
+                int longest = Math.Max(decoded.Width, decoded.Height);
+                return longest <= 1024 ? decoded : decoded.Resize(decoded.Width * 1024 / longest, decoded.Height * 1024 / longest);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or NotSupportedException) { return null; }
+        });
+        var skins = new Dictionary<string, PixelBuffer>();
+        var keys = ship.Materials.Select(m => m.TextureKey).Distinct().ToList();
+        foreach (var (stem, sheet) in rendered)
+        {
+            if (ModelCatalog.TextureKey(keys, stem + ".dds") is { } key)
+                skins[key] = sheet.Width <= 2048 ? sheet : sheet.Resize(2048, 2048 * sheet.Height / sheet.Width);
+        }
+        Console.WriteLine($"model textures that take a sheet: {string.Join(", ", skins.Keys)}");
+        var plain = new SkinRecipe();
+        var none = new PixelBuffer(4, 4);
+        File.WriteAllBytes(Path.Combine(args[2], "ship-quarter.png"), Png.Encode(Rasterize(ship, none, plain, 1800, 800, 35, 18, skins: skins)));
+        File.WriteAllBytes(Path.Combine(args[2], "ship-side.png"), Png.Encode(Rasterize(ship, none, plain, 1800, 520, 90, 2, skins: skins)));
+        File.WriteAllBytes(Path.Combine(args[2], "ship-top.png"), Png.Encode(Rasterize(ship, none, plain, 1800, 700, 60, 62, skins: skins)));
+    }
+    return;
+}
+
+string outDir = args.Length > 0 ? args[0] : "preview-out";
+Directory.CreateDirectory(outDir);
+
+foreach (var kind in Enum.GetValues<PatternKind>())
+{
+    var recipe = new SkinRecipe { Pattern = kind };
+    var sw = System.Diagnostics.Stopwatch.StartNew();
+    var image = SkinRenderer.Render(recipe, 2048, 512, null, 3);
+    Console.WriteLine($"{kind}: {sw.ElapsedMilliseconds} ms");
+    File.WriteAllBytes(Path.Combine(outDir, $"pattern-{kind}.png"), Png.Encode(image));
+}
+
+var palettes = Palettes.All;
+int index = 0;
+foreach (var hull in Enum.GetValues<HullClass>())
+{
+    var recipe = new SkinRecipe { Hull = hull, Pattern = (PatternKind)(2 + index), Seed = 7 + index };
+    var p = palettes[index * 3 % palettes.Count];
+    recipe.Color1 = p.A; recipe.Color2 = p.B; recipe.Color3 = p.C; recipe.Color4 = p.D;
+    var texture = SkinRenderer.Render(recipe, 2048, 512, null, 2);
+    var model = ShipBuilder.Build(hull);
+    Console.WriteLine($"{hull}: {model.TriangleCount} triangles, bounds {model.Min} .. {model.Max}");
+    File.WriteAllBytes(Path.Combine(outDir, $"ship-{hull}.png"), Png.Encode(Rasterize(model, texture, recipe, 1400, 620, 35, 18)));
+    File.WriteAllBytes(Path.Combine(outDir, $"ship-{hull}-side.png"), Png.Encode(Rasterize(model, texture, recipe, 1400, 420, 90, 2)));
+    index++;
+}
+
+// A tiling test pattern: a ground colour with light bands and thin dark lines in both directions.
+static PixelBuffer Plaid(int size, Rgb ground, Rgb light, Rgb line)
+{
+    var image = new PixelBuffer(size, size);
+    for (int y = 0; y < size; y++)
+    {
+        for (int x = 0; x < size; x++)
+        {
+            double u = (double)x / size, v = (double)y / size;
+            bool bandX = u * 4 % 1 < 0.35, bandY = v * 4 % 1 < 0.35;
+            bool lineX = Math.Abs(u * 4 % 1 - 0.7) < 0.03, lineY = Math.Abs(v * 4 % 1 - 0.7) < 0.03;
+            var c = lineX || lineY ? line : bandX && bandY ? light : bandX || bandY ? new Rgb((byte)((ground.R + light.R) / 2), (byte)((ground.G + light.G) / 2), (byte)((ground.B + light.B) / 2)) : ground;
+            int o = (y * size + x) * 4;
+            image.Data[o] = c.B; image.Data[o + 1] = c.G; image.Data[o + 2] = c.R; image.Data[o + 3] = 255;
+        }
+    }
+    return image;
+}
+
+static PixelBuffer Rasterize(ShipModel model, PixelBuffer camo, SkinRecipe recipe, int width, int height, double yawDeg, double pitchDeg,
+    string? skinKey = null, IReadOnlyDictionary<string, PixelBuffer>? skins = null)
+{
+    var image = new PixelBuffer(width, height);
+    for (int i = 0; i < image.Data.Length; i += 4) { image.Data[i] = 58; image.Data[i + 1] = 44; image.Data[i + 2] = 34; image.Data[i + 3] = 255; }
+    var depth = new double[width * height];
+    Array.Fill(depth, double.MinValue);
+    // Models whose long axis is Z are turned so the same camera angles apply.
+    if (model.Max.Z - model.Min.Z > model.Max.X - model.Min.X) yawDeg -= 90;
+    double yaw = yawDeg * Math.PI / 180, pitch = pitchDeg * Math.PI / 180;
+    double cxm = (model.Min.X + model.Max.X) / 2, cym = (model.Min.Y + model.Max.Y) / 2, czm = (model.Min.Z + model.Max.Z) / 2;
+    double extent = Math.Max(model.Max.X - model.Min.X, model.Max.Z - model.Min.Z);
+    double scale = width * 0.92 / extent;
+
+    (double X, double Y, double Z) Transform(float x, float y, float z)
+    {
+        double px = x - cxm, py = y - cym, pz = z - czm;
+        double rx = px * Math.Sin(yaw) - pz * Math.Cos(yaw);
+        double rz = px * Math.Cos(yaw) + pz * Math.Sin(yaw);
+        double ry = py * Math.Cos(pitch) - rz * Math.Sin(pitch);
+        double rd = py * Math.Sin(pitch) + rz * Math.Cos(pitch);
+        return (width / 2.0 + rx * scale, height / 2.0 - ry * scale, rd);
+    }
+
+    foreach (var part in model.Parts)
+    {
+        if (part.Material is { Blend: true }) continue;
+        var own = part.Kind != SurfaceKind.Textured ? null
+            : skins is not null && skins.TryGetValue(part.Material!.TextureKey, out var sheet) ? sheet
+            : part.Material!.TextureKey == skinKey ? camo : part.Material.BaseColor;
+        for (int t = 0; t < part.Indices.Count; t += 3)
+        {
+            int ia = part.Indices[t], ib = part.Indices[t + 1], ic = part.Indices[t + 2];
+            var a = Transform(part.Positions[ia * 3], part.Positions[ia * 3 + 1], part.Positions[ia * 3 + 2]);
+            var b = Transform(part.Positions[ib * 3], part.Positions[ib * 3 + 1], part.Positions[ib * 3 + 2]);
+            var c = Transform(part.Positions[ic * 3], part.Positions[ic * 3 + 1], part.Positions[ic * 3 + 2]);
+            double nx = (b.Y - a.Y) * (c.Z - a.Z) - (b.Z - a.Z) * (c.Y - a.Y);
+            double ny = (b.Z - a.Z) * (c.X - a.X) - (b.X - a.X) * (c.Z - a.Z);
+            double nz = (b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X);
+            double nl = Math.Sqrt(nx * nx + ny * ny + nz * nz);
+            if (nl < 1e-12) continue;
+            double light = 0.35 + 0.65 * Math.Abs((nx * 0.3 - ny * 0.75 + nz * 0.55) / nl);
+            double area = (b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X);
+            if (Math.Abs(area) < 1e-9) continue;
+            int x0 = Math.Max(0, (int)Math.Floor(Math.Min(a.X, Math.Min(b.X, c.X)))), x1 = Math.Min(width - 1, (int)Math.Ceiling(Math.Max(a.X, Math.Max(b.X, c.X))));
+            int y0 = Math.Max(0, (int)Math.Floor(Math.Min(a.Y, Math.Min(b.Y, c.Y)))), y1 = Math.Min(height - 1, (int)Math.Ceiling(Math.Max(a.Y, Math.Max(b.Y, c.Y))));
+            for (int y = y0; y <= y1; y++)
+            {
+                for (int x = x0; x <= x1; x++)
+                {
+                    double px = x + 0.5, py = y + 0.5;
+                    double w0 = ((b.X - px) * (c.Y - py) - (b.Y - py) * (c.X - px)) / area;
+                    double w1 = ((c.X - px) * (a.Y - py) - (c.Y - py) * (a.X - px)) / area;
+                    double w2 = 1 - w0 - w1;
+                    if (w0 < 0 || w1 < 0 || w2 < 0) continue;
+                    double d = w0 * a.Z + w1 * b.Z + w2 * c.Z;
+                    int di = y * width + x;
+                    if (d <= depth[di]) continue;
+                    depth[di] = d;
+                    double r, g, bl;
+                    if (part.Kind == SurfaceKind.Camo || own is not null)
+                    {
+                        var texture = own ?? camo;
+                        double u = w0 * part.Uvs[ia * 2] + w1 * part.Uvs[ib * 2] + w2 * part.Uvs[ic * 2];
+                        double v = w0 * part.Uvs[ia * 2 + 1] + w1 * part.Uvs[ib * 2 + 1] + w2 * part.Uvs[ic * 2 + 1];
+                        int tx = (int)((u - Math.Floor(u)) * texture.Width) % texture.Width, ty = (int)((v - Math.Floor(v)) * texture.Height) % texture.Height;
+                        int ti = (ty * texture.Width + tx) * 4;
+                        bl = texture.Data[ti]; g = texture.Data[ti + 1]; r = texture.Data[ti + 2];
+                    }
+                    else if (part.Kind == SurfaceKind.Textured) { r = g = bl = 128; }
+                    else if (part.Kind == SurfaceKind.Deck) { r = recipe.DeckColor.R; g = recipe.DeckColor.G; bl = recipe.DeckColor.B; }
+                    else if (part.Kind == SurfaceKind.Antifoul) { r = 120; g = 40; bl = 36; }
+                    else { r = 52; g = 56; bl = 60; }
+                    image.Data[di * 4] = (byte)(bl * light); image.Data[di * 4 + 1] = (byte)(g * light); image.Data[di * 4 + 2] = (byte)(r * light);
+                }
+            }
+        }
+    }
+    return image;
+}

@@ -1,0 +1,750 @@
+<UserControl x:Class="WorldOfSkins.App.Views.StudioView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="clr-namespace:WorldOfSkins.App.Controls">
+    <UserControl.Resources>
+        <!-- Card for one entry of a list. -->
+        <Style x:Key="StudioEntry" TargetType="Border">
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="10,8,10,10" />
+            <Setter Property="Margin" Value="0,0,0,8" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}" />
+        </Style>
+        <!-- Card of a list where one entry is the one being edited: the accent border marks it. -->
+        <Style x:Key="StudioPickEntry" TargetType="Border" BasedOn="{StaticResource StudioEntry}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsActive}" Value="True">
+                    <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="StudioHeading" TargetType="TextBlock" BasedOn="{StaticResource WosBodyStrong}">
+            <Setter Property="Margin" Value="0,0,0,4" />
+        </Style>
+    </UserControl.Resources>
+
+    <Grid AllowDrop="True" Background="Transparent" DragEnter="OnDragOver" DragOver="OnDragOver" DragLeave="OnDragLeave" Drop="OnDrop">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition />
+            <ColumnDefinition Width="404" />
+        </Grid.ColumnDefinitions>
+
+        <Grid Margin="24,16,16,16">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- Header -->
+            <Grid Margin="0,0,0,12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="2*" MinWidth="150" />
+                    <ColumnDefinition Width="3*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBox Text="{Binding Recipe.Name, UpdateSourceTrigger=PropertyChanged}" FontSize="16" MinWidth="140"
+                         MaxWidth="340" HorizontalAlignment="Left" MaxLength="80" ToolTip="Skin name" Margin="0,0,10,0"
+                         AutomationProperties.Name="Skin name" />
+                <!-- Takes what the name leaves and gets narrower with the window. -->
+                <ComboBox x:Name="SheetPicker" Grid.Column="1" ItemsSource="{Binding SheetItems}"
+                          SelectedIndex="{Binding SelectedSheetIndex}" DisplayMemberPath="Title" HorizontalAlignment="Right"
+                          MinWidth="120" MaxWidth="260" Margin="0,0,10,0" ToolTip="Texture being edited"
+                          AutomationProperties.Name="Texture being edited"
+                          Visibility="{Binding HasSeveralSheets, Converter={StaticResource BoolToVis}}" />
+                <ComboBox Grid.Column="2" ItemsSource="{Binding Hulls}" SelectedItem="{Binding Recipe.Hull}" Width="130" Margin="0,0,10,0"
+                          ToolTip="Preview hull" AutomationProperties.Name="Preview hull"
+                          Visibility="{Binding UsesBuiltInHull, Converter={StaticResource BoolToVis}}" />
+                <StackPanel Grid.Column="3" Orientation="Horizontal">
+                    <Border Style="{StaticResource WosSegmentHost}" Margin="0,0,6,0" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton Style="{StaticResource WosSegment}" Content="3D" GroupName="WosView" IsChecked="{Binding Show3D}" />
+                            <RadioButton Style="{StaticResource WosSegment}" Content="Texture" GroupName="WosView" IsChecked="{Binding ShowFlat}" />
+                        </StackPanel>
+                    </Border>
+                    <ToggleButton Style="{StaticResource WosSubtleButton}" IsChecked="{Binding ShowSkin}"
+                                  ToolTip="Show skin. Turn off to preview the ship without it."
+                                  AutomationProperties.Name="Show skin">
+                        <TextBlock Style="{StaticResource WosIcon}" Text="&#xE890;" />
+                    </ToggleButton>
+                    <ToggleButton Style="{StaticResource WosSubtleButton}" IsChecked="{Binding AutoRotate}" ToolTip="Turntable"
+                                  AutomationProperties.Name="Turntable">
+                        <TextBlock Style="{StaticResource WosIcon}" Text="&#xE7AD;" />
+                    </ToggleButton>
+                    <Button Style="{StaticResource WosSubtleButton}" Click="OnResetView" ToolTip="Reset view"
+                            AutomationProperties.Name="Reset view">
+                        <TextBlock Style="{StaticResource WosIcon}" Text="&#xE72C;" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+
+            <!-- Preview -->
+            <Border Grid.Row="1" x:Name="PreviewHost" CornerRadius="8" BorderThickness="1"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                        <GradientStop Color="#FF18222D" Offset="0" />
+                        <GradientStop Color="#FF2B3D4F" Offset="0.56" />
+                        <GradientStop Color="#FF17212B" Offset="1" />
+                    </LinearGradientBrush>
+                </Border.Background>
+                <Grid x:Name="PreviewContent" SizeChanged="OnPreviewSizeChanged">
+                    <c:ShipViewport x:Name="Viewport" Model="{Binding Model}" Texture="{Binding Texture}"
+                                    ExtraSkins="{Binding ExtraSkins}" PickOnDrag="{Binding PickOnModel}"
+                                    DeckColor="{Binding Recipe.DeckColor}" PaintDecks="{Binding Recipe.PaintDecks}"
+                                    AutoRotate="{Binding AutoRotate}" SkinTarget="{Binding PreviewSkinTarget}"
+                                    Visibility="{Binding Show3D, Converter={StaticResource BoolToVis}}" />
+
+                    <Grid Margin="28" Visibility="{Binding ShowFlat, Converter={StaticResource BoolToVis}}">
+                        <Viewbox Stretch="Uniform">
+                            <Border Background="{StaticResource WosChecker}">
+                                <Grid Background="Transparent" MouseLeftButtonDown="OnTexturePointer" MouseMove="OnTexturePointer">
+                                    <Image Source="{Binding Texture}" Stretch="None" RenderOptions.BitmapScalingMode="HighQuality" />
+                                    <c:TextureOverlay Stamps="{Binding StampItems}" ShowGrid="{Binding ShowGrid}"
+                                                      SourceWidth="{Binding SourceWidth}" SourceHeight="{Binding SourceHeight}"
+                                                      Version="{Binding OverlayVersion}"
+                                                      Visibility="{Binding Step, Converter={StaticResource IsEqual}, ConverterParameter=Placement}" />
+                                </Grid>
+                            </Border>
+                        </Viewbox>
+                    </Grid>
+
+                    <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="16" Padding="10,5" CornerRadius="4"
+                            Background="#E61F2730" BorderBrush="#33FFFFFF" BorderThickness="1" IsHitTestVisible="False"
+                            Visibility="{Binding SkinHidden, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="Skin hidden" Foreground="#FFFFFFFF" FontSize="12" />
+                    </Border>
+
+                    <ProgressBar IsIndeterminate="True" Height="3" VerticalAlignment="Top" Margin="8,0"
+                                 Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" />
+
+                    <TextBlock Text="Drag to orbit  ·  Scroll to zoom  ·  Right-drag to pan  ·  Shift-drag to move a stamp"
+                               Foreground="#B3FFFFFF" FontSize="12" HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                               Margin="16,0,16,12" IsHitTestVisible="False" TextTrimming="CharacterEllipsis"
+                               Visibility="{Binding Show3D, Converter={StaticResource BoolToVis}}" />
+
+                    <Border HorizontalAlignment="Center" VerticalAlignment="Top" Margin="16" Padding="12,8" CornerRadius="4"
+                            Background="#E61F2730" BorderBrush="#33FFFFFF" BorderThickness="1" MaxWidth="560"
+                            Visibility="{Binding ShowUvHint, Converter={StaticResource BoolToVis}}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource WosIcon}" Text="&#xE946;" Foreground="#FF7CC4FF" Margin="0,0,10,0" VerticalAlignment="Top" />
+                            <TextBlock Grid.Column="1" Foreground="White" TextWrapping="Wrap"
+                                       Text="The built-in hull does not match this texture's layout. Add the ship's model (.glb or .obj) to preview it in 3D." />
+                        </Grid>
+                    </Border>
+                </Grid>
+            </Border>
+
+            <!-- Command bar -->
+            <Grid Grid.Row="2" Margin="0,12,0,0">
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+                    <Button Command="{Binding NewCommand}" ToolTip="Start an empty skin">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Style="{StaticResource WosIcon}" Text="&#xE710;" Margin="0,0,8,0" />
+                            <TextBlock Text="New" />
+                        </StackPanel>
+                    </Button>
+                    <Button Command="{Binding SaveCommand}" Margin="8,0,0,0" ToolTip="Save to the library">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Style="{StaticResource WosIcon}" Text="&#xE74E;" Margin="0,0,8,0" />
+                            <TextBlock Text="Save" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button Content="Back" Command="{Binding PreviousStepCommand}" MinWidth="72" />
+                    <Button Content="{Binding NextStepLabel}" Command="{Binding NextStepCommand}" Margin="8,0,0,0" MinWidth="132"
+                            Style="{DynamicResource AccentButtonStyle}"
+                            Visibility="{Binding HasNextStep, Converter={StaticResource BoolToVis}}" />
+                </StackPanel>
+            </Grid>
+        </Grid>
+
+        <!-- Inspector -->
+        <Border Grid.Column="1" BorderThickness="1,0,0,0" BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition />
+                </Grid.RowDefinitions>
+
+                <!-- Steps -->
+                <Border Style="{StaticResource WosSegmentHost}" Margin="16,16,16,0">
+                    <UniformGrid Rows="1">
+                        <RadioButton Style="{StaticResource WosSegment}" Content="1  Files" GroupName="WosStep" Padding="4,5"
+                                     IsChecked="{Binding Step, Converter={StaticResource IsEqual}, ConverterParameter=Files}" />
+                        <RadioButton Style="{StaticResource WosSegment}" Content="2  Look" GroupName="WosStep" Padding="4,5"
+                                     IsChecked="{Binding Step, Converter={StaticResource IsEqual}, ConverterParameter=Look}" />
+                        <RadioButton Style="{StaticResource WosSegment}" Content="3  Placement" GroupName="WosStep" Padding="4,5"
+                                     IsChecked="{Binding Step, Converter={StaticResource IsEqual}, ConverterParameter=Placement}" />
+                        <RadioButton Style="{StaticResource WosSegment}" Content="4  Build" GroupName="WosStep" Padding="4,5"
+                                     IsChecked="{Binding Step, Converter={StaticResource IsEqual}, ConverterParameter=Build}" />
+                    </UniformGrid>
+                </Border>
+
+                <ScrollViewer x:Name="OptionsScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <Grid Margin="16,14,16,24">
+
+                        <!-- 1 Files -->
+                        <StackPanel Visibility="{Binding Step, Converter={StaticResource IsEqual}, ConverterParameter=Files}">
+                            <Grid Margin="0,0,0,16">
+                                <Rectangle RadiusX="6" RadiusY="6" StrokeThickness="1" StrokeDashArray="4 3"
+                                           Stroke="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                           Fill="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
+                                <StackPanel Margin="16,14,16,16">
+                                    <TextBlock Style="{StaticResource WosBodyStrong}" Text="Drop files anywhere in this window" />
+                                    <TextBlock Style="{StaticResource WosCaption}" Margin="0,4,0,10"
+                                               Text="Game textures (_a.dd0 or _a.dds), a ship model (.glb), pattern images, stamp images, a ZIP of them, or a folder. Files are sorted by their names: hull_pattern.png goes to the hull pattern, character.png becomes a stamp." />
+                                    <StackPanel Orientation="Horizontal">
+                                        <Button Content="Add files" Command="{Binding AddFilesCommand}" Style="{DynamicResource AccentButtonStyle}" />
+                                        <Button Content="Add folder" Command="{Binding AddFolderCommand}" Margin="8,0,0,0" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Grid>
+
+                            <TextBlock Style="{StaticResource StudioHeading}" Text="Textures" />
+                            <TextBlock Style="{StaticResource WosCaption}" Margin="0,0,0,8"
+                                       Text="None. The pattern is generated on its own. Add the unpacked color textures of a ship to paint on them."
+                                       Visibility="{Binding HasTextures, Converter={StaticResource BoolToVis}, ConverterParameter=invert}" />
+                            <TextBlock Style="{StaticResource WosCaption}" Margin="0,0,0,8"
+                                       Text="Unmodified color textures from the game, one for each part of the ship. Select one to edit it. The smaller files of a texture (.dd1, .dd2, .dds) are read from the same folder when they are there."
+                                       Visibility="{Binding HasTextures, Converter={StaticResource BoolToVis}}" />
+                            <ItemsControl ItemsSource="{Binding TextureItems}" Focusable="False">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Style="{StaticResource StudioPickEntry}" Cursor="Hand">
+                                            <Border.InputBindings>
+                                                <MouseBinding MouseAction="LeftClick" Command="{Binding SelectCommand}" />
+                                            </Border.InputBindings>
+                                            <StackPanel>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Style="{StaticResource WosBodyStrong}" Text="{Binding Title}" TextTrimming="CharacterEllipsis"
+                                                               VerticalAlignment="Center" ToolTip="{Binding Title}" />
+                                                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                                        <Button Content="Replace" Command="{Binding ReplaceCommand}" Margin="8,0,0,0" />
+                                                        <Button Content="Remove" Command="{Binding RemoveCommand}" Margin="6,0,0,0" />
+                                                    </StackPanel>
+                                                </Grid>
+                                                <TextBlock Style="{StaticResource WosCaption}" Text="{Binding FileLabel}" Margin="0,6,0,0" />
+                                                <TextBlock Style="{StaticResource WosCaption}" Text="{Binding ModelLabel}" Margin="0,2,0,0"
+                                                           Visibility="{Binding ModelLabel, Converter={StaticResource BoolToVis}}" />
+                                                <TextBlock Style="{StaticResource WosCaption}" Text="{Binding Warning}" Margin="0,4,0,0"
+                                                           Foreground="{DynamicResource SystemFillColorCautionBrush}"
+                                                           Visibility="{Binding HasWarning, Converter={StaticResource BoolToVis}}" />
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <Border Height="1" Background="{DynamicResource DividerStrokeColorDefaultBrush}" Margin="0,8,0,14" />
+
+                            <TextBlock Style="{StaticResource StudioHeading}" Text="Pattern images" />
+                            <TextBlock Style="{StaticResource WosCaption}" Margin="0,0,0,8"
+                                       Text="Images that repeat over an area, such as a fabric or a drawn pattern. Choose which area takes which image in Look." />
+                            <ItemsControl ItemsSource="{Binding ImageItems}" Focusable="False">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Style="{StaticResource StudioEntry}">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <Border Width="40" Height="40" CornerRadius="3" BorderThickness="1" Margin="0,0,10,0" VerticalAlignment="Top"
+                                                        BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                                        Background="{DynamicResource ControlAltFillColorSecondaryBrush}">
+                                                    <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
+                                                </Border>
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                    <TextBlock Style="{StaticResource WosBodyStrong}" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Style="{StaticResource WosCaption}" Text="{Binding FileLabel}" Margin="0,2,0,0" />
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="2" VerticalAlignment="Top" Margin="8,0,0,0">
+                                                    <Button Content="{Binding ReplaceLabel}" Command="{Binding ReplaceCommand}" HorizontalAlignment="Stretch" />
+                                                    <Button Content="Remove" Command="{Binding RemoveCommand}" HorizontalAlignment="Stretch" Margin="0,4,0,0"
+                                                            Visibility="{Binding HasFile, Converter={StaticResource BoolToVis}}" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <Button Content="Add pattern image" Command="{Binding AddPatternCommand}" HorizontalAlignment="Left" />
+
+                            <Border Height="1" Background="{DynamicResource DividerStrokeColorDefaultBrush}" Margin="0,16,0,14" />
+
+                            <TextBlock Style="{StaticResource StudioHeading}" Text="Stamp images" />
+                            <TextBlock Style="{StaticResource WosCaption}" Margin="0,0,0,8"
+                                       Text="Images placed once, such as a character or an emblem. Move and size them in Placement." />
+                            <Button Content="Add stamp image" Command="{Binding AddStampCommand}" HorizontalAlignment="Left" />
+
+                            <Border Height="1" Background="{DynamicResource DividerStrokeColorDefaultBrush}" Margin="0,16,0,14" />
+
+                            <TextBlock Style="{StaticResource StudioHeading}" Text="3D model" />
+                            <TextBlock Style="{StaticResource WosCaption}" Text="{Binding ModelLabel}" Margin="0,0,0,8" />
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="Import model" Command="{Binding ImportModelCommand}" />
+                                <Button Content="Remove" Command="{Binding ClearModelCommand}" Margin="8,0,0,0" />
+                            </StackPanel>
+                            <TextBlock Text="Models folder" Margin="0,12,0,4" />
+                            <ComboBox x:Name="ModelList" ItemsSource="{Binding ModelFiles}" SelectedItem="{Binding SelectedModelFile}"
+                                      DisplayMemberPath="Name" IsEnabled="{Binding HasModelFiles}" HorizontalAlignment="Stretch"
+                                      DropDownOpened="OnModelListOpened" AutomationProperties.Name="Model from the models folder" />
+                            <TextBlock Style="{StaticResource WosCaption}" Text="{Binding ModelFilesLabel}" Margin="0,6,0,8" />
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="Choose folder" Command="{Binding ChooseModelsFolderCommand}" />
+                                <Button Content="Open folder" Command="{Binding OpenModelsFolderCommand}" Margin="8,0,0,0" />
+                            </StackPanel>
+                            <TextBlock Style="{StaticResource WosCaption}" Margin="0,6,0,0"
+                                       Text="Put any number of .glb files in the folder and pick one from the list. When textures are added, the model whose file name fits a texture name is loaded." />
+                            <StackPanel Visibility="{Binding HasSkinTargets, Converter={StaticResource BoolToVis}}" Margin="0,12,0,0">
+                                <TextBlock Text="Show the texture being edited on" Margin="0,0,0,4" />
+                                <ComboBox ItemsSource="{Binding SkinTargets}" SelectedItem="{Binding SkinTarget}" HorizontalAlignment="Stretch"
+                                          AutomationProperties.Name="Texture of the model that shows the texture being edited" />
+                                <TextBlock Style="{StaticResource WosCaption}" Margin="0,6,0,0"
+                                           Text="Picked by file name. Textures of the model that the skin does not cover keep the images stored in the model." />
+                            </StackPanel>
+                            <CheckBox Content="Flip texture V coordinate (OBJ)" IsChecked="{Binding Recipe.FlipModelV}" Margin="0,10,0,0"
+                                      Click="OnFlipChanged" />
+                        </StackPanel>
+
+                        <!-- 2 Look -->
+                        <StackPanel Visibility="{Binding Step, Converter={StaticResource IsEqual}, ConverterParameter=Look}">
+                            <StackPanel Visibility="{Binding HasBaseTexture, Converter={StaticResource BoolToVis}}" Margin="0,0,0,8">
+                                <TextBlock Style="{StaticResource StudioHeading}" Text="{Binding AreasTitle}" />
+                                <TextBlock Style="{StaticResource WosCaption}" Margin="0,0,0,8"
+                                           Text="Choose what each area is filled with. Panel lines and shading of the texture stay visible through a fill." />
+                                <CheckBox Content="Fill by area" IsChecked="{Binding Recipe.RegionMask}"
+                                          ToolTip="Off: the generated pattern covers the whole texture." Margin="0,0,0,8" />
+                                <ItemsControl x:Name="AreaList" ItemsSource="{Binding AreaRows}" Focusable="False">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Style="{StaticResource StudioEntry}">
+                                                <StackPanel>
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition />
+                                                        </Grid.ColumnDefinitions>
+                                                        <ItemsControl ItemsSource="{Binding Colors}" Focusable="False" VerticalAlignment="Center">
+                                                            <ItemsControl.ItemsPanel>
+                                                                <ItemsPanelTemplate>
+                                                                    <StackPanel Orientation="Horizontal" />
+                                                                </ItemsPanelTemplate>
+                                                            </ItemsControl.ItemsPanel>
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate>
+                                                                    <Border Width="14" Height="20" Margin="0,0,2,0" CornerRadius="2" BorderThickness="1"
+                                                                            BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                                                            Background="{Binding Converter={StaticResource RgbToBrush}}"
+                                                                            ToolTip="{Binding}" />
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
+                                                        <StackPanel Grid.Column="1" Margin="6,0,0,0" VerticalAlignment="Center">
+                                                            <TextBlock Style="{StaticResource WosBodyStrong}" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock Style="{StaticResource WosCaption}" Text="{Binding Detail}"
+                                                                       Visibility="{Binding HasDetail, Converter={StaticResource BoolToVis}}" />
+                                                        </StackPanel>
+                                                    </Grid>
+                                                    <Grid Margin="0,8,0,0">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <ComboBox ItemsSource="{Binding Options}" SelectedItem="{Binding Fill}" DisplayMemberPath="Name"
+                                                                  HorizontalAlignment="Stretch" AutomationProperties.Name="{Binding Title}" />
+                                                        <c:ColorSwatch Grid.Column="1" Width="48" Height="32" Margin="8,0,0,0" Color="{Binding Tint}" ToolTip="Color of the area"
+                                                                       Visibility="{Binding IsColor, Converter={StaticResource BoolToVis}}" />
+                                                    </Grid>
+                                                    <StackPanel Visibility="{Binding IsColor, Converter={StaticResource BoolToVis}}">
+                                                        <ItemsControl ItemsSource="{Binding Swatches}" Focusable="False" Margin="0,8,0,0"
+                                                                      Visibility="{Binding ShowSwatches, Converter={StaticResource BoolToVis}}">
+                                                            <ItemsControl.ItemsPanel>
+                                                                <ItemsPanelTemplate>
+                                                                    <WrapPanel />
+                                                                </ItemsPanelTemplate>
+                                                            </ItemsControl.ItemsPanel>
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate>
+                                                                    <Button Width="26" Height="26" Padding="0" Margin="0,0,4,4" ToolTip="{Binding}"
+                                                                            AutomationProperties.Name="{Binding}"
+                                                                            Command="{Binding DataContext.PickSwatchCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                                            CommandParameter="{Binding}">
+                                                                        <Border Width="18" Height="18" CornerRadius="2" Background="{Binding Converter={StaticResource RgbToBrush}}" />
+                                                                    </Button>
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
+                                                    </StackPanel>
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+
+                                <StackPanel Visibility="{Binding HasImages, Converter={StaticResource BoolToVis}}">
+                                    <CheckBox IsChecked="{Binding Recipe.CoverStripes}" Margin="0,2,0,0">
+                                        <TextBlock Text="Paint over red and white marking stripes with a pattern image" TextWrapping="Wrap" />
+                                    </CheckBox>
+                                    <ComboBox ItemsSource="{Binding ImageItems}" SelectedItem="{Binding StripeImageItem}" DisplayMemberPath="Title"
+                                              HorizontalAlignment="Stretch" Margin="0,6,0,0" IsEnabled="{Binding Recipe.CoverStripes}"
+                                              AutomationProperties.Name="Pattern image painted over marking stripes" />
+                                    <c:ParamSlider Label="Pattern image size on this texture" Value="{Binding Recipe.ImageScale}"
+                                                   Minimum="0.25" Maximum="8" Format="0.00×" Margin="0,12,0,0" />
+                                </StackPanel>
+                                <StackPanel Visibility="{Binding HasProfile, Converter={StaticResource BoolToVis}}" Margin="0,2,0,0">
+                                    <Button Content="Match colors to the patterns" Command="{Binding MatchColorsCommand}" HorizontalAlignment="Left" />
+                                    <TextBlock Style="{StaticResource WosCaption}" Margin="0,6,0,0"
+                                               Text="Takes the single colors from the pattern images: the strongest color for the waterline band, the darkest for the dark areas." />
+                                </StackPanel>
+                            </StackPanel>
+
+                            <Expander x:Name="PatternImagesSection" Header="Pattern images" IsExpanded="True" Margin="0,4,0,8">
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource WosCaption}" Margin="0,0,0,8"
+                                               Text="None yet. Add an image, then choose it for an area above."
+                                               Visibility="{Binding HasImages, Converter={StaticResource BoolToVis}, ConverterParameter=invert}" />
+                                    <ItemsControl ItemsSource="{Binding ImageItems}" Focusable="False">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Style="{StaticResource StudioEntry}">
+                                                    <StackPanel>
+                                                        <Grid Margin="0,0,0,8">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="Auto" />
+                                                                <ColumnDefinition />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <Border Width="40" Height="40" CornerRadius="3" BorderThickness="1" Margin="0,0,10,0"
+                                                                    BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                                                    Background="{DynamicResource ControlAltFillColorSecondaryBrush}">
+                                                                <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
+                                                            </Border>
+                                                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                                <TextBlock Style="{StaticResource WosBodyStrong}" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                                                                <TextBlock Style="{StaticResource WosCaption}" Text="{Binding FileLabel}" Margin="0,2,0,0" />
+                                                            </StackPanel>
+                                                            <Button Grid.Column="2" Content="{Binding ReplaceLabel}" Command="{Binding ReplaceCommand}"
+                                                                    VerticalAlignment="Top" Margin="8,0,0,0" />
+                                                        </Grid>
+                                                        <c:ParamSlider Label="Size" Value="{Binding Scale}" Minimum="0.05" Maximum="2" Format="0.00×" />
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <c:ParamSlider Label="Mix with a color" Value="{Binding Mix}" />
+                                                            <c:ColorSwatch Grid.Column="1" Width="48" Height="32" Margin="8,0,0,10" VerticalAlignment="Bottom"
+                                                                           Color="{Binding MixColor}" ToolTip="Color the image is mixed toward, such as ivory to lighten it" />
+                                                        </Grid>
+                                                    </StackPanel>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <Button Content="Add pattern image" Command="{Binding AddPatternCommand}" HorizontalAlignment="Left" />
+                                </StackPanel>
+                            </Expander>
+
+                            <Expander Header="Generated pattern" IsExpanded="{Binding HasBaseTexture, Mode=OneWay, Converter={StaticResource IsEqual}, ConverterParameter=False}" Margin="0,0,0,8">
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource WosCaption}" Margin="0,0,0,8"
+                                               Text="A camouflage pattern made by the app. It fills the areas set to Generated pattern, or the whole texture when Fill by area is off." />
+                                    <ListBox ItemsSource="{Binding Patterns}" SelectedValuePath="Kind" SelectedValue="{Binding Recipe.Pattern}"
+                                             Template="{StaticResource WosPlainList}" ItemContainerStyle="{StaticResource WosPatternTile}"
+                                             AutomationProperties.Name="Pattern">
+                                        <ListBox.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <WrapPanel />
+                                            </ItemsPanelTemplate>
+                                        </ListBox.ItemsPanel>
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <StackPanel Width="80" ToolTip="{Binding Description}">
+                                                    <Border Height="46" CornerRadius="4" BorderThickness="1"
+                                                            BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
+                                                        <Border.Background>
+                                                            <ImageBrush ImageSource="{Binding Thumbnail}" Stretch="UniformToFill" />
+                                                        </Border.Background>
+                                                    </Border>
+                                                    <TextBlock Text="{Binding Name}" FontSize="12" Margin="2,5,0,0" />
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                    <Button Command="{Binding RandomizeCommand}" ToolTip="Pick a random pattern, palette, and seed"
+                                            HorizontalAlignment="Left" Margin="0,6,0,12">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Style="{StaticResource WosIcon}" Text="&#xE8B1;" Margin="0,0,8,0" />
+                                            <TextBlock Text="Randomize" />
+                                        </StackPanel>
+                                    </Button>
+
+                                    <TextBlock Style="{StaticResource StudioHeading}" Text="Colors" />
+                                    <ComboBox ItemsSource="{Binding PaletteList}" SelectedItem="{Binding SelectedPalette}"
+                                              HorizontalAlignment="Stretch" AutomationProperties.Name="Palette">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Border CornerRadius="3" BorderThickness="1" Margin="0,0,10,0" VerticalAlignment="Center"
+                                                            BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}">
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <Rectangle Width="12" Height="16" Fill="{Binding A, Converter={StaticResource RgbToBrush}}" />
+                                                            <Rectangle Width="12" Height="16" Fill="{Binding B, Converter={StaticResource RgbToBrush}}" />
+                                                            <Rectangle Width="12" Height="16" Fill="{Binding C, Converter={StaticResource RgbToBrush}}" />
+                                                            <Rectangle Width="12" Height="16" Fill="{Binding D, Converter={StaticResource RgbToBrush}}" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                    <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                    <TextBlock Style="{StaticResource WosCaption}" Text="Choose a palette or edit each color." Margin="0,6,0,8" />
+                                    <UniformGrid Rows="1" Columns="4" Height="42" Margin="-3,0">
+                                        <c:ColorSwatch Color="{Binding Recipe.Color1}" Margin="3,0" />
+                                        <c:ColorSwatch Color="{Binding Recipe.Color2}" Margin="3,0" />
+                                        <c:ColorSwatch Color="{Binding Recipe.Color3}" Margin="3,0"
+                                                       IsEnabled="{Binding Recipe.ColorCount, Converter={StaticResource AtLeast}, ConverterParameter=3}" />
+                                        <c:ColorSwatch Color="{Binding Recipe.Color4}" Margin="3,0"
+                                                       IsEnabled="{Binding Recipe.ColorCount, Converter={StaticResource AtLeast}, ConverterParameter=4}" />
+                                    </UniformGrid>
+                                    <c:ParamSlider Label="Colors used" Value="{Binding Recipe.ColorCount}" Minimum="2" Maximum="4" Step="1"
+                                                   Format="0" Margin="0,14,0,0" />
+                                    <Grid Margin="0,2,0,12" Visibility="{Binding UsesBuiltInHull, Converter={StaticResource BoolToVis}}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <CheckBox Content="Paint decks with the pattern" IsChecked="{Binding Recipe.PaintDecks}" />
+                                        <c:ColorSwatch Grid.Column="1" Width="44" Height="32" Color="{Binding Recipe.DeckColor}" ToolTip="Deck color" />
+                                    </Grid>
+
+                                    <TextBlock Style="{StaticResource StudioHeading}" Text="Shape" />
+                                    <c:ParamSlider Label="Scale" Value="{Binding Recipe.Scale}" Minimum="0.25" Maximum="4" Format="0.00×" />
+                                    <c:ParamSlider Label="Rotation" Value="{Binding Recipe.Rotation}" Minimum="-90" Maximum="90" Format="0°" />
+                                    <c:ParamSlider Label="Detail" Value="{Binding Recipe.Complexity}" />
+                                    <c:ParamSlider Label="Distortion" Value="{Binding Recipe.Distortion}" />
+                                    <c:ParamSlider Label="Edge softness" Value="{Binding Recipe.Softness}" />
+                                    <TextBlock Text="Seed" Margin="0,0,0,4" />
+                                    <Grid Margin="0,0,0,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox Text="{Binding Recipe.Seed, UpdateSourceTrigger=PropertyChanged}" MaxLength="9"
+                                                 AutomationProperties.Name="Seed" />
+                                        <Button Grid.Column="1" Margin="8,0,0,0" Command="{Binding NewSeedCommand}" ToolTip="New seed"
+                                                AutomationProperties.Name="New seed">
+                                            <TextBlock Style="{StaticResource WosIcon}" Text="&#xE8B1;" />
+                                        </Button>
+                                    </Grid>
+
+                                    <TextBlock Style="{StaticResource StudioHeading}" Text="Weathering" />
+                                    <c:ParamSlider Label="Hull plating" Value="{Binding Recipe.Plating}" />
+                                    <c:ParamSlider Label="Grime" Value="{Binding Recipe.Grime}" />
+                                    <c:ParamSlider Label="Rust" Value="{Binding Recipe.Rust}" />
+                                    <c:ParamSlider Label="Sun and salt fade" Value="{Binding Recipe.Fade}" />
+
+                                    <StackPanel Visibility="{Binding HasBaseTexture, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Style="{StaticResource StudioHeading}" Text="Blend with the texture" />
+                                        <ComboBox ItemsSource="{Binding Blends}" SelectedItem="{Binding Recipe.Blend}" HorizontalAlignment="Stretch"
+                                                  Margin="0,0,0,10" AutomationProperties.Name="Blend mode" />
+                                        <c:ParamSlider Label="Pattern opacity" Value="{Binding Recipe.Opacity}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Expander>
+
+                            <Expander Header="Color grade" IsExpanded="True" Margin="0,0,0,8">
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource WosCaption}" Margin="0,0,0,8"
+                                               Text="Applies to every finished texture of the skin, including the parts that keep the original." />
+                                    <c:ParamSlider Label="Saturation" Value="{Binding Recipe.Saturation}" Minimum="0" Maximum="2" />
+                                    <c:ParamSlider Label="Gamma (lower is brighter)" Value="{Binding Recipe.Gamma}" Minimum="0.4" Maximum="2" Format="0.00" />
+                                    <c:ParamSlider Label="Contrast" Value="{Binding Recipe.Contrast}" Minimum="0.5" Maximum="1.6" />
+                                    <Button Content="Reset" Command="{Binding ResetGradeCommand}" HorizontalAlignment="Left" Margin="0,4,0,0" />
+                                </StackPanel>
+                            </Expander>
+                        </StackPanel>
+
+                        <!-- 3 Placement -->
+                        <StackPanel Visibility="{Binding Step, Converter={StaticResource IsEqual}, ConverterParameter=Placement}">
+                            <TextBlock Style="{StaticResource StudioHeading}" Text="Stamps" />
+                            <TextBlock Style="{StaticResource WosCaption}" Margin="0,0,0,8"
+                                       Text="Images drawn once on the texture being edited, such as a character or an emblem. Click a stamp below to select it, then click or drag in the Texture view to move it. With a ship model loaded, a stamp stays on the part of the ship under its center." />
+                            <Button Content="Add stamp image" Command="{Binding AddStampCommand}" HorizontalAlignment="Left" />
+                            <CheckBox IsChecked="{Binding ShowGrid}" Margin="0,10,0,0">
+                                <TextBlock Text="Show the pixel grid and stamp numbers in the Texture view" TextWrapping="Wrap" />
+                            </CheckBox>
+                            <CheckBox IsChecked="{Binding PickOnDrag}" Margin="0,2,0,0"
+                                      ToolTip="A drag that starts on the texture being edited moves the stamp. A drag that starts anywhere else turns the view. Holding Shift does the same in any step.">
+                                <TextBlock Text="Move the selected stamp by dragging on the ship in 3D" TextWrapping="Wrap" />
+                            </CheckBox>
+                            <ItemsControl ItemsSource="{Binding StampItems}" Focusable="False" Margin="0,12,0,0">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Style="{StaticResource StudioPickEntry}">
+                                            <Border.InputBindings>
+                                                <MouseBinding MouseAction="LeftClick" Command="{Binding ActivateCommand}" />
+                                            </Border.InputBindings>
+                                            <StackPanel>
+                                                <Grid Margin="0,0,0,6">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Style="{StaticResource WosBodyStrong}" Text="{Binding Title}" TextTrimming="CharacterEllipsis"
+                                                               VerticalAlignment="Center" ToolTip="{Binding FileName}" />
+                                                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                                        <Button Content="Duplicate" Command="{Binding DuplicateCommand}" Margin="8,0,0,0" />
+                                                        <Button Content="Remove" Command="{Binding RemoveCommand}" Margin="6,0,0,0" />
+                                                    </StackPanel>
+                                                </Grid>
+                                                <TextBlock Text="Name" Margin="0,0,0,4" />
+                                                <TextBox Text="{Binding Name, UpdateSourceTrigger=LostFocus}" MaxLength="60" Margin="0,0,0,10"
+                                                         AutomationProperties.Name="Stamp name" />
+                                                <StackPanel Visibility="{Binding HasPresets, Converter={StaticResource BoolToVis}}" Margin="0,0,0,10">
+                                                    <TextBlock Text="Place at" Margin="0,0,0,4" />
+                                                    <ComboBox ItemsSource="{Binding Presets}" SelectedItem="{Binding Preset}" DisplayMemberPath="Name"
+                                                              HorizontalAlignment="Stretch" AutomationProperties.Name="Preset placement" />
+                                                </StackPanel>
+                                                <UniformGrid Rows="1" Columns="3" Margin="-3,0,-3,10">
+                                                    <StackPanel Margin="3,0">
+                                                        <TextBlock Text="X, pixels" Margin="0,0,0,4" />
+                                                        <TextBox Text="{Binding PixelX, UpdateSourceTrigger=LostFocus}" MaxLength="5"
+                                                                 AutomationProperties.Name="Center from the left edge in pixels" />
+                                                    </StackPanel>
+                                                    <StackPanel Margin="3,0">
+                                                        <TextBlock Text="Y, pixels" Margin="0,0,0,4" />
+                                                        <TextBox Text="{Binding PixelY, UpdateSourceTrigger=LostFocus}" MaxLength="5"
+                                                                 AutomationProperties.Name="Center from the top edge in pixels" />
+                                                    </StackPanel>
+                                                    <StackPanel Margin="3,0">
+                                                        <TextBlock Text="Height, pixels" Margin="0,0,0,4" />
+                                                        <TextBox Text="{Binding PixelHeight, UpdateSourceTrigger=LostFocus}" MaxLength="5"
+                                                                 AutomationProperties.Name="Height in pixels" />
+                                                    </StackPanel>
+                                                </UniformGrid>
+                                                <c:ParamSlider Label="Across" Value="{Binding X}" />
+                                                <c:ParamSlider Label="Down" Value="{Binding Y}" />
+                                                <c:ParamSlider Label="Size" Value="{Binding Size}" Minimum="0.01" Maximum="0.6" />
+                                                <c:ParamSlider Label="Rotation" Value="{Binding Rotation}" Minimum="-180" Maximum="360" Format="0°" />
+                                                <CheckBox Content="Mirror" IsChecked="{Binding Flip}" />
+                                                <CheckBox Content="Remove white background" IsChecked="{Binding RemoveBackground}" />
+                                                <CheckBox Content="Keep on one part of the ship" IsChecked="{Binding Clip}"
+                                                          ToolTip="With a ship model loaded, cuts the stamp off at the border of the part under its center. On a known ship without a model, at the border of the outlined area. Otherwise the stamp is drawn whole." />
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+
+                        <!-- 4 Build -->
+                        <StackPanel Visibility="{Binding Step, Converter={StaticResource IsEqual}, ConverterParameter=Build}">
+                            <TextBlock Style="{StaticResource StudioHeading}" Text="Where each texture goes" />
+                            <TextBlock Style="{StaticResource WosCaption}" Margin="0,0,0,8"
+                                       Text="The path of the replaced texture inside res_mods, starting at content/. It is filled in from the folder of an unpacked game file, or guessed from the file name. Check it against the game's folder layout." />
+                            <ItemsControl ItemsSource="{Binding SheetItems}" Focusable="False">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Style="{StaticResource StudioEntry}">
+                                            <StackPanel>
+                                                <TextBlock Style="{StaticResource WosBodyStrong}" Text="{Binding Title}" TextTrimming="CharacterEllipsis" Margin="0,0,0,6" />
+                                                <TextBox Text="{Binding TargetPath, UpdateSourceTrigger=PropertyChanged}"
+                                                         AutomationProperties.Name="Texture path inside res_mods" />
+                                                <TextBlock Style="{StaticResource WosCaption}" Text="{Binding Note}" Margin="0,6,0,0" />
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <CheckBox IsChecked="{Binding InstallMipSet}" Margin="0,0,0,12"
+                                      Visibility="{Binding HasOriginalFiles, Converter={StaticResource BoolToVis}, ConverterParameter=invert}">
+                                <TextBlock Text="Write streaming files (.dd0, .dd1, .dd2) when a texture has no game files next to it" TextWrapping="Wrap" />
+                            </CheckBox>
+
+                            <TextBlock Style="{StaticResource StudioHeading}" Text="Build" />
+                            <TextBlock Style="{StaticResource WosCaption}" Text="{Binding Main.Game.StatusLine}" Margin="0,0,0,8" />
+                            <Button Command="{Binding InstallCommand}" Style="{DynamicResource AccentButtonStyle}" HorizontalAlignment="Stretch">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Style="{StaticResource WosIcon}" Text="&#xE896;" Margin="0,0,8,0" />
+                                    <TextBlock Text="Install to game" />
+                                </StackPanel>
+                            </Button>
+                            <UniformGrid Rows="1" Columns="2" Margin="-3,8,-3,0">
+                                <Button Content="Save as ZIP" Command="{Binding SaveZipCommand}" HorizontalAlignment="Stretch" Margin="3,0" />
+                                <Button Content="Save to folder" Command="{Binding SaveFolderCommand}" HorizontalAlignment="Stretch" Margin="3,0" />
+                            </UniformGrid>
+                            <TextBlock Style="{StaticResource WosCaption}" Margin="0,8,0,0"
+                                       Text="Install writes the files into the res_mods folder of the game build that was found, and keeps a copy of any file it replaces. The ZIP and the folder hold a res_mods folder: copy it into the game's build folder (bin\&lt;build number&gt;\) and merge when asked. Repeat after every game update." />
+
+                            <StackPanel Visibility="{Binding HasBuildFiles, Converter={StaticResource BoolToVis}}" Margin="0,16,0,0">
+                                <TextBlock Style="{StaticResource StudioHeading}" Text="Files of the last build" />
+                                <ItemsControl ItemsSource="{Binding BuildFiles}" Focusable="False">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Margin="0,0,0,6">
+                                                <TextBlock Text="{Binding Path}" TextWrapping="Wrap" FontSize="12" />
+                                                <TextBlock Style="{StaticResource WosCaption}" Text="{Binding Detail}" />
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                            <StackPanel Visibility="{Binding HasBuildLog, Converter={StaticResource BoolToVis}}" Margin="0,10,0,0">
+                                <TextBlock Style="{StaticResource StudioHeading}" Text="Build log" />
+                                <TextBox Text="{Binding BuildLog, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" FontFamily="Consolas"
+                                         FontSize="12" MaxHeight="220" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Build log" />
+                            </StackPanel>
+
+                            <Expander Header="Export one image" Margin="0,16,0,0">
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource WosCaption}" Margin="0,0,0,8"
+                                               Text="Writes the texture being edited as a single file, for an image editor or another tool. The game needs the files of a build instead." />
+                                    <TextBlock Text="Format" Margin="0,0,0,4" />
+                                    <ComboBox ItemsSource="{Binding Formats}" DisplayMemberPath="Name" SelectedValuePath="Value"
+                                              SelectedValue="{Binding ExportFormat}" HorizontalAlignment="Stretch" />
+                                    <StackPanel Visibility="{Binding HasBaseTexture, Converter={StaticResource BoolToVis}, ConverterParameter=invert}">
+                                        <TextBlock Text="Width" Margin="0,12,0,4" />
+                                        <ComboBox ItemsSource="{Binding Sizes}" SelectedItem="{Binding ExportSize}" HorizontalAlignment="Stretch" />
+                                        <CheckBox Content="Square canvas instead of the 4:1 hull strip" IsChecked="{Binding ExportSquare}" Margin="0,10,0,0" />
+                                    </StackPanel>
+                                    <TextBlock Style="{StaticResource WosCaption}" Text="{Binding ExportSizeLabel}" Margin="0,10,0,0"
+                                               Visibility="{Binding HasBaseTexture, Converter={StaticResource BoolToVis}}" />
+                                    <CheckBox Content="Include mipmaps" IsChecked="{Binding ExportMipmaps}" Margin="0,6,0,0" />
+                                    <Button Content="Choose location" Command="{Binding ExportCommand}" HorizontalAlignment="Stretch" Margin="0,12,0,0" />
+                                </StackPanel>
+                            </Expander>
+                        </StackPanel>
+                    </Grid>
+                </ScrollViewer>
+            </Grid>
+        </Border>
+
+        <!-- Shown while files are dragged over the window -->
+        <Border x:Name="DropOverlay" Grid.ColumnSpan="2" Visibility="Collapsed" IsHitTestVisible="False" Background="#C0101820"
+                BorderBrush="{DynamicResource AccentFillColorDefaultBrush}" BorderThickness="2" CornerRadius="8" Margin="8">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                <TextBlock Style="{StaticResource WosIcon}" Text="&#xE896;" FontSize="34" Foreground="White" />
+                <TextBlock Text="Drop to add to the skin" Foreground="White" FontSize="20" FontWeight="SemiBold" Margin="0,12,0,0" HorizontalAlignment="Center" />
+                <TextBlock Text="Textures, a model, pattern and stamp images, a ZIP, or a folder" Foreground="#CCFFFFFF" Margin="0,6,0,0"
+                           HorizontalAlignment="Center" />
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

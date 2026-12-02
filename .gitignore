@@ -1,0 +1,10 @@
+bin/
+obj/
+publish/
+preview-out/
+smoke/
+.vs/
+.idea/
+*.user
+.DS_Store
+CLAUDE.md

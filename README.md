@@ -1,0 +1,214 @@
+# World of Skins
+
+Windows desktop app that generates camouflage skins for World of Warships, previews them on a 3D hull, and installs them as client-side mods.
+
+![Studio page with the 3D preview](docs/studio.png)
+
+The screenshot is captured by the smoke test on a build machine without a graphics adapter.
+
+## Features
+
+- Eight pattern generators: dazzle, splinter, disruptive, bands, tiger, digital, hex, solid
+- Thirteen built-in palettes and a color picker for each of the four colors
+- Scale, rotation, detail, distortion, edge softness, and seed controls
+- Weathering layers: hull plating, grime, rust, fade
+- Skins of several textures: the hull, the superstructure, and the guns of a ship each keep their own areas, stamps, and path in the game. The generated pattern and the colour grade are shared.
+- Fill by colour area: each area of a source texture takes the generated pattern, a pattern image, a single colour, or stays as it is. Panel lines and weathering of the texture show through a fill.
+- Pattern images: images that repeat over an area, each with a size and a mix toward a colour.
+- Stamps: images such as an emblem or a character, placed with position, size, rotation, and mirror controls, by pixel values, by dragging in the Texture view, or by dragging on the ship in 3D. A white background is cut away. Stamps have names and can be duplicated. With a ship model loaded, a stamp is cut off at the border of the part of the ship under its centre.
+- Texture view with a pixel grid and a numbered outline for each stamp
+- Colour grade of every finished texture: saturation, gamma, contrast
+- Files by drag and drop: textures, a model, pattern images, stamp images, folders, and ZIP archives are sorted by their file names
+- Checks on added files: a coloured test grid in place of a game texture, and textures taken from `res_mods`, are reported
+- Ship profile for the Italian battleship Lepanto: named areas, deck outlines, a cover for the red and white marking stripes, preset stamp placements, and a default colour grade
+- 3D preview at sea with orbit, zoom, pan, and turntable, rendered with Direct3D 11: physically based shading, sun shadows, animated ocean with ship reflections, procedural sky, ambient occlusion, bloom, filmic tone mapping. Every texture of the skin shows on its part of the model.
+- **Show skin** switch above the preview: turn it off to see the ship without the skin
+- Four built-in hulls (destroyer, cruiser, battleship, carrier)
+- Import of ship textures (DDS, PNG, JPEG, BMP, TIFF)
+- Import of a ship model (binary glTF `.glb` or Wavefront OBJ) to preview the skin on the ship's own geometry and UV layout. GLB files keep their base colour, normal, and metallic-roughness textures.
+- Models folder: every `.glb` file in the folder is listed in Studio. The model whose file name fits an added texture is loaded with it.
+- Build to the game's `res_mods` folder, to a ZIP file, or to a folder, with a log and a list of the files written
+- Export of one texture to DDS (BC1, BC3, uncompressed BGRA, with mipmaps) or PNG
+- Detection of the Steam install, the current build folder, and its `res_mods` folder
+- Install and removal of skins, with a backup of any file that is replaced
+- Skin library stored as `.wosskin` JSON files
+- Light, dark, and system themes using the WPF Fluent theme and the Windows accent color
+
+## Download
+
+Download `WorldOfSkins.exe` from the [releases page](https://github.com/natecastill0/Custom-WOWS-Skins/releases). The executable is self-contained and not signed; Windows SmartScreen shows a warning on first start.
+
+## Requirements
+
+- Windows 10 version 1809 or later. The Mica backdrop requires Windows 11.
+- A graphics adapter with Direct3D 11 support for the 3D preview. Without one, the preview runs on the Windows software rasterizer at reduced resolution.
+- .NET 10 SDK to build. The published executable is self-contained.
+
+## Build
+
+```
+dotnet build
+dotnet test
+```
+
+Run from source on Windows:
+
+```
+dotnet run --project src/WorldOfSkins.App
+```
+
+Publish a single executable:
+
+```
+dotnet publish src/WorldOfSkins.App -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o publish/win-x64
+```
+
+The app project sets `EnableWindowsTargeting`, so the build and publish commands also run on macOS and Linux. The app itself runs only on Windows.
+
+## Usage
+
+Studio has four steps: **Files**, **Look**, **Placement**, and **Build**. **Next** and **Back** below the preview move between them, and the step names above the options open a step directly.
+
+### Generate a pattern
+
+1. Open **Studio** and go to **Look**.
+2. Under **Generated pattern**, pick a pattern and a palette, and adjust the shape and weathering sliders. **Randomize** picks a pattern, palette, and seed.
+3. Go to **Build**. **Export one image** writes a DDS or PNG file.
+
+### Skin a ship
+
+1. Extract the ship's colour textures (`_a`) from the game files with an unpacker: the hull, the deckhouse, and the guns. Keep the `.dd0`, `.dd1`, `.dd2`, and `.dds` files of each texture together in one folder.
+2. **Files**: drop the folder on the window, or select **Add files** or **Add folder**. Files are sorted by their names:
+
+   | File | Use |
+   |---|---|
+   | `_a.dd0`, `_a.dd1`, `_a.dd2`, `_a.dds`, or an image ending in `_a` | Texture of the skin. The largest file of a group is read. |
+   | `_n`, `_mg`, `_ao` textures | Left out. They are not changed by a skin. |
+   | `.glb`, `.obj` | Ship model for the 3D preview |
+   | Image with `pattern` in its name | Pattern image. `hull_pattern.png` goes to the pattern image whose name starts with Hull. |
+   | Other image | Stamp image |
+   | `.zip` | Unpacked into `Documents\World of Skins\Imports`, then sorted as above |
+   | `.wosskin` | Opened as a saved skin |
+
+3. **Look**: pick the texture to edit in the list above the preview. Each colour area of the texture has a fill: **Keep the original**, **Generated pattern**, **Single color**, or one of the pattern images. Sizes and colour mixes of the pattern images are under **Pattern images**. **Color grade** applies to every texture.
+4. **Placement**: select **Add stamp image**. Move a stamp with the sliders or the pixel boxes, or switch the preview to **Texture** and click or drag where it belongs. In 3D, hold Shift and drag on the ship, or turn on **Move the selected stamp by dragging on the ship in 3D**. Clear **Keep on one part of the ship** to let a stamp run over neighbouring parts.
+5. **Build**: check the path of each texture, then select **Install to game**, **Save as ZIP**, or **Save to folder**. The ZIP and the folder hold a `res_mods` folder. Copy it into the game's build folder (`bin\<build number>\`) and merge when asked.
+
+A model is optional. [WoWS Toolkit](https://github.com/landaire/wows-toolkit) exports ships as GLB files with their textures. Each texture of the skin shows on the texture of the model with the same name (`ISB007_Lepanto_1945_a.dds` on `ISB007_Lepanto_1945`); **Show the texture being edited on** in **Files** changes the choice.
+
+### Lepanto
+
+The textures of the Italian battleship Lepanto are recognised by their file names. Their areas have names (hull paint, waterline band, wooden deck, and so on) and start with the fills of the Lepanto Skin Maker on the `main` branch: `hull_pattern`, `deck_pattern`, `super_pattern`, and `gun_pattern` images, a cover for the red and white marking stripes, and three outlined deck areas on the superstructure texture. `character.png` and `character2.png` take the preset stamp placements. **Match colors to the patterns** takes the single colours from the pattern images.
+
+### Models folder
+
+The folder holds ship models as binary glTF (`.glb`) files, in any number. Subfolders are read four levels deep. The default folder is `Documents\World of Skins\Models`.
+
+1. In **Files**, select **Open folder** and copy the `.glb` files into it, or select **Choose folder** to use another folder.
+2. Pick a model from the list under **Models folder**. The list is read again each time it opens.
+
+When textures are added and no model is loaded, the model whose file name fits the texture name is loaded: `Lepanto.glb` fits `ISB007_Lepanto_1945_a.dds`. Letters and digits are compared, and the longest fitting name wins.
+
+### Stamps and ship parts
+
+With an imported model, a stamp is cut off at the border of the part of the ship under its centre, so an emblem on the hull side does not spill onto the deck or the superstructure. The parts come from the model's texture layout: triangles that share a corner or use the same texels form one part.
+
+Without a model, and with the built-in hulls, stamps are drawn whole. The colours of a texture do not show where a part ends: a striped deck is one part in several colours.
+
+### Preview without the skin
+
+Turn off **Show skin** (the eye button above the preview) to see the ship without the skin. A **Skin hidden** label shows in the preview. Turn the switch on again to show the skin.
+
+- The Texture view shows the source texture of the texture being edited, or a plain grey when it has none.
+- With an imported GLB model, the 3D view shows the image stored in the model for every texture.
+- With a built-in hull or an OBJ model, the 3D view shows the same texture as the Texture view.
+
+The switch changes the preview only. **Install to game**, **Save as ZIP**, **Save to folder**, and the export of one image write the skin in either state. A new or opened skin is shown.
+
+### Install location
+
+**Install to game** writes to `<game>\bin\<newest build>\res_mods\<texture path>`. If `res_mods` contains folders named after game versions, the newest one is used.
+
+The client streams a color texture from a group of files and loads the highest resolution available, so every file of the group is replaced:
+
+| File | Content |
+|---|---|
+| `.dd0` | Full size (4096 for hull textures), one level |
+| `.dd1` | Half size, one level |
+| `.dd2` | Quarter size, one level |
+| `.dds` | 512 pixels with a full mip chain |
+
+When a source texture has its group files next to it, each built file copies the 128-byte header of its original and matches its size, format, and mip count. The client crashes on headers written by image converters.
+
+When only some files of the group are next to the texture, for example the `.dd0` file alone, the whole group is still written. A file with an original copies its header; the others get a generated header with the same layout and values. A file that does not fit its extension, such as the `.dd0` file copied to `.dds`, counts as missing.
+
+Without originals, all files are written with generated headers.
+
+The texture path is taken from the folder of the source file when it sits under `content`. Otherwise it is guessed from the file name (`ISB` is an Italian battleship, `IGM` an Italian main gun). Check the guess against the game's folder layout. **Write streaming files** controls whether `.dd0`–`.dd2` are written for a texture without game files next to it. **Build** lists the files of the last build with their sizes, and the log states which headers were copied.
+
+Do not add textures from `res_mods`. Those files may already be modified; the app reports them.
+
+Each game update creates a new build folder. Install skins again after an update. **Game → Installed skins** lists and removes installed files.
+
+## Data locations
+
+| Data | Location |
+| --- | --- |
+| Skin library | `Documents\World of Skins` |
+| Files unpacked from added ZIP archives | `Documents\World of Skins\Imports` |
+| Ship models (`.glb`) | `Documents\World of Skins\Models`, or the folder chosen in Studio |
+| Settings, install records, error log | `%AppData%\WorldOfSkins` |
+
+## Bugs and feature requests
+
+File both as [GitHub issues](https://github.com/natecastill0/Custom-WOWS-Skins/issues/new/choose).
+
+- Bug reports: include the release tag of the download, the steps to reproduce, and the latest entries of `%AppData%\WorldOfSkins\error.log`.
+- Feature requests: describe the problem first, then the proposed change.
+
+Do not attach textures or models unpacked from the game. Name the ship and the texture file instead.
+
+## Project layout
+
+| Path | Contents |
+| --- | --- |
+| `src/WorldOfSkins.Core` | Pattern rendering, DDS and PNG codecs, game detection, mod installer, hull meshes. No Windows dependencies. |
+| `src/WorldOfSkins.App` | WPF app: views, view models, controls |
+| `tests/WorldOfSkins.Core.Tests` | xUnit tests for the core library |
+| `tools/RenderPreview` | Console tool that renders pattern sheets, hull previews, and the app icon |
+
+## Smoke test
+
+`WorldOfSkins.exe --smoke-test <folder>` opens each page and walks through the Studio steps with generated files: two textures of a made-up ship in an unpacked folder, a model of two boxes, a pattern image, and a stamp image. It builds the skin to a folder and to a ZIP file, compares the files with the originals by name and size, hides and shows the skin on a built-in hull and on the model, opens the skin again from its saved form, saves screenshots to the folder, writes `result.txt`, and exits with code 0 on success. The GitHub Actions workflow runs it on a Windows runner.
+
+## Releases
+
+Pushing a tag named `v<version>` runs the workflow, then publishes the built executable and its SHA-256 checksum as a GitHub release. Tags that contain a hyphen, such as `v0.1.0-preview.1`, are published as pre-releases. The release text is read from `docs/releases/<tag>.md` when that file exists.
+
+## Limitations
+
+- BC7 textures cannot be imported. Convert them to PNG or DXT5 first.
+- The built-in hulls are generic shapes. They do not match the UV layout of game textures; import the ship's model for that.
+- The preview does not use the game's engine. Lighting, water, and sky are separate implementations and differ from the client.
+- Ship reflections, ambient occlusion, and bloom were checked on the Windows software rasterizer with the built-in hulls. They have not been run on a graphics adapter yet.
+- GLB import was checked with one WoWS Toolkit export (a battleship: 355,069 triangles, 83 materials) through the loader and the development rasterizer in `tools/RenderPreview`. The Direct3D preview has been run with the built-in hulls and with a generated model of two boxes with two textures, not with a ship export. Normal maps are read with the glTF convention (+Y up).
+- Colour areas are found by colour alone. Parts of a texture that share the colour of the hull paint are painted with it. The detection was checked with the hull and deckhouse textures of one ship.
+- Stamps are drawn in texture space. Parts of a model that use the same texels, such as mirrored port and starboard sides, all show a stamp placed on one of them.
+- The parts of a model were checked with the hull and deckhouse textures of one ship export (340 and 776 parts). Without a model, stamps are not cut off at part borders.
+- The models folder lists `.glb` files only, at most 2,000. A model is matched to a texture by file name alone.
+- The colour grade applies to every texture of the skin as a whole, including areas that keep the original and the gun textures.
+- The ship profile covers one ship. Areas of other ships are found by colour and have no names, outlines, or preset placements.
+- Drag and drop, and dragging a stamp on the ship in 3D, are not part of the smoke test. The smoke test calls the code behind them with file paths and texture positions.
+- A stamp dragged on the ship follows the texture position under the pointer. Where two parts of the model use the same texels, the stamp shows on both.
+- Patterns are generated in texture space. On a ship model they break at the borders of the texture's UV islands.
+- The scale of game model exports is estimated at 13.5 metres per unit.
+- Embedded model textures are reduced to 2048 pixels on the longer side.
+- Game models are not read from the game files.
+- The file layout was checked against the colour, ambient occlusion, and metal-gloss textures of one ship and its guns. Generated headers equal the headers of that ship's eight colour texture files byte for byte; other ships were not compared. Normal maps use BC7 and cannot be read or written.
+- Installed files have not been loaded in the game client yet.
+
+## License
+
+CC BY-NC-SA 4.0. See [LICENSE](LICENSE).
+
+Not affiliated with or endorsed by Wargaming. World of Warships is a trademark of Wargaming.net.
