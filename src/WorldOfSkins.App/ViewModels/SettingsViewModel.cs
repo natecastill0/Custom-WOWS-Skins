@@ -24,8 +24,22 @@ public sealed class SettingsViewModel : ObservableObject
     public string LibraryFolder => AppPaths.LibraryFolder;
     public string DataFolder => AppPaths.DataFolder;
 
-    public string Version =>
-        "Version " + (Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.1.0");
+    public string Version => "Version " + ReadVersion(Assembly.GetExecutingAssembly());
+
+    /// <summary>
+    /// Returns the version the build was given, with its pre-release label (<c>0.1.0-preview.5</c>).
+    /// The build appends <c>+&lt;commit&gt;</c> to it, which is left out.
+    /// </summary>
+    internal static string ReadVersion(Assembly assembly)
+    {
+        string? full = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        if (!string.IsNullOrWhiteSpace(full))
+        {
+            int metadata = full.IndexOf('+');
+            return metadata < 0 ? full : full[..metadata];
+        }
+        return assembly.GetName().Version?.ToString(3) ?? "0.1.0";
+    }
 
     public string Theme
     {

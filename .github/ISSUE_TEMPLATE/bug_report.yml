@@ -13,7 +13,7 @@ body:
     id: version
     attributes:
       label: World of Skins version
-      description: The release tag of the download. **Settings → About** shows the version without the preview number.
+      description: Shown in **Settings → About**. Builds up to 0.1.0-preview.5 show `0.1.0` there; for those, give the release tag of the download.
       placeholder: v0.1.0-preview.5
     validations:
       required: true
