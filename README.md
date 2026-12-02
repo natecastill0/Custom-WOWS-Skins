@@ -25,7 +25,7 @@ The screenshot is captured by the smoke test on a build machine without a graphi
 - **Show skin** switch above the preview: turn it off to see the ship without the skin
 - Four built-in hulls (destroyer, cruiser, battleship, carrier)
 - Import of ship textures (DDS, PNG, JPEG, BMP, TIFF)
-- Import of a ship model (binary glTF `.glb` or Wavefront OBJ) to preview the skin on the ship's own geometry and UV layout. GLB files keep their base colour, normal, and metallic-roughness textures.
+- Import of a ship model (binary glTF `.glb` or Wavefront OBJ) to preview the skin on the ship's own geometry and UV layout. GLB files keep their base colour, normal, and metallic-roughness textures. The armour model of a ship export is left out.
 - Models folder: every `.glb` file in the folder is listed in Studio. The model whose file name fits an added texture is loaded with it.
 - Build to the game's `res_mods` folder, to a ZIP file, or to a folder, with a log and a list of the files written
 - Export of one texture to DDS (BC1, BC3, uncompressed BGRA, with mipmaps) or PNG
@@ -179,7 +179,7 @@ Do not attach textures or models unpacked from the game. Name the ship and the t
 
 ## Smoke test
 
-`WorldOfSkins.exe --smoke-test <folder>` opens each page and walks through the Studio steps with generated files: two textures of a made-up ship in an unpacked folder, a model of two boxes, a pattern image, and a stamp image. It builds the skin to a folder and to a ZIP file, compares the files with the originals by name and size, hides and shows the skin on a built-in hull and on the model, opens the skin again from its saved form, saves screenshots to the folder, writes `result.txt`, and exits with code 0 on success. The GitHub Actions workflow runs it on a Windows runner.
+`WorldOfSkins.exe --smoke-test <folder>` opens each page and walks through the Studio steps with generated files: two textures of a made-up ship in an unpacked folder, a model of two boxes with an armour box around the hull, a pattern image, and a stamp image. It builds the skin to a folder and to a ZIP file, compares the files with the originals by name and size, hides and shows the skin on a built-in hull and on the model, opens the skin again from its saved form, saves screenshots to the folder, writes `result.txt`, and exits with code 0 on success. The GitHub Actions workflow runs it on a Windows runner.
 
 ## Releases
 
@@ -204,6 +204,7 @@ Pushing a tag named `v<version>` runs the workflow, then publishes the built exe
 - The scale of game model exports is estimated at 13.5 metres per unit.
 - Embedded model textures are reduced to 2048 pixels on the longer side.
 - Game models are not read from the game files.
+- The armour model of a ship export is recognised by its materials: see-through, without a texture, and named `armor_…`. This was checked with one WoWS Toolkit export (12 armour meshes, 6,616 triangles). An armour model with other material names is drawn as an opaque shell over the ship.
 - The file layout was checked against the colour, ambient occlusion, and metal-gloss textures of one ship and its guns. Generated headers equal the headers of that ship's eight colour texture files byte for byte; other ships were not compared. Normal maps use BC7 and cannot be read or written.
 - Installed files have not been loaded in the game client yet.
 

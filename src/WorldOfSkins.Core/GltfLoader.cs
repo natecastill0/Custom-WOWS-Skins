@@ -7,6 +7,7 @@ namespace WorldOfSkins.Core;
 /// <summary>
 /// Reads binary glTF 2.0 files (.glb): triangle meshes with positions, normals, and the first texture
 /// coordinate set, the node hierarchy, and metallic-roughness materials with embedded images.
+/// The armour model of a ship export is left out (see <see cref="IsArmor"/>).
 /// </summary>
 public static class GltfLoader
 {
@@ -19,6 +20,14 @@ public static class GltfLoader
         if (new FileInfo(path).Length > MaxFileBytes) throw new InvalidDataException("The model file is larger than 1 GB.");
         return Parse(File.ReadAllBytes(path), decodeImage);
     }
+
+    /// <summary>
+    /// True for the materials of the armour model that ship exports carry next to the visible ship: see-through
+    /// shells without a texture, named <c>armor_…</c>. They lie on the hull, the decks, and the superstructure,
+    /// and would cover the skin in a preview.
+    /// </summary>
+    public static bool IsArmor(PartMaterial material) =>
+        material.Blend && material.BaseColorImage is null && material.Name.StartsWith("armor_", StringComparison.OrdinalIgnoreCase);
 
     public static ShipModel Parse(byte[] file, Func<byte[], PixelBuffer?> decodeImage)
     {
@@ -126,6 +135,8 @@ public static class GltfLoader
             {
                 if (Int(primitive, "mode", 4) != 4) continue;
                 if (Get(primitive, "attributes") is not { } attributes || Get(attributes, "POSITION") is not { } positionAccessor) continue;
+                var material = Material(Int(primitive, "material", -1));
+                if (IsArmor(material)) continue;
 
                 float[] positions = ReadFloats(positionAccessor.GetInt32(), 3);
                 float[]? normals = Get(attributes, "NORMAL") is { } n ? ReadFloats(n.GetInt32(), 3) : null;
@@ -134,7 +145,7 @@ public static class GltfLoader
                 if (normals is not null && normals.Length != positions.Length) normals = null;
                 if (uvs is not null && uvs.Length != count * 2) uvs = null;
 
-                var part = new MeshPart(SurfaceKind.Textured) { Material = Material(Int(primitive, "material", -1)) };
+                var part = new MeshPart(SurfaceKind.Textured) { Material = material };
                 for (int i = 0; i < count; i++)
                 {
                     var p = Vector3.Transform(new Vector3(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]), world);

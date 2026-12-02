@@ -689,6 +689,32 @@ public class GltfLoaderTests
     }
 
     [Fact]
+    public void Parse_LeavesOutTheArmourModel()
+    {
+        // The same triangle a second time, with a see-through material that has no texture.
+        static string WithShell(string name) => TriangleJson
+            .Replace("\"indices\": 3, \"material\": 0 } ]",
+                "\"indices\": 3, \"material\": 0 }, { \"attributes\": { \"POSITION\": 0 }, \"indices\": 3, \"material\": 1 } ]")
+            .Replace("\"roughnessFactor\": 0.5 } } ]",
+                "\"roughnessFactor\": 0.5 } }, { \"name\": \"" + name + "\", \"alphaMode\": \"BLEND\", \"doubleSided\": true } ]");
+
+        // A ship export names the materials of its armour model armor_...
+        var model = GltfLoader.Parse(BuildGlb(WithShell("armor_Armor_Bow"), TriangleBin()), _ => new PixelBuffer(2, 2));
+        var part = Assert.Single(model.Parts);
+        Assert.Equal("Hull", part.Material!.Name);
+        Assert.Equal("Hull", Assert.Single(model.Materials).Name);
+        Assert.Equal(1, model.TriangleCount);
+
+        // Other see-through parts without a texture stay.
+        var glazed = GltfLoader.Parse(BuildGlb(WithShell("Glass"), TriangleBin()), _ => new PixelBuffer(2, 2));
+        Assert.Equal(["Hull", "Glass"], glazed.Parts.Select(p => p.Material!.Name));
+
+        Assert.True(GltfLoader.IsArmor(new PartMaterial { Name = "Armor_Armor_Hull", Blend = true }));
+        Assert.False(GltfLoader.IsArmor(new PartMaterial { Name = "armor_Plate", Blend = true, BaseColorImage = "Plate_a" }));
+        Assert.False(GltfLoader.IsArmor(new PartMaterial { Name = "armor_Plate" }));
+    }
+
+    [Fact]
     public void Parse_RejectsBrokenFiles()
     {
         Assert.Throws<InvalidDataException>(() => GltfLoader.Parse(new byte[32], _ => null));
