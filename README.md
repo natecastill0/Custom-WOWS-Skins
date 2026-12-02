@@ -124,7 +124,7 @@ Pushing a tag named `v<version>` runs the workflow, then publishes the built exe
 - The preview does not use the game's engine. Lighting, water, and sky are separate implementations and differ from the client.
 - Ship reflections, ambient occlusion, and bloom were checked on the Windows software rasterizer with the built-in hulls. They have not been run on a graphics adapter yet.
 - GLB import was checked with one WoWS Toolkit export (a battleship: 355,069 triangles, 83 materials) through the loader and the development rasterizer in `tools/RenderPreview`. The Direct3D preview has only been run with the built-in hulls. Normal maps are read with the glTF convention (+Y up).
-- Colour areas are found by colour alone. Parts of a texture that share the colour of the hull paint are painted with it. The detection was checked with the hull texture of one ship.
+- Colour areas are found by colour alone. Parts of a texture that share the colour of the hull paint are painted with it. The detection was checked with the hull and deckhouse textures of one ship.
 - Patterns are generated in texture space. On a ship model they break at the borders of the texture's UV islands.
 - The scale of game model exports is estimated at 13.5 metres per unit.
 - Embedded model textures are reduced to 2048 pixels on the longer side.

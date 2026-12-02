@@ -79,11 +79,15 @@
                     <Border HorizontalAlignment="Center" VerticalAlignment="Top" Margin="16" Padding="12,8" CornerRadius="4"
                             Background="#E61F2730" BorderBrush="#33FFFFFF" BorderThickness="1" MaxWidth="560"
                             Visibility="{Binding ShowUvHint, Converter={StaticResource BoolToVis}}">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Style="{StaticResource WosIcon}" Text="&#xE946;" Foreground="#FF7CC4FF" Margin="0,0,10,0" />
-                            <TextBlock Foreground="White" TextWrapping="Wrap" MaxWidth="500"
-                                       Text="The built-in hull does not match this texture's layout. Import the ship's model (.obj) to preview it in 3D." />
-                        </StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource WosIcon}" Text="&#xE946;" Foreground="#FF7CC4FF" Margin="0,0,10,0" VerticalAlignment="Top" />
+                            <TextBlock Grid.Column="1" Foreground="White" TextWrapping="Wrap"
+                                       Text="The built-in hull does not match this texture's layout. Import the ship's model (.glb or .obj) to preview it in 3D." />
+                        </Grid>
                     </Border>
                 </Grid>
             </Border>

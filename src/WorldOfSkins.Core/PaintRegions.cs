@@ -20,15 +20,17 @@ public static class PaintRegions
     public static PaintRegion[] Detect(PixelBuffer texture, int count = 8)
     {
         count = Math.Clamp(count, 2, 12);
+        // Single pixels on a grid, not averages: averaging would invent colours along the borders between areas.
         int longest = Math.Max(texture.Width, texture.Height);
-        var small = longest <= SampleSide
-            ? texture
-            : texture.Resize(Math.Max(1, texture.Width * SampleSide / longest), Math.Max(1, texture.Height * SampleSide / longest));
-
-        var pixels = new List<Rgb>(small.Width * small.Height);
-        for (int i = 0; i < small.Data.Length; i += 4)
+        double step = Math.Max(1.0, longest / (double)SampleSide);
+        var pixels = new List<Rgb>(SampleSide * SampleSide);
+        for (double fy = step / 2; fy < texture.Height; fy += step)
         {
-            if (small.Data[i + 3] >= 8) pixels.Add(new Rgb(small.Data[i + 2], small.Data[i + 1], small.Data[i]));
+            for (double fx = step / 2; fx < texture.Width; fx += step)
+            {
+                int i = ((int)fy * texture.Width + (int)fx) * 4;
+                if (texture.Data[i + 3] >= 8) pixels.Add(new Rgb(texture.Data[i + 2], texture.Data[i + 1], texture.Data[i]));
+            }
         }
         if (pixels.Count == 0) return [];
 
