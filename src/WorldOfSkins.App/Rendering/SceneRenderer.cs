@@ -1,0 +1,527 @@
+using System.IO;
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using Vortice.D3DCompiler;
+using Vortice.Direct3D;
+using Vortice.Direct3D11;
+using Vortice.DXGI;
+using Vortice.Mathematics;
+using WorldOfSkins.Core;
+
+namespace WorldOfSkins.App.Rendering;
+
+/// <summary>Camera for one frame. Positions are in metres; the ship is centred on the origin at the waterline.</summary>
+public readonly record struct SceneCamera(Vector3 Position, Vector3 Target, float HorizontalFov);
+
+/// <summary>
+/// Direct3D 11 renderer for the ship preview: physically based ship shading, sun shadows, an animated ocean,
+/// a procedural sky, and filmic tone mapping. Frames are rendered off screen and copied to a caller's buffer.
+/// </summary>
+public sealed unsafe class SceneRenderer : IDisposable
+{
+    private const uint ShadowSize = 2048;
+    private const Format HdrFormat = Format.R16G16B16A16_Float;
+    private const float ReferenceLength = 180f;
+
+    private static readonly Vector3 SunDirection = Vector3.Normalize(new Vector3(-0.30f, 0.62f, 0.72f));
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FrameConstants
+    {
+        public Matrix4x4 ViewProj, InvViewProj, LightViewProj;
+        public Vector4 CameraPos, SunDir, SunColor, Hull;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ObjectConstants
+    {
+        public Matrix4x4 World;
+        public Vector4 BaseColor, Finish;
+    }
+
+    private sealed record ShipPart(ID3D11Buffer Vertices, uint VertexCount, SurfaceKind Kind);
+
+    private readonly ID3D11Device _device;
+    private readonly ID3D11DeviceContext _context;
+    private readonly ID3D11VertexShader _screenVs, _shipVs, _shadowVs, _waterVs;
+    private readonly ID3D11PixelShader _skyPs, _tonePs, _shipPs, _shadowPs, _waterPs;
+    private readonly ID3D11InputLayout _shipLayout, _waterLayout;
+    private readonly ID3D11Buffer _frameBuffer, _objectBuffer, _waterVertices, _waterIndices;
+    private readonly uint _waterIndexCount;
+    private readonly ID3D11SamplerState _wrapSampler, _shadowSampler;
+    private readonly ID3D11RasterizerState _raster, _shadowRaster;
+    private readonly ID3D11DepthStencilState _depthOn, _depthOff;
+    private readonly ID3D11Texture2D _shadowTexture, _waveTexture;
+    private readonly ID3D11DepthStencilView _shadowDsv;
+    private readonly ID3D11ShaderResourceView _shadowSrv, _waveSrv;
+    private readonly uint _samples;
+
+    private readonly List<ShipPart> _parts = [];
+    private Matrix4x4 _world = Matrix4x4.Identity;
+    private Vector2 _hullHalf = new(90, 12);
+    private bool _paintDecks;
+
+    private ID3D11Texture2D? _albedoTexture;
+    private ID3D11ShaderResourceView? _albedoSrv;
+    private int _albedoWidth, _albedoHeight;
+
+    private ID3D11Texture2D? _hdr, _hdrResolved, _depth, _ldr, _staging;
+    private ID3D11RenderTargetView? _hdrRtv, _ldrRtv;
+    private ID3D11DepthStencilView? _depthDsv;
+    private ID3D11ShaderResourceView? _hdrResolvedSrv;
+    private int _width, _height;
+
+    public SceneRenderer()
+    {
+        FeatureLevel[] levels = [FeatureLevel.Level_11_1, FeatureLevel.Level_11_0];
+        var result = D3D11.D3D11CreateDevice(IntPtr.Zero, DriverType.Hardware, DeviceCreationFlags.BgraSupport, levels,
+            out ID3D11Device? device, out ID3D11DeviceContext? context);
+        if (result.Failure || device is null || context is null)
+        {
+            // No usable graphics adapter: fall back to the software rasterizer that ships with Windows.
+            D3D11.D3D11CreateDevice(IntPtr.Zero, DriverType.Warp, DeviceCreationFlags.BgraSupport, levels, out device, out context).CheckError();
+            IsSoftware = true;
+        }
+        _device = device!;
+        _context = context!;
+        _samples = _device.CheckMultisampleQualityLevels(HdrFormat, 4) > 0 ? 4u : 1u;
+
+        string source = ReadShaderSource();
+        byte[] screenVs = Compile(source, "ScreenVertex", "vs_5_0");
+        byte[] shipVs = Compile(source, "ShipVertex", "vs_5_0");
+        byte[] waterVs = Compile(source, "WaterVertex", "vs_5_0");
+        _screenVs = _device.CreateVertexShader(screenVs);
+        _shipVs = _device.CreateVertexShader(shipVs);
+        _shadowVs = _device.CreateVertexShader(Compile(source, "ShadowVertex", "vs_5_0"));
+        _waterVs = _device.CreateVertexShader(waterVs);
+        _skyPs = _device.CreatePixelShader(Compile(source, "SkyPixel", "ps_5_0"));
+        _tonePs = _device.CreatePixelShader(Compile(source, "TonePixel", "ps_5_0"));
+        _shipPs = _device.CreatePixelShader(Compile(source, "ShipPixel", "ps_5_0"));
+        _shadowPs = _device.CreatePixelShader(Compile(source, "ShadowPixel", "ps_5_0"));
+        _waterPs = _device.CreatePixelShader(Compile(source, "WaterPixel", "ps_5_0"));
+
+        _shipLayout = _device.CreateInputLayout(
+        [
+            new InputElementDescription("POSITION", 0, Format.R32G32B32_Float, 0, 0),
+            new InputElementDescription("NORMAL", 0, Format.R32G32B32_Float, 12, 0),
+            new InputElementDescription("TEXCOORD", 0, Format.R32G32_Float, 24, 0),
+        ], shipVs);
+        _waterLayout = _device.CreateInputLayout([new InputElementDescription("POSITION", 0, Format.R32G32B32_Float, 0, 0)], waterVs);
+
+        _frameBuffer = _device.CreateBuffer((uint)Unsafe.SizeOf<FrameConstants>(), BindFlags.ConstantBuffer);
+        _objectBuffer = _device.CreateBuffer((uint)Unsafe.SizeOf<ObjectConstants>(), BindFlags.ConstantBuffer);
+
+        _wrapSampler = _device.CreateSamplerState(new SamplerDescription(Filter.Anisotropic, TextureAddressMode.Wrap, 0f, 8));
+        _shadowSampler = _device.CreateSamplerState(new SamplerDescription(Filter.ComparisonMinMagLinearMipPoint,
+            TextureAddressMode.Clamp, 0f, 1, ComparisonFunction.LessEqual));
+
+        var raster = RasterizerDescription.CullNone;
+        raster.MultisampleEnable = true;
+        _raster = _device.CreateRasterizerState(raster);
+        var shadowRaster = RasterizerDescription.CullNone;
+        shadowRaster.SlopeScaledDepthBias = 2.5f;
+        _shadowRaster = _device.CreateRasterizerState(shadowRaster);
+        _depthOn = _device.CreateDepthStencilState(DepthStencilDescription.Default);
+        _depthOff = _device.CreateDepthStencilState(DepthStencilDescription.None);
+
+        var shadowDesc = new Texture2DDescription(Format.R32_Typeless, ShadowSize, ShadowSize, 1, 1,
+            BindFlags.DepthStencil | BindFlags.ShaderResource);
+        _shadowTexture = _device.CreateTexture2D(in shadowDesc);
+        _shadowDsv = _device.CreateDepthStencilView(_shadowTexture,
+            new DepthStencilViewDescription(DepthStencilViewDimension.Texture2D, Format.D32_Float));
+        _shadowSrv = _device.CreateShaderResourceView(_shadowTexture,
+            new ShaderResourceViewDescription(ShaderResourceViewDimension.Texture2D, Format.R32_Float, 0, 1));
+
+        (_waveTexture, _waveSrv) = CreateMippedTexture(Format.R8G8B8A8_UNorm, WaveField.Size, WaveField.Size, WaveField.Build());
+        (_waterVertices, _waterIndices, _waterIndexCount) = BuildOcean();
+        SetTexture([0x80, 0x80, 0x80, 0xFF], 1, 1);
+    }
+
+    /// <summary>True when no graphics adapter was available and frames are rasterized on the CPU.</summary>
+    public bool IsSoftware { get; }
+
+    /// <summary>Length of the ship in the scene, in metres.</summary>
+    public float ShipLength { get; private set; } = ReferenceLength;
+
+    /// <summary>Height of the ship above the waterline, in metres.</summary>
+    public float ShipHeight { get; private set; } = 30;
+
+    public Rgb DeckColor { get; set; } = new(0x7A, 0x62, 0x48);
+
+    private static string ReadShaderSource()
+    {
+        var assembly = typeof(SceneRenderer).Assembly;
+        string name = assembly.GetManifestResourceNames().Single(n => n.EndsWith("Scene.hlsl", StringComparison.Ordinal));
+        using var reader = new StreamReader(assembly.GetManifestResourceStream(name)!);
+        return reader.ReadToEnd();
+    }
+
+    private static byte[] Compile(string source, string entry, string profile)
+    {
+        var result = Compiler.Compile(source, entry, "Scene.hlsl", profile, out Blob? code, out Blob? errors);
+        try
+        {
+            if (result.Failure || code is null)
+                throw new InvalidOperationException($"Shader {entry} failed to compile: {errors?.AsString() ?? result.Description}");
+            return code.AsBytes();
+        }
+        finally
+        {
+            code?.Dispose();
+            errors?.Dispose();
+        }
+    }
+
+    private (ID3D11Texture2D, ID3D11ShaderResourceView) CreateMippedTexture(Format format, int width, int height, byte[] pixels)
+    {
+        var desc = new Texture2DDescription(format, (uint)width, (uint)height, 1, 0,
+            BindFlags.ShaderResource | BindFlags.RenderTarget, miscFlags: ResourceOptionFlags.GenerateMips);
+        var texture = _device.CreateTexture2D(in desc);
+        var view = _device.CreateShaderResourceView(texture);
+        _context.UpdateSubresource(pixels, texture, 0, (uint)(width * 4));
+        _context.GenerateMips(view);
+        return (texture, view);
+    }
+
+    /// <summary>Replaces the ship's colour texture. Pixels are BGRA, 8 bits per channel, sRGB.</summary>
+    public void SetTexture(byte[] bgra, int width, int height)
+    {
+        if (_albedoTexture is null || width != _albedoWidth || height != _albedoHeight)
+        {
+            _albedoSrv?.Dispose();
+            _albedoTexture?.Dispose();
+            (_albedoTexture, _albedoSrv) = CreateMippedTexture(Format.B8G8R8A8_UNorm_SRgb, width, height, bgra);
+            _albedoWidth = width;
+            _albedoHeight = height;
+            return;
+        }
+        _context.UpdateSubresource(bgra, _albedoTexture, 0, (uint)(width * 4));
+        _context.GenerateMips(_albedoSrv!);
+    }
+
+    /// <summary>Uploads the ship geometry and places it in the scene, scaled to metres and floating at its waterline.</summary>
+    public void SetModel(ShipModel? model, bool paintDecks)
+    {
+        foreach (var part in _parts) part.Vertices.Dispose();
+        _parts.Clear();
+        _paintDecks = paintDecks;
+        if (model is null) return;
+
+        foreach (var part in model.Parts)
+        {
+            if (part.Indices.Count == 0) continue;
+            float[] vertices = MeshBaker.Bake(part);
+            _parts.Add(new ShipPart(_device.CreateBuffer(vertices, BindFlags.VertexBuffer), (uint)(vertices.Length / MeshBaker.Stride), part.Kind));
+        }
+
+        float sizeX = model.Max.X - model.Min.X, sizeY = model.Max.Y - model.Min.Y, sizeZ = model.Max.Z - model.Min.Z;
+        float longest = Math.Max(1e-4f, Math.Max(sizeX, sizeZ));
+        // Game models are authored in metres. Anything else is scaled to a typical cruiser length.
+        float scale = model.HasAuthoredUvs && longest is >= 50 and <= 400 ? 1f : ReferenceLength / longest;
+        // The built-in hulls and game models float at y = 0. Other models sit with a fifth of their height submerged.
+        float waterline = model.Min.Y < 0 && model.Max.Y > 0 ? 0f : model.Min.Y + sizeY * 0.2f;
+        _world = Matrix4x4.CreateTranslation(-(model.Min.X + model.Max.X) / 2, -waterline, -(model.Min.Z + model.Max.Z) / 2)
+                 * Matrix4x4.CreateScale(scale);
+        ShipLength = longest * scale;
+        ShipHeight = Math.Max(1f, (model.Max.Y - waterline) * scale);
+        _hullHalf = sizeX >= sizeZ
+            ? new Vector2(sizeX * scale / 2, Math.Max(0.5f, sizeZ * scale / 2))
+            : new Vector2(Math.Max(0.5f, sizeX * scale / 2), sizeZ * scale / 2);
+    }
+
+    public bool PaintDecks { get => _paintDecks; set => _paintDecks = value; }
+
+    private void Resize(int width, int height)
+    {
+        if (width == _width && height == _height && _hdr is not null) return;
+        DisposeTargets();
+        _width = width;
+        _height = height;
+        uint w = (uint)width, h = (uint)height;
+
+        var hdrDesc = new Texture2DDescription(HdrFormat, w, h, 1, 1, BindFlags.RenderTarget, sampleCount: _samples);
+        _hdr = _device.CreateTexture2D(in hdrDesc);
+        _hdrRtv = _device.CreateRenderTargetView(_hdr);
+        var depthDesc = new Texture2DDescription(Format.D32_Float, w, h, 1, 1, BindFlags.DepthStencil, sampleCount: _samples);
+        _depth = _device.CreateTexture2D(in depthDesc);
+        _depthDsv = _device.CreateDepthStencilView(_depth);
+        var resolvedDesc = new Texture2DDescription(HdrFormat, w, h, 1, 1, BindFlags.ShaderResource);
+        _hdrResolved = _device.CreateTexture2D(in resolvedDesc);
+        _hdrResolvedSrv = _device.CreateShaderResourceView(_hdrResolved);
+        var ldrDesc = new Texture2DDescription(Format.B8G8R8A8_UNorm, w, h, 1, 1, BindFlags.RenderTarget);
+        _ldr = _device.CreateTexture2D(in ldrDesc);
+        _ldrRtv = _device.CreateRenderTargetView(_ldr);
+        var stagingDesc = new Texture2DDescription(Format.B8G8R8A8_UNorm, w, h, 1, 1, BindFlags.None, ResourceUsage.Staging, CpuAccessFlags.Read);
+        _staging = _device.CreateTexture2D(in stagingDesc);
+    }
+
+    /// <summary>
+    /// Renders one frame and copies it, as BGRA rows, to <paramref name="destination"/>.
+    /// </summary>
+    public void Render(SceneCamera camera, float time, int width, int height, IntPtr destination, int destinationStride)
+    {
+        Resize(width, height);
+        float aspect = width / (float)height;
+        float fovY = Math.Clamp(2f * MathF.Atan(MathF.Tan(camera.HorizontalFov / 2) / aspect), 0.05f, 1.6f);
+        float distance = Vector3.Distance(camera.Position, camera.Target);
+        var view = Matrix4x4.CreateLookAt(camera.Position, camera.Target, Vector3.UnitY);
+        var projection = Matrix4x4.CreatePerspectiveFieldOfView(fovY, aspect, Math.Max(0.5f, distance * 0.02f), 40000f);
+        var viewProj = view * projection;
+        Matrix4x4.Invert(viewProj, out var invViewProj);
+
+        float radius = Math.Max(ShipLength * 0.62f, ShipHeight * 1.2f);
+        var lightTarget = new Vector3(0, ShipHeight * 0.3f, 0);
+        var lightView = Matrix4x4.CreateLookAt(lightTarget + SunDirection * (radius + 10), lightTarget, Vector3.UnitY);
+        var lightViewProj = lightView * Matrix4x4.CreateOrthographic(radius * 2, radius * 2, 1f, radius * 2 + 20);
+
+        var frame = new FrameConstants
+        {
+            ViewProj = viewProj,
+            InvViewProj = invViewProj,
+            LightViewProj = lightViewProj,
+            CameraPos = new Vector4(camera.Position, time),
+            SunDir = new Vector4(SunDirection, 0.72f),
+            SunColor = new Vector4(3.4f, 3.2f, 2.9f, 0),
+            Hull = new Vector4(_hullHalf.X, _hullHalf.Y, 1f / ShadowSize, 0),
+        };
+        _context.UpdateSubresource(in frame, _frameBuffer);
+
+        _context.VSSetConstantBuffer(0, _frameBuffer);
+        _context.PSSetConstantBuffer(0, _frameBuffer);
+        _context.VSSetConstantBuffer(1, _objectBuffer);
+        _context.PSSetConstantBuffer(1, _objectBuffer);
+        _context.PSSetSampler(0, _wrapSampler);
+        _context.PSSetSampler(1, _shadowSampler);
+        _context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
+
+        // Shadow depth from the sun.
+        _context.PSUnsetShaderResource(1);
+        _context.OMSetRenderTargets(0, [], _shadowDsv);
+        _context.ClearDepthStencilView(_shadowDsv, DepthStencilClearFlags.Depth, 1f, 0);
+        _context.RSSetViewport(new Viewport(ShadowSize, ShadowSize));
+        _context.RSSetState(_shadowRaster);
+        _context.OMSetDepthStencilState(_depthOn);
+        _context.IASetInputLayout(_shipLayout);
+        _context.VSSetShader(_shadowVs);
+        _context.PSSetShader(_shadowPs);
+        var shadowObject = new ObjectConstants { World = _world };
+        _context.UpdateSubresource(in shadowObject, _objectBuffer);
+        foreach (var part in _parts)
+        {
+            _context.IASetVertexBuffer(0, part.Vertices, MeshBaker.Stride * sizeof(float));
+            _context.Draw(part.VertexCount, 0);
+        }
+
+        // Scene in linear high dynamic range.
+        _context.OMSetRenderTargets(_hdrRtv!, _depthDsv);
+        _context.ClearDepthStencilView(_depthDsv!, DepthStencilClearFlags.Depth, 1f, 0);
+        _context.RSSetViewport(new Viewport(width, height));
+        _context.RSSetState(_raster);
+        _context.PSSetShaderResource(0, _albedoSrv!);
+        _context.PSSetShaderResource(1, _shadowSrv);
+        _context.PSSetShaderResource(2, _waveSrv);
+
+        _context.OMSetDepthStencilState(_depthOff);
+        _context.IASetInputLayout(null!);
+        _context.VSSetShader(_screenVs);
+        _context.PSSetShader(_skyPs);
+        _context.Draw(3, 0);
+
+        _context.OMSetDepthStencilState(_depthOn);
+        _context.IASetInputLayout(_shipLayout);
+        _context.VSSetShader(_shipVs);
+        _context.PSSetShader(_shipPs);
+        foreach (var part in _parts)
+        {
+            var constants = Material(part.Kind);
+            constants.World = _world;
+            _context.UpdateSubresource(in constants, _objectBuffer);
+            _context.IASetVertexBuffer(0, part.Vertices, MeshBaker.Stride * sizeof(float));
+            _context.Draw(part.VertexCount, 0);
+        }
+
+        _context.IASetInputLayout(_waterLayout);
+        _context.IASetVertexBuffer(0, _waterVertices, 3 * sizeof(float));
+        _context.IASetIndexBuffer(_waterIndices, Format.R32_UInt, 0);
+        _context.VSSetShader(_waterVs);
+        _context.PSSetShader(_waterPs);
+        _context.DrawIndexed(_waterIndexCount, 0, 0);
+
+        // Resolve, tone map, read back.
+        if (_samples > 1) _context.ResolveSubresource(_hdrResolved!, 0, _hdr!, 0, HdrFormat);
+        else _context.CopyResource(_hdrResolved!, _hdr!);
+        _context.OMSetRenderTargets(_ldrRtv!);
+        _context.OMSetDepthStencilState(_depthOff);
+        _context.IASetInputLayout(null!);
+        _context.VSSetShader(_screenVs);
+        _context.PSSetShader(_tonePs);
+        _context.PSSetShaderResource(3, _hdrResolvedSrv!);
+        _context.Draw(3, 0);
+        _context.PSUnsetShaderResource(3);
+
+        _context.CopyResource(_staging!, _ldr!);
+        var mapped = _context.Map(_staging!, 0, MapMode.Read);
+        try
+        {
+            int rowBytes = Math.Min(width * 4, destinationStride);
+            for (int y = 0; y < height; y++)
+            {
+                Buffer.MemoryCopy((byte*)mapped.DataPointer + (long)y * mapped.RowPitch,
+                    (byte*)destination + (long)y * destinationStride, rowBytes, rowBytes);
+            }
+        }
+        finally
+        {
+            _context.Unmap(_staging!, 0);
+        }
+    }
+
+    private ObjectConstants Material(SurfaceKind kind)
+    {
+        static Vector4 Color(byte r, byte g, byte b)
+        {
+            static float Linear(byte c) { float v = c / 255f; return v <= 0.04045f ? v / 12.92f : MathF.Pow((v + 0.055f) / 1.055f, 2.4f); }
+            return new Vector4(Linear(r), Linear(g), Linear(b), 0);
+        }
+
+        var paint = new ObjectConstants { BaseColor = new Vector4(1, 1, 1, 1), Finish = new Vector4(0.52f, 0, 0, 0) };
+        return kind switch
+        {
+            SurfaceKind.Deck when !_paintDecks => new ObjectConstants
+            {
+                BaseColor = Color(DeckColor.R, DeckColor.G, DeckColor.B), Finish = new Vector4(0.82f, 0, 0, 0),
+            },
+            SurfaceKind.Antifoul => new ObjectConstants { BaseColor = Color(0x7C, 0x2B, 0x27), Finish = new Vector4(0.7f, 0, 0, 0) },
+            SurfaceKind.Dark => new ObjectConstants { BaseColor = Color(0x33, 0x38, 0x3D), Finish = new Vector4(0.42f, 0.6f, 0, 0) },
+            _ => paint,
+        };
+    }
+
+    /// <summary>Disc of rings that grow geometrically, so triangles stay near square from the hull to the horizon.</summary>
+    private (ID3D11Buffer, ID3D11Buffer, uint) BuildOcean()
+    {
+        const int rings = 384, segments = 256;
+        const double inner = 4, outer = 30000;
+        var vertices = new Vector3[1 + (rings + 1) * segments];
+        vertices[0] = Vector3.Zero;
+        for (int ring = 0; ring <= rings; ring++)
+        {
+            double radius = inner * Math.Pow(outer / inner, ring / (double)rings);
+            for (int s = 0; s < segments; s++)
+            {
+                double angle = s * 2 * Math.PI / segments;
+                vertices[1 + ring * segments + s] = new Vector3((float)(Math.Cos(angle) * radius), 0, (float)(Math.Sin(angle) * radius));
+            }
+        }
+
+        var indices = new uint[segments * 3 + rings * segments * 6];
+        int o = 0;
+        for (int s = 0; s < segments; s++)
+        {
+            indices[o++] = 0;
+            indices[o++] = (uint)(1 + s);
+            indices[o++] = (uint)(1 + (s + 1) % segments);
+        }
+        for (int ring = 0; ring < rings; ring++)
+        {
+            for (int s = 0; s < segments; s++)
+            {
+                uint a = (uint)(1 + ring * segments + s), b = (uint)(1 + ring * segments + (s + 1) % segments);
+                uint c = a + segments, d = b + segments;
+                indices[o++] = a; indices[o++] = c; indices[o++] = b;
+                indices[o++] = b; indices[o++] = c; indices[o++] = d;
+            }
+        }
+        return (_device.CreateBuffer(vertices, BindFlags.VertexBuffer), _device.CreateBuffer(indices, BindFlags.IndexBuffer), (uint)indices.Length);
+    }
+
+    private void DisposeTargets()
+    {
+        _hdrRtv?.Dispose(); _hdrRtv = null;
+        _ldrRtv?.Dispose(); _ldrRtv = null;
+        _depthDsv?.Dispose(); _depthDsv = null;
+        _hdrResolvedSrv?.Dispose(); _hdrResolvedSrv = null;
+        _hdr?.Dispose(); _hdr = null;
+        _hdrResolved?.Dispose(); _hdrResolved = null;
+        _depth?.Dispose(); _depth = null;
+        _ldr?.Dispose(); _ldr = null;
+        _staging?.Dispose(); _staging = null;
+    }
+
+    public void Dispose()
+    {
+        _context.ClearState();
+        DisposeTargets();
+        foreach (var part in _parts) part.Vertices.Dispose();
+        _parts.Clear();
+        _albedoSrv?.Dispose();
+        _albedoTexture?.Dispose();
+        foreach (IDisposable resource in new IDisposable[]
+                 {
+                     _waveSrv, _waveTexture, _shadowSrv, _shadowDsv, _shadowTexture, _depthOn, _depthOff, _raster, _shadowRaster,
+                     _wrapSampler, _shadowSampler, _waterVertices, _waterIndices, _frameBuffer, _objectBuffer, _shipLayout,
+                     _waterLayout, _screenVs, _shipVs, _shadowVs, _waterVs, _skyPs, _tonePs, _shipPs, _shadowPs, _waterPs,
+                 })
+        {
+            resource.Dispose();
+        }
+        _context.Dispose();
+        _device.Dispose();
+    }
+}
+
+/// <summary>Tiling field of small wave slopes used for the fine detail of the water surface.</summary>
+internal static class WaveField
+{
+    public const int Size = 256;
+
+    /// <summary>Returns RGBA pixels with the slope along x in red and along z in green.</summary>
+    public static byte[] Build()
+    {
+        const int waves = 44;
+        var random = new Random(7);
+        var kx = new int[waves];
+        var ky = new int[waves];
+        var amplitude = new double[waves];
+        var phase = new double[waves];
+        for (int i = 0; i < waves; i++)
+        {
+            // Integer wave numbers keep the field seamless when it repeats.
+            do { kx[i] = random.Next(-14, 15); ky[i] = random.Next(-14, 15); } while (kx[i] * kx[i] + ky[i] * ky[i] < 4);
+            double k = Math.Sqrt(kx[i] * kx[i] + ky[i] * ky[i]);
+            amplitude[i] = Math.Pow(k, -1.6) * (0.6 + random.NextDouble() * 0.8);
+            phase[i] = random.NextDouble() * Math.PI * 2;
+        }
+
+        var sx = new double[Size * Size];
+        var sy = new double[Size * Size];
+        double peak = 1e-9;
+        for (int y = 0; y < Size; y++)
+        {
+            for (int x = 0; x < Size; x++)
+            {
+                double dx = 0, dy = 0;
+                for (int i = 0; i < waves; i++)
+                {
+                    double c = Math.Cos((kx[i] * x + ky[i] * y) * 2 * Math.PI / Size + phase[i]) * amplitude[i];
+                    dx += c * kx[i];
+                    dy += c * ky[i];
+                }
+                sx[y * Size + x] = dx;
+                sy[y * Size + x] = dy;
+                peak = Math.Max(peak, Math.Max(Math.Abs(dx), Math.Abs(dy)));
+            }
+        }
+
+        var pixels = new byte[Size * Size * 4];
+        for (int i = 0; i < Size * Size; i++)
+        {
+            pixels[i * 4] = (byte)Math.Clamp(Math.Round((sx[i] / peak * 0.5 + 0.5) * 255), 0, 255);
+            pixels[i * 4 + 1] = (byte)Math.Clamp(Math.Round((sy[i] / peak * 0.5 + 0.5) * 255), 0, 255);
+            pixels[i * 4 + 2] = 128;
+            pixels[i * 4 + 3] = 255;
+        }
+        return pixels;
+    }
+}

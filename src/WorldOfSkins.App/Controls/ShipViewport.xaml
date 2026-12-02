@@ -4,21 +4,9 @@
              Focusable="True" AutomationProperties.Name="3D ship preview">
     <Grid x:Name="Surface" Background="Transparent" Cursor="SizeAll"
           MouseDown="OnMouseDown" MouseMove="OnMouseMove" MouseUp="OnMouseUp" MouseWheel="OnMouseWheel">
-        <Viewport3D x:Name="Viewport" ClipToBounds="True" IsHitTestVisible="False">
-            <Viewport3D.Camera>
-                <PerspectiveCamera x:Name="Camera" FieldOfView="30" UpDirection="0,1,0" />
-            </Viewport3D.Camera>
-            <ModelVisual3D>
-                <ModelVisual3D.Content>
-                    <Model3DGroup>
-                        <AmbientLight Color="#5A6068" />
-                        <DirectionalLight Color="#FFFFFF" Direction="-0.35,-0.8,-0.5" />
-                        <DirectionalLight Color="#3C444C" Direction="0.5,-0.2,0.8" />
-                    </Model3DGroup>
-                </ModelVisual3D.Content>
-            </ModelVisual3D>
-            <ModelVisual3D x:Name="ShipVisual" />
-            <ModelVisual3D x:Name="WaterVisual" />
-        </Viewport3D>
+        <Image x:Name="Frame" Stretch="Fill" IsHitTestVisible="False" RenderOptions.BitmapScalingMode="Linear" />
+        <TextBlock x:Name="ErrorText" Visibility="Collapsed" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="460"
+                   HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"
+                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
     </Grid>
 </UserControl>

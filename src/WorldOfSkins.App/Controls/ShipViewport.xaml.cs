@@ -1,59 +1,66 @@
+using System.Diagnostics;
+using System.Numerics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Media3D;
-using System.Windows.Threading;
+using System.Windows.Media.Imaging;
+using WorldOfSkins.App.Rendering;
 using WorldOfSkins.Core;
 
 namespace WorldOfSkins.App.Controls;
 
-/// <summary>Orbit-camera 3D preview of a <see cref="ShipModel"/> with a live camo texture.</summary>
+/// <summary>Orbit-camera preview of a <see cref="ShipModel"/> at sea, drawn by <see cref="SceneRenderer"/>.</summary>
 public partial class ShipViewport : UserControl
 {
     public static readonly DependencyProperty ModelProperty =
         DependencyProperty.Register(nameof(Model), typeof(ShipModel), typeof(ShipViewport),
-            new PropertyMetadata(null, (d, _) => ((ShipViewport)d).RebuildModel(resetView: true)));
+            new PropertyMetadata(null, (d, _) => { var v = (ShipViewport)d; v._modelDirty = true; v._resetOnModel = true; }));
 
     public static readonly DependencyProperty TextureProperty =
         DependencyProperty.Register(nameof(Texture), typeof(ImageSource), typeof(ShipViewport),
-            new PropertyMetadata(null, (d, e) => ((ShipViewport)d)._camoBrush.ImageSource = (ImageSource?)e.NewValue));
+            new PropertyMetadata(null, (d, _) => ((ShipViewport)d)._textureDirty = true));
 
     public static readonly DependencyProperty DeckColorProperty =
-        DependencyProperty.Register(nameof(DeckColor), typeof(Rgb), typeof(ShipViewport),
-            new PropertyMetadata(default(Rgb), (d, _) => ((ShipViewport)d).UpdateDeck()));
+        DependencyProperty.Register(nameof(DeckColor), typeof(Rgb), typeof(ShipViewport), new PropertyMetadata(new Rgb(0x7A, 0x62, 0x48)));
 
     public static readonly DependencyProperty PaintDecksProperty =
-        DependencyProperty.Register(nameof(PaintDecks), typeof(bool), typeof(ShipViewport),
-            new PropertyMetadata(false, (d, _) => ((ShipViewport)d).RebuildModel(resetView: false)));
+        DependencyProperty.Register(nameof(PaintDecks), typeof(bool), typeof(ShipViewport), new PropertyMetadata(false));
 
     public static readonly DependencyProperty AutoRotateProperty =
-        DependencyProperty.Register(nameof(AutoRotate), typeof(bool), typeof(ShipViewport),
-            new PropertyMetadata(false, (d, e) => ((ShipViewport)d).SetAutoRotate((bool)e.NewValue)));
+        DependencyProperty.Register(nameof(AutoRotate), typeof(bool), typeof(ShipViewport), new PropertyMetadata(false));
 
-    private readonly ImageBrush _camoBrush = new()
-    {
-        ViewportUnits = BrushMappingMode.Absolute,
-        Viewport = new Rect(0, 0, 1, 1),
-        TileMode = TileMode.Tile,
-        Stretch = Stretch.Fill,
-    };
-    private readonly SolidColorBrush _deckBrush = new(Color.FromRgb(0x7A, 0x62, 0x48));
-    private readonly DispatcherTimer _timer = new(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(16) };
+    private const float HorizontalFov = 32f * MathF.PI / 180f;
+    private const int MaxPixels = 2560;
 
-    private Point3D _target;
-    private double _yaw = 35, _pitch = 16, _distance = 100, _extent = 100;
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private SceneRenderer? _renderer;
+    private Task<SceneRenderer>? _startup;
+    private WriteableBitmap? _bitmap;
+    private bool _failed, _modelDirty = true, _textureDirty = true, _resetOnModel = true, _attached;
+    private double _scale = 1, _nextFrame, _lastFrame, _smoothedCost;
+
+    private Vector3 _target = new(0, 8, 0);
+    private double _yaw = 35, _pitch = 14, _distance = 300, _extent = 180;
     private Point _lastMouse;
 
     public ShipViewport()
     {
         InitializeComponent();
-        RenderOptions.SetBitmapScalingMode(_camoBrush, BitmapScalingMode.HighQuality);
-        RenderOptions.SetCachingHint(_camoBrush, CachingHint.Cache);
-        _timer.Tick += (_, _) => { _yaw = (_yaw + 0.12) % 360; UpdateCamera(); };
-        Unloaded += (_, _) => _timer.Stop();
-        Loaded += (_, _) => { if (AutoRotate) _timer.Start(); };
+        Loaded += (_, _) => Attach();
+        Unloaded += (_, _) => Detach();
+        IsVisibleChanged += (_, _) => _nextFrame = 0;
+        Dispatcher.ShutdownStarted += (_, _) => { Detach(); _renderer?.Dispose(); _renderer = null; };
     }
+
+    /// <summary>Message of the last renderer failure in this process, or null.</summary>
+    public static string? LastError { get; private set; }
+
+    /// <summary>Description of the active renderer and its frame cost, for diagnostics.</summary>
+    public static string? Status { get; private set; }
+
+    /// <summary>Keeps the full resolution on slow renderers. Used for captures.</summary>
+    public static bool FixedQuality { get; set; }
 
     public ShipModel? Model { get => (ShipModel?)GetValue(ModelProperty); set => SetValue(ModelProperty, value); }
     public ImageSource? Texture { get => (ImageSource?)GetValue(TextureProperty); set => SetValue(TextureProperty, value); }
@@ -61,113 +68,145 @@ public partial class ShipViewport : UserControl
     public bool PaintDecks { get => (bool)GetValue(PaintDecksProperty); set => SetValue(PaintDecksProperty, value); }
     public bool AutoRotate { get => (bool)GetValue(AutoRotateProperty); set => SetValue(AutoRotateProperty, value); }
 
-    private void SetAutoRotate(bool on)
+    private void Attach()
     {
-        if (on && IsLoaded) _timer.Start(); else _timer.Stop();
+        if (_attached) return;
+        _attached = true;
+        CompositionTarget.Rendering += OnRendering;
     }
 
-    private void UpdateDeck()
+    private void Detach()
     {
-        var c = DeckColor;
-        _deckBrush.Color = Color.FromRgb(c.R, c.G, c.B);
+        if (!_attached) return;
+        _attached = false;
+        CompositionTarget.Rendering -= OnRendering;
     }
 
-    private static Material Matte(Brush brush, byte shine = 0x28, double power = 28)
+    private void OnRendering(object? sender, EventArgs e)
     {
-        var group = new MaterialGroup();
-        group.Children.Add(new DiffuseMaterial(brush));
-        group.Children.Add(new SpecularMaterial(new SolidColorBrush(Color.FromRgb(shine, shine, shine)), power));
-        return group;
-    }
+        if (_failed || !IsVisible || Surface.ActualWidth < 8 || Surface.ActualHeight < 8) return;
+        double now = _clock.Elapsed.TotalSeconds;
+        if (now < _nextFrame) return;
+        double delta = Math.Min(0.25, now - _lastFrame);
+        _lastFrame = now;
+        if (AutoRotate && !Surface.IsMouseCaptured) _yaw = (_yaw + delta * 7.5) % 360;
 
-    private void RebuildModel(bool resetView)
-    {
-        var model = Model;
-        var group = new Model3DGroup();
-        WaterVisual.Content = null;
-        if (model is null)
+        try
         {
-            ShipVisual.Content = group;
+            RenderFrame((float)now);
+        }
+        catch (Exception ex)
+        {
+            // Graphics drivers fail in many ways. Any failure turns the preview off instead of ending the app.
+            Fail(ex);
             return;
         }
 
-        UpdateDeck();
-        var camo = Matte(_camoBrush);
-        var deck = PaintDecks ? camo : Matte(_deckBrush, 0x14, 16);
-        var antifoul = Matte(new SolidColorBrush(Color.FromRgb(0x7C, 0x2B, 0x27)), 0x18, 20);
-        var dark = Matte(new SolidColorBrush(Color.FromRgb(0x33, 0x38, 0x3D)), 0x40, 40);
+        if (_renderer is null || _bitmap is null) return;
 
-        foreach (var part in model.Parts)
+        // Leave the interface thread at least as much time as a frame took.
+        double cost = _clock.Elapsed.TotalSeconds - now;
+        _smoothedCost = _smoothedCost == 0 ? cost : _smoothedCost * 0.9 + cost * 0.1;
+        _nextFrame = now + Math.Clamp(cost * 2, 1 / 61.0, 0.25);
+        if (!FixedQuality)
         {
-            if (part.Indices.Count == 0) continue;
-            var mesh = new MeshGeometry3D();
-            var positions = new Point3DCollection(part.VertexCount);
-            var uvs = new PointCollection(part.VertexCount);
-            for (int i = 0; i < part.VertexCount; i++)
-            {
-                positions.Add(new Point3D(part.Positions[i * 3], part.Positions[i * 3 + 1], part.Positions[i * 3 + 2]));
-                uvs.Add(new Point(part.Uvs[i * 2], part.Uvs[i * 2 + 1]));
-            }
-            mesh.Positions = positions;
-            mesh.TextureCoordinates = uvs;
-            mesh.TriangleIndices = new Int32Collection(part.Indices);
-            mesh.Freeze();
-            var material = part.Kind switch
-            {
-                SurfaceKind.Deck => deck,
-                SurfaceKind.Antifoul => antifoul,
-                SurfaceKind.Dark => dark,
-                _ => camo,
-            };
-            group.Children.Add(new GeometryModel3D(mesh, material) { BackMaterial = material });
+            if (_smoothedCost > 0.030 && _scale > 0.5) { _scale = Math.Max(0.5, _scale - 0.1); _smoothedCost = 0; }
+            else if (_smoothedCost < 0.008 && _scale < 1) { _scale = Math.Min(1, _scale + 0.1); _smoothedCost = 0; }
         }
-        ShipVisual.Content = group;
+        Status = $"{(_renderer.IsSoftware ? "software" : "hardware")} renderer, {_bitmap.PixelWidth} x {_bitmap.PixelHeight}, {_smoothedCost * 1000:0.0} ms per frame";
+    }
 
-        double sizeX = model.Max.X - model.Min.X, sizeY = model.Max.Y - model.Min.Y, sizeZ = model.Max.Z - model.Min.Z;
-        if (!model.HasAuthoredUvs) WaterVisual.Content = BuildWater(model, sizeX);
-        if (resetView)
+    private void RenderFrame(float time)
+    {
+        if (_renderer is null)
         {
-            _extent = Math.Max(1e-3, Math.Max(sizeX, Math.Max(sizeY, sizeZ)));
-            ResetView();
+            // Device creation and shader compilation take a moment: keep them off the interface thread.
+            _startup ??= Task.Run(() => new SceneRenderer());
+            if (!_startup.IsCompleted) return;
+            _renderer = _startup.GetAwaiter().GetResult();
+        }
+
+        if (_modelDirty)
+        {
+            _modelDirty = false;
+            _renderer.SetModel(Model, PaintDecks);
+            _extent = _renderer.ShipLength;
+            if (_resetOnModel) ResetView();
+            _resetOnModel = false;
+        }
+        if (_textureDirty)
+        {
+            _textureDirty = false;
+            UploadTexture();
+        }
+        _renderer.PaintDecks = PaintDecks;
+        _renderer.DeckColor = DeckColor;
+
+        var dpi = VisualTreeHelper.GetDpi(this);
+        double fit = Math.Min(1, MaxPixels / Math.Max(1, Math.Max(Surface.ActualWidth * dpi.DpiScaleX, Surface.ActualHeight * dpi.DpiScaleY)));
+        int width = Math.Max(16, (int)(Surface.ActualWidth * dpi.DpiScaleX * _scale * fit));
+        int height = Math.Max(16, (int)(Surface.ActualHeight * dpi.DpiScaleY * _scale * fit));
+        if (_bitmap is null || _bitmap.PixelWidth != width || _bitmap.PixelHeight != height)
+        {
+            _bitmap = new WriteableBitmap(width, height, 96, 96, PixelFormats.Bgr32, null);
+            Frame.Source = _bitmap;
+        }
+
+        _bitmap.Lock();
+        try
+        {
+            _renderer.Render(new SceneCamera(CameraPosition(), _target, HorizontalFov), time, width, height,
+                _bitmap.BackBuffer, _bitmap.BackBufferStride);
+            _bitmap.AddDirtyRect(new Int32Rect(0, 0, width, height));
+        }
+        finally
+        {
+            _bitmap.Unlock();
         }
     }
 
-    private static GeometryModel3D BuildWater(ShipModel model, double length)
+    private void UploadTexture()
     {
-        double cx = (model.Min.X + model.Max.X) / 2, r = length * 6;
-        var mesh = new MeshGeometry3D
-        {
-            Positions = [new Point3D(cx - r, 0, -r), new Point3D(cx - r, 0, r), new Point3D(cx + r, 0, r), new Point3D(cx + r, 0, -r)],
-            TriangleIndices = [0, 1, 2, 0, 2, 3],
-        };
-        mesh.Freeze();
-        var brush = new SolidColorBrush(Color.FromArgb(0xB8, 0x1D, 0x45, 0x5E));
-        var material = new MaterialGroup();
-        material.Children.Add(new DiffuseMaterial(brush));
-        material.Children.Add(new SpecularMaterial(new SolidColorBrush(Color.FromRgb(0x50, 0x58, 0x60)), 60));
-        return new GeometryModel3D(mesh, material) { BackMaterial = material };
+        if (Texture is not BitmapSource source || _renderer is null) return;
+        if (source.Format != PixelFormats.Bgra32 && source.Format != PixelFormats.Pbgra32 && source.Format != PixelFormats.Bgr32)
+            source = new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
+        int stride = source.PixelWidth * 4;
+        var pixels = new byte[stride * source.PixelHeight];
+        source.CopyPixels(pixels, stride, 0);
+        _renderer.SetTexture(pixels, source.PixelWidth, source.PixelHeight);
+    }
+
+    private void Fail(Exception ex)
+    {
+        _failed = true;
+        LastError = ex.Message;
+        AppPaths.Log(ex);
+        try { _renderer?.Dispose(); }
+        catch (Exception disposeError) when (disposeError is SharpGen.Runtime.SharpGenException or InvalidOperationException) { }
+        _renderer = null;
+        Frame.Source = null;
+        ErrorText.Text = "The 3D preview could not start on this graphics device. The texture view and all export functions still work.\n\n" + ex.Message;
+        ErrorText.Visibility = Visibility.Visible;
+    }
+
+    private Vector3 CameraPosition()
+    {
+        double yaw = _yaw * Math.PI / 180, pitch = _pitch * Math.PI / 180;
+        var offset = new Vector3((float)(Math.Cos(pitch) * Math.Cos(yaw)), (float)Math.Sin(pitch), (float)(Math.Cos(pitch) * Math.Sin(yaw)));
+        var position = _target + offset * (float)_distance;
+        // Stay above the swell.
+        position.Y = Math.Max(position.Y, 1.5f);
+        return position;
     }
 
     /// <summary>Returns the camera to the default three-quarter view.</summary>
     public void ResetView()
     {
-        var model = Model;
-        if (model is null) return;
-        double midY = model.HasAuthoredUvs ? (model.Min.Y + model.Max.Y) / 2 : model.Max.Y * 0.28;
-        _target = new Point3D((model.Min.X + model.Max.X) / 2, midY, (model.Min.Z + model.Max.Z) / 2);
-        _yaw = 35; _pitch = 16;
-        _distance = _extent * 0.45 / Math.Tan(Camera.FieldOfView * Math.PI / 360);
-        UpdateCamera();
-    }
-
-    private void UpdateCamera()
-    {
-        double yaw = _yaw * Math.PI / 180, pitch = _pitch * Math.PI / 180;
-        var offset = new Vector3D(Math.Cos(pitch) * Math.Cos(yaw), Math.Sin(pitch), Math.Cos(pitch) * Math.Sin(yaw)) * _distance;
-        Camera.Position = _target + offset;
-        Camera.LookDirection = -offset;
-        Camera.NearPlaneDistance = Math.Max(_distance * 0.02, _extent * 0.002);
-        Camera.FarPlaneDistance = _distance + _extent * 30;
+        float height = _renderer?.ShipHeight ?? 30;
+        _target = new Vector3(0, Math.Clamp(height * 0.22f, 2f, 14f), 0);
+        _yaw = 35; _pitch = 14;
+        _distance = _extent * 0.5 / Math.Tan(HorizontalFov / 2);
+        _nextFrame = 0;
     }
 
     private void OnMouseDown(object sender, MouseButtonEventArgs e)
@@ -191,20 +230,21 @@ public partial class ShipViewport : UserControl
         if (e.LeftButton == MouseButtonState.Pressed)
         {
             _yaw = (_yaw + dx * 0.35) % 360;
-            _pitch = Math.Clamp(_pitch + dy * 0.3, Model?.HasAuthoredUvs == true ? -85 : 2, 85);
+            _pitch = Math.Clamp(_pitch + dy * 0.3, 1, 85);
         }
         else if (e.RightButton == MouseButtonState.Pressed || e.MiddleButton == MouseButtonState.Pressed)
         {
-            var look = Camera.LookDirection;
-            look.Normalize();
-            var right = Vector3D.CrossProduct(look, new Vector3D(0, 1, 0));
-            if (right.LengthSquared < 1e-9) return;
-            right.Normalize();
-            var up = Vector3D.CrossProduct(right, look);
-            double scale = _distance * 2 * Math.Tan(Camera.FieldOfView * Math.PI / 360) / Math.Max(1, Surface.ActualWidth);
-            _target += (-right * dx + up * dy) * scale;
+            var look = Vector3.Normalize(_target - CameraPosition());
+            var right = Vector3.Cross(look, Vector3.UnitY);
+            if (right.LengthSquared() < 1e-9f) return;
+            right = Vector3.Normalize(right);
+            var up = Vector3.Cross(right, look);
+            float scale = (float)(_distance * 2 * Math.Tan(HorizontalFov / 2) / Math.Max(1, Surface.ActualWidth));
+            _target += (-right * (float)dx + up * (float)dy) * scale;
+            float reach = (float)_extent * 2;
+            _target = Vector3.Clamp(_target, new Vector3(-reach, 0.5f, -reach), new Vector3(reach, reach, reach));
         }
-        UpdateCamera();
+        _nextFrame = 0;
     }
 
     private void OnMouseUp(object sender, MouseButtonEventArgs e)
@@ -216,7 +256,7 @@ public partial class ShipViewport : UserControl
     private void OnMouseWheel(object sender, MouseWheelEventArgs e)
     {
         _distance = Math.Clamp(_distance * Math.Pow(0.9, e.Delta / 120.0), _extent * 0.08, _extent * 12);
-        UpdateCamera();
+        _nextFrame = 0;
         e.Handled = true;
     }
 }

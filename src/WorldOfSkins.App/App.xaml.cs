@@ -20,6 +20,7 @@ public partial class App : Application
 
         try
         {
+            if (smokeFolder is not null) Controls.ShipViewport.FixedQuality = true;
             var settings = AppSettings.Load();
             SettingsViewModel.ApplyTheme(smokeFolder is null ? settings.Theme : "Dark");
             var main = new MainViewModel(settings);
@@ -68,7 +69,7 @@ public partial class App : Application
         try
         {
             Directory.CreateDirectory(folder);
-            await Task.Delay(3500);
+            await Task.Delay(9000);
             foreach (var page in Enum.GetValues<AppPage>())
             {
                 main.Page = page;
@@ -81,9 +82,21 @@ public partial class App : Application
             Capture(window, Path.Combine(folder, "Studio-texture.png"));
             SettingsViewModel.ApplyTheme("Light");
             main.Studio.Show3D = true;
-            await Task.Delay(1200);
+            await Task.Delay(2500);
             Capture(window, Path.Combine(folder, "Studio-light.png"));
-            WriteSmokeResult(folder, "OK");
+            if (Controls.ShipViewport.LastError is { } error)
+            {
+                WriteSmokeResult(folder, "FAILED\n3D preview: " + error);
+                Shutdown(1);
+                return;
+            }
+            if (Controls.ShipViewport.Status is null)
+            {
+                WriteSmokeResult(folder, "FAILED\n3D preview did not render a frame.");
+                Shutdown(1);
+                return;
+            }
+            WriteSmokeResult(folder, "OK\n" + Controls.ShipViewport.Status);
             Shutdown(0);
         }
         catch (Exception ex)

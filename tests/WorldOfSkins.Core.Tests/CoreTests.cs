@@ -461,3 +461,45 @@ public class GameTextureSetTests : IDisposable
         Assert.Throws<InvalidDataException>(() => Dds.EncodeLike(Noise(64), new byte[64]));
     }
 }
+
+public class MeshBakerTests
+{
+    [Fact]
+    public void Bake_SmoothsShallowAnglesAndKeepsCreases()
+    {
+        // Two quads: the second is tilted 20 degrees against the first, a third wall stands at 90 degrees.
+        var part = new MeshPart(SurfaceKind.Camo);
+        double rise = Math.Tan(20 * Math.PI / 180);
+        int a = part.AddVertex(0, 0, 0, 0, 0), b = part.AddVertex(1, 0, 0, 1, 0), c = part.AddVertex(1, 0, 1, 1, 1), d = part.AddVertex(0, 0, 1, 0, 1);
+        int e = part.AddVertex(2, rise, 0, 0, 0), f = part.AddVertex(2, rise, 1, 0, 0);
+        int g = part.AddVertex(0, 1, 0, 0, 0), h = part.AddVertex(0, 1, 1, 0, 0);
+        part.Indices.AddRange([a, c, b, a, d, c, b, c, f, b, f, e, a, g, h, a, h, d]);
+
+        float[] baked = MeshBaker.Bake(part);
+        Assert.Equal(6 * 3 * MeshBaker.Stride, baked.Length);
+
+        System.Numerics.Vector3 Normal(int vertex) => new(baked[vertex * 8 + 3], baked[vertex * 8 + 4], baked[vertex * 8 + 5]);
+        for (int v = 0; v < 18; v++) Assert.InRange(Normal(v).Length(), 0.999f, 1.001f);
+
+        // Vertex 2 is corner b of the first quad: shared with the tilted quad, so its normal leans toward it.
+        Assert.True(Normal(2).X < -0.05f);
+        Assert.True(Normal(2).Y > 0.9f);
+        // Vertex 0 is corner a: shared with the wall at 90 degrees, so it keeps the flat normal.
+        Assert.Equal(0f, Normal(0).X, 3);
+        Assert.Equal(1f, Normal(0).Y, 3);
+    }
+
+    [Fact]
+    public void Bake_HandlesBuiltInHulls()
+    {
+        foreach (var hull in Enum.GetValues<HullClass>())
+        {
+            foreach (var part in ShipBuilder.Build(hull).Parts)
+            {
+                float[] baked = MeshBaker.Bake(part);
+                Assert.Equal(part.Indices.Count * MeshBaker.Stride, baked.Length);
+                Assert.DoesNotContain(baked, float.IsNaN);
+            }
+        }
+    }
+}
