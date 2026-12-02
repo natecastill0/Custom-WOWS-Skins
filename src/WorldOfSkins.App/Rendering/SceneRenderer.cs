@@ -15,8 +15,9 @@ namespace WorldOfSkins.App.Rendering;
 public readonly record struct SceneCamera(Vector3 Position, Vector3 Target, float HorizontalFov);
 
 /// <summary>
-/// Direct3D 11 renderer for the ship preview: physically based ship shading, sun shadows, an animated ocean,
-/// a procedural sky, and filmic tone mapping. Frames are rendered off screen and copied to a caller's buffer.
+/// Direct3D 11 renderer for the ship preview: physically based ship shading, sun shadows, an animated ocean
+/// that reflects the ship, a procedural sky, ambient occlusion, bloom, and filmic tone mapping.
+/// Frames are rendered off screen and copied to a caller's buffer.
 /// </summary>
 public sealed unsafe class SceneRenderer : IDisposable
 {
@@ -54,14 +55,41 @@ public sealed unsafe class SceneRenderer : IDisposable
         }
     }
 
+    /// <summary>Off-screen colour target that later passes read as a texture.</summary>
+    private sealed class Target : IDisposable
+    {
+        public Target(ID3D11Device device, Format format, int width, int height)
+        {
+            Width = Math.Max(1, width);
+            Height = Math.Max(1, height);
+            var desc = new Texture2DDescription(format, (uint)Width, (uint)Height, 1, 1, BindFlags.RenderTarget | BindFlags.ShaderResource);
+            Texture = device.CreateTexture2D(in desc);
+            View = device.CreateRenderTargetView(Texture);
+            Resource = device.CreateShaderResourceView(Texture);
+        }
+
+        public int Width { get; }
+        public int Height { get; }
+        public ID3D11Texture2D Texture { get; }
+        public ID3D11RenderTargetView View { get; }
+        public ID3D11ShaderResourceView Resource { get; }
+
+        public void Dispose()
+        {
+            Resource.Dispose();
+            View.Dispose();
+            Texture.Dispose();
+        }
+    }
+
     private readonly ID3D11Device _device;
     private readonly ID3D11DeviceContext _context;
-    private readonly ID3D11VertexShader _screenVs, _shipVs, _shadowVs, _waterVs;
-    private readonly ID3D11PixelShader _skyPs, _tonePs, _shipPs, _shadowPs, _waterPs;
+    private readonly ID3D11VertexShader _screenVs, _shipVs, _shadowVs, _waterVs, _reflectVs;
+    private readonly ID3D11PixelShader _skyPs, _tonePs, _shipPs, _shadowPs, _waterPs, _reflectPs, _brightPs, _blurPs, _occlusionPs, _occlusionBlurPs;
     private readonly ID3D11InputLayout _shipLayout, _waterLayout;
     private readonly ID3D11Buffer _frameBuffer, _objectBuffer, _waterVertices, _waterIndices;
     private readonly uint _waterIndexCount;
-    private readonly ID3D11SamplerState _wrapSampler, _shadowSampler;
+    private readonly ID3D11SamplerState _wrapSampler, _shadowSampler, _clampSampler;
     private readonly ID3D11RasterizerState _raster, _shadowRaster;
     private readonly ID3D11DepthStencilState _depthOn, _depthOff, _depthRead;
     private readonly ID3D11BlendState _alphaBlend;
@@ -84,7 +112,10 @@ public sealed unsafe class SceneRenderer : IDisposable
     private ID3D11Texture2D? _hdr, _hdrResolved, _depth, _ldr, _staging;
     private ID3D11RenderTargetView? _hdrRtv, _ldrRtv;
     private ID3D11DepthStencilView? _depthDsv;
-    private ID3D11ShaderResourceView? _hdrResolvedSrv;
+    private ID3D11ShaderResourceView? _hdrResolvedSrv, _depthSrv;
+    private ID3D11Texture2D? _reflectDepth;
+    private ID3D11DepthStencilView? _reflectDsv;
+    private Target? _reflect, _bloomA, _bloomB, _occlusionA, _occlusionB;
     private int _width, _height;
 
     public SceneRenderer()
@@ -115,6 +146,12 @@ public sealed unsafe class SceneRenderer : IDisposable
         _shipPs = _device.CreatePixelShader(Compile(source, "ShipPixel", "ps_5_0"));
         _shadowPs = _device.CreatePixelShader(Compile(source, "ShadowPixel", "ps_5_0"));
         _waterPs = _device.CreatePixelShader(Compile(source, "WaterPixel", "ps_5_0"));
+        _reflectVs = _device.CreateVertexShader(Compile(source, "ReflectVertex", "vs_5_0"));
+        _reflectPs = _device.CreatePixelShader(Compile(source, "ReflectPixel", "ps_5_0"));
+        _brightPs = _device.CreatePixelShader(Compile(source, "BrightPixel", "ps_5_0"));
+        _blurPs = _device.CreatePixelShader(Compile(source, "BlurPixel", "ps_5_0"));
+        _occlusionPs = _device.CreatePixelShader(Compile(source, "OcclusionPixel", "ps_5_0"));
+        _occlusionBlurPs = _device.CreatePixelShader(Compile(source, "OcclusionBlurPixel", "ps_5_0"));
 
         _shipLayout = _device.CreateInputLayout(
         [
@@ -130,6 +167,7 @@ public sealed unsafe class SceneRenderer : IDisposable
         _wrapSampler = _device.CreateSamplerState(new SamplerDescription(Filter.Anisotropic, TextureAddressMode.Wrap, 0f, 8));
         _shadowSampler = _device.CreateSamplerState(new SamplerDescription(Filter.ComparisonMinMagLinearMipPoint,
             TextureAddressMode.Clamp, 0f, 1, ComparisonFunction.LessEqual));
+        _clampSampler = _device.CreateSamplerState(new SamplerDescription(Filter.MinMagMipLinear, TextureAddressMode.Clamp, 0f, 1));
 
         var raster = RasterizerDescription.CullNone;
         raster.MultisampleEnable = true;
@@ -291,9 +329,26 @@ public sealed unsafe class SceneRenderer : IDisposable
         var hdrDesc = new Texture2DDescription(HdrFormat, w, h, 1, 1, BindFlags.RenderTarget, sampleCount: _samples);
         _hdr = _device.CreateTexture2D(in hdrDesc);
         _hdrRtv = _device.CreateRenderTargetView(_hdr);
-        var depthDesc = new Texture2DDescription(Format.D32_Float, w, h, 1, 1, BindFlags.DepthStencil, sampleCount: _samples);
+        // The occlusion pass reads the multisampled depth buffer. Without multisampling it is skipped.
+        bool multisampled = _samples > 1;
+        var depthDesc = new Texture2DDescription(Format.R32_Typeless, w, h, 1, 1,
+            multisampled ? BindFlags.DepthStencil | BindFlags.ShaderResource : BindFlags.DepthStencil, sampleCount: _samples);
         _depth = _device.CreateTexture2D(in depthDesc);
-        _depthDsv = _device.CreateDepthStencilView(_depth);
+        _depthDsv = _device.CreateDepthStencilView(_depth, new DepthStencilViewDescription(
+            multisampled ? DepthStencilViewDimension.Texture2DMultisampled : DepthStencilViewDimension.Texture2D, Format.D32_Float));
+        _depthSrv = multisampled
+            ? _device.CreateShaderResourceView(_depth,
+                new ShaderResourceViewDescription(ShaderResourceViewDimension.Texture2DMultisampled, Format.R32_Float))
+            : null;
+
+        _reflect = new Target(_device, HdrFormat, width / 2, height / 2);
+        var reflectDepthDesc = new Texture2DDescription(Format.D32_Float, (uint)_reflect.Width, (uint)_reflect.Height, 1, 1, BindFlags.DepthStencil);
+        _reflectDepth = _device.CreateTexture2D(in reflectDepthDesc);
+        _reflectDsv = _device.CreateDepthStencilView(_reflectDepth);
+        _bloomA = new Target(_device, HdrFormat, width / 4, height / 4);
+        _bloomB = new Target(_device, HdrFormat, width / 4, height / 4);
+        _occlusionA = new Target(_device, Format.R16G16_Float, width, height);
+        _occlusionB = new Target(_device, Format.R16G16_Float, width, height);
         var resolvedDesc = new Texture2DDescription(HdrFormat, w, h, 1, 1, BindFlags.ShaderResource);
         _hdrResolved = _device.CreateTexture2D(in resolvedDesc);
         _hdrResolvedSrv = _device.CreateShaderResourceView(_hdrResolved);
@@ -341,10 +396,12 @@ public sealed unsafe class SceneRenderer : IDisposable
         _context.PSSetConstantBuffer(1, _objectBuffer);
         _context.PSSetSampler(0, _wrapSampler);
         _context.PSSetSampler(1, _shadowSampler);
+        _context.PSSetSampler(2, _clampSampler);
         _context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
 
         // Shadow depth from the sun.
         _context.PSUnsetShaderResource(1);
+        _context.PSUnsetShaderResource(6);
         _context.OMSetRenderTargets(0, [], _shadowDsv);
         _context.ClearDepthStencilView(_shadowDsv, DepthStencilClearFlags.Depth, 1f, 0);
         _context.RSSetViewport(new Viewport(ShadowSize, ShadowSize));
@@ -362,14 +419,23 @@ public sealed unsafe class SceneRenderer : IDisposable
             _context.Draw(part.VertexCount, 0);
         }
 
+        _context.RSSetState(_raster);
+        _context.PSSetShaderResource(1, _shadowSrv);
+        _context.PSSetShaderResource(2, _waveSrv);
+
+        // The ship mirrored in the sea plane, at half size, for the water to reflect.
+        _context.OMSetRenderTargets(_reflect!.View, _reflectDsv);
+        _context.ClearRenderTargetView(_reflect.View, new Color4(0f, 0f, 0f, 0f));
+        _context.ClearDepthStencilView(_reflectDsv!, DepthStencilClearFlags.Depth, 1f, 0);
+        _context.RSSetViewport(new Viewport(_reflect.Width, _reflect.Height));
+        _context.VSSetShader(_reflectVs);
+        _context.PSSetShader(_reflectPs);
+        DrawParts(false);
+
         // Scene in linear high dynamic range.
         _context.OMSetRenderTargets(_hdrRtv!, _depthDsv);
         _context.ClearDepthStencilView(_depthDsv!, DepthStencilClearFlags.Depth, 1f, 0);
         _context.RSSetViewport(new Viewport(width, height));
-        _context.RSSetState(_raster);
-        _context.PSSetShaderResource(0, _albedoSrv!);
-        _context.PSSetShaderResource(1, _shadowSrv);
-        _context.PSSetShaderResource(2, _waveSrv);
 
         _context.OMSetDepthStencilState(_depthOff);
         _context.IASetInputLayout(null!);
@@ -381,16 +447,92 @@ public sealed unsafe class SceneRenderer : IDisposable
         _context.IASetInputLayout(_shipLayout);
         _context.VSSetShader(_shipVs);
         _context.PSSetShader(_shipPs);
-        foreach (bool blended in (ReadOnlySpan<bool>)[false, true])
+        DrawParts(false);
+        // Glass and other see-through parts go last, blended over what is behind them.
+        _context.OMSetBlendState(_alphaBlend);
+        _context.OMSetDepthStencilState(_depthRead);
+        DrawParts(true);
+        _context.OMSetBlendState(null!);
+        _context.OMSetDepthStencilState(_depthOn);
+
+        _context.PSSetShaderResource(6, _reflect.Resource);
+        _context.IASetInputLayout(_waterLayout);
+        _context.IASetVertexBuffer(0, _waterVertices, 3 * sizeof(float));
+        _context.IASetIndexBuffer(_waterIndices, Format.R32_UInt, 0);
+        _context.VSSetShader(_waterVs);
+        _context.PSSetShader(_waterPs);
+        _context.DrawIndexed(_waterIndexCount, 0, 0);
+
+        if (_samples > 1) _context.ResolveSubresource(_hdrResolved!, 0, _hdr!, 0, HdrFormat);
+        else _context.CopyResource(_hdrResolved!, _hdr!);
+        _context.OMSetDepthStencilState(_depthOff);
+        _context.IASetInputLayout(null!);
+        _context.VSSetShader(_screenVs);
+        _context.PSSetShaderResource(3, _hdrResolvedSrv!);
+
+        // Ambient occlusion from the depth buffer, then a blur that removes the sampling pattern.
+        float occlusionStrength = 0f;
+        if (_depthSrv is not null)
         {
-            // Glass and other see-through parts go last, blended over what is behind them.
-            if (blended)
+            occlusionStrength = 0.85f;
+            float pixelsPerMetre = height / (2f * MathF.Tan(fovY / 2));
+            ScreenPass(_occlusionA!, _occlusionPs, new Vector4(pixelsPerMetre, ShipLength / 100f, 0, 0), 8, _depthSrv);
+            ScreenPass(_occlusionB!, _occlusionBlurPs, default, 9, _occlusionA!.Resource);
+        }
+
+        // Bloom: bright parts at quarter size, blurred along each axis.
+        ScreenPass(_bloomA!, _brightPs, default, 7, null);
+        ScreenPass(_bloomB!, _blurPs, new Vector4(1, 0, 0, 0), 7, _bloomA!.Resource);
+        ScreenPass(_bloomA, _blurPs, new Vector4(0, 1, 0, 0), 7, _bloomB!.Resource);
+
+        // Tone map, read back.
+        _context.OMSetRenderTargets(_ldrRtv!);
+        _context.RSSetViewport(new Viewport(width, height));
+        var tone = new ObjectConstants { Flags = new Vector4(occlusionStrength, 0.14f, 0, 0) };
+        _context.UpdateSubresource(in tone, _objectBuffer);
+        _context.PSSetShader(_tonePs);
+        _context.PSSetShaderResource(7, _bloomA.Resource);
+        if (_depthSrv is not null) _context.PSSetShaderResource(9, _occlusionB!.Resource);
+        _context.Draw(3, 0);
+        _context.PSUnsetShaderResource(3);
+        _context.PSUnsetShaderResource(7);
+        _context.PSUnsetShaderResource(9);
+
+        _context.CopyResource(_staging!, _ldr!);
+        var mapped = _context.Map(_staging!, 0, MapMode.Read);
+        try
+        {
+            int rowBytes = Math.Min(width * 4, destinationStride);
+            for (int y = 0; y < height; y++)
             {
-                _context.OMSetBlendState(_alphaBlend);
-                _context.OMSetDepthStencilState(_depthRead);
+                Buffer.MemoryCopy((byte*)mapped.DataPointer + (long)y * mapped.RowPitch,
+                    (byte*)destination + (long)y * destinationStride, rowBytes, rowBytes);
             }
-            foreach (var part in _parts)
-            {
+        }
+        finally
+        {
+            _context.Unmap(_staging!, 0);
+        }
+    }
+
+    /// <summary>Draws a full-screen pass into a target, reading one texture, and unbinds that texture afterwards.</summary>
+    private void ScreenPass(Target target, ID3D11PixelShader shader, Vector4 flags, uint slot, ID3D11ShaderResourceView? input)
+    {
+        _context.OMSetRenderTargets(target.View);
+        _context.RSSetViewport(new Viewport(target.Width, target.Height));
+        var constants = new ObjectConstants { Flags = flags };
+        _context.UpdateSubresource(in constants, _objectBuffer);
+        _context.PSSetShader(shader);
+        if (input is not null) _context.PSSetShaderResource(slot, input);
+        _context.Draw(3, 0);
+        if (input is not null) _context.PSUnsetShaderResource(slot);
+    }
+
+    /// <summary>Draws the opaque or the blended ship parts with the shaders that are bound.</summary>
+    private void DrawParts(bool blended)
+    {
+        foreach (var part in _parts)
+        {
             if ((part.Material?.Blend ?? false) != blended) continue;
             var constants = Material(part.Kind);
             var albedo = _albedoSrv!;
@@ -420,44 +562,6 @@ public sealed unsafe class SceneRenderer : IDisposable
             _context.UpdateSubresource(in constants, _objectBuffer);
             _context.IASetVertexBuffer(0, part.Vertices, MeshBaker.Stride * sizeof(float));
             _context.Draw(part.VertexCount, 0);
-            }
-        }
-        _context.OMSetBlendState(null!);
-        _context.OMSetDepthStencilState(_depthOn);
-
-        _context.IASetInputLayout(_waterLayout);
-        _context.IASetVertexBuffer(0, _waterVertices, 3 * sizeof(float));
-        _context.IASetIndexBuffer(_waterIndices, Format.R32_UInt, 0);
-        _context.VSSetShader(_waterVs);
-        _context.PSSetShader(_waterPs);
-        _context.DrawIndexed(_waterIndexCount, 0, 0);
-
-        // Resolve, tone map, read back.
-        if (_samples > 1) _context.ResolveSubresource(_hdrResolved!, 0, _hdr!, 0, HdrFormat);
-        else _context.CopyResource(_hdrResolved!, _hdr!);
-        _context.OMSetRenderTargets(_ldrRtv!);
-        _context.OMSetDepthStencilState(_depthOff);
-        _context.IASetInputLayout(null!);
-        _context.VSSetShader(_screenVs);
-        _context.PSSetShader(_tonePs);
-        _context.PSSetShaderResource(3, _hdrResolvedSrv!);
-        _context.Draw(3, 0);
-        _context.PSUnsetShaderResource(3);
-
-        _context.CopyResource(_staging!, _ldr!);
-        var mapped = _context.Map(_staging!, 0, MapMode.Read);
-        try
-        {
-            int rowBytes = Math.Min(width * 4, destinationStride);
-            for (int y = 0; y < height; y++)
-            {
-                Buffer.MemoryCopy((byte*)mapped.DataPointer + (long)y * mapped.RowPitch,
-                    (byte*)destination + (long)y * destinationStride, rowBytes, rowBytes);
-            }
-        }
-        finally
-        {
-            _context.Unmap(_staging!, 0);
         }
     }
 
@@ -526,6 +630,14 @@ public sealed unsafe class SceneRenderer : IDisposable
         _ldrRtv?.Dispose(); _ldrRtv = null;
         _depthDsv?.Dispose(); _depthDsv = null;
         _hdrResolvedSrv?.Dispose(); _hdrResolvedSrv = null;
+        _depthSrv?.Dispose(); _depthSrv = null;
+        _reflectDsv?.Dispose(); _reflectDsv = null;
+        _reflectDepth?.Dispose(); _reflectDepth = null;
+        _reflect?.Dispose(); _reflect = null;
+        _bloomA?.Dispose(); _bloomA = null;
+        _bloomB?.Dispose(); _bloomB = null;
+        _occlusionA?.Dispose(); _occlusionA = null;
+        _occlusionB?.Dispose(); _occlusionB = null;
         _hdr?.Dispose(); _hdr = null;
         _hdrResolved?.Dispose(); _hdrResolved = null;
         _depth?.Dispose(); _depth = null;
@@ -546,8 +658,9 @@ public sealed unsafe class SceneRenderer : IDisposable
         foreach (IDisposable resource in new IDisposable[]
                  {
                      _waveSrv, _waveTexture, _neutralSrv, _neutralTexture, _shadowSrv, _shadowDsv, _shadowTexture, _depthOn, _depthOff, _depthRead, _alphaBlend, _raster, _shadowRaster,
-                     _wrapSampler, _shadowSampler, _waterVertices, _waterIndices, _frameBuffer, _objectBuffer, _shipLayout,
-                     _waterLayout, _screenVs, _shipVs, _shadowVs, _waterVs, _skyPs, _tonePs, _shipPs, _shadowPs, _waterPs,
+                     _wrapSampler, _shadowSampler, _clampSampler, _waterVertices, _waterIndices, _frameBuffer, _objectBuffer, _shipLayout,
+                     _waterLayout, _screenVs, _shipVs, _shadowVs, _waterVs, _reflectVs, _skyPs, _tonePs, _shipPs, _shadowPs, _waterPs,
+                     _reflectPs, _brightPs, _blurPs, _occlusionPs, _occlusionBlurPs,
                  })
         {
             resource.Dispose();

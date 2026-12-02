@@ -1,4 +1,5 @@
-// Scene shaders: sky, ship (physically based), ocean, shadow depth, tone mapping.
+// Scene shaders: sky, ship (physically based), ocean with ship reflections, shadow depth,
+// ambient occlusion, bloom, tone mapping.
 #pragma pack_matrix(row_major)
 
 cbuffer Frame : register(b0)
@@ -19,6 +20,7 @@ cbuffer Object : register(b1)
     float4 Finish;      // x roughness, y metallic
     float4 Flags;       // x 1 with a normal map, y 1 with a metallic-roughness map, z alpha cutoff, w 1 when blended
 };
+// The screen passes reuse Flags: blur direction in xy; occlusion scale and radius in xy; occlusion and bloom strength in xy.
 
 Texture2D AlbedoMap : register(t0);
 Texture2D ShadowMap : register(t1);
@@ -26,8 +28,13 @@ Texture2D WaveMap : register(t2);
 Texture2D HdrMap : register(t3);
 Texture2D NormalMap : register(t4);
 Texture2D MetalRoughMap : register(t5);
+Texture2D ReflectMap : register(t6);
+Texture2D BloomMap : register(t7);
+Texture2DMS<float> DepthMap : register(t8);
+Texture2D OcclusionMap : register(t9);
 SamplerState WrapSampler : register(s0);
 SamplerComparisonState ShadowSampler : register(s1);
+SamplerState ClampSampler : register(s2);
 
 static const float PI = 3.14159265;
 
@@ -179,14 +186,132 @@ float3 Aces(float3 x)
     return saturate(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14));
 }
 
+float2 ScreenUv(ScreenVS i)
+{
+    return i.ndc * float2(0.5, -0.5) + 0.5;
+}
+
 float4 TonePixel(ScreenVS i) : SV_Target
 {
-    float3 color = HdrMap.Load(int3(i.pos.xy, 0)).rgb * SunDir.w;
+    float3 color = HdrMap.Load(int3(i.pos.xy, 0)).rgb;
+    color *= lerp(1.0, OcclusionMap.Load(int3(i.pos.xy, 0)).r, Flags.x);
+    color += BloomMap.SampleLevel(ClampSampler, ScreenUv(i), 0).rgb * Flags.y;
+    color *= SunDir.w;
     float vignette = 1.0 - 0.18 * dot(i.ndc, i.ndc) * 0.5;
     color = Aces(color * vignette);
     color = pow(color, 1.0 / 2.2);
     color += (Hash21(i.pos.xy) - 0.5) / 255.0;
     return float4(color, 1.0);
+}
+
+// ---------------------------------------------------------------- bloom
+
+// Keeps what is brighter than white and reduces the frame to a quarter of its size.
+float4 BrightPixel(ScreenVS i) : SV_Target
+{
+    uint width, height;
+    HdrMap.GetDimensions(width, height);
+    float2 size = float2(width, height);
+    float2 uv = ScreenUv(i);
+    float3 total = float3(0.0, 0.0, 0.0);
+    float weight = 0.0;
+    for (int k = 0; k < 4; k++)
+    {
+        float2 corner = float2(k & 1, k >> 1) * 2.0 - 1.0;
+        float3 c = HdrMap.SampleLevel(ClampSampler, uv + corner / size, 0).rgb;
+        // Weighting by brightness keeps single glints from flickering.
+        float w = 1.0 / (1.0 + max(c.r, max(c.g, c.b)));
+        total += c * w;
+        weight += w;
+    }
+    float3 color = total / weight;
+    float peak = max(color.r, max(color.g, color.b));
+    return float4(color * (max(peak - 1.4, 0.0) / max(peak, 1e-4)), 1.0);
+}
+
+static const float BlurWeights[5] = { 0.2270270, 0.1945946, 0.1216216, 0.0540541, 0.0162162 };
+
+float4 BlurPixel(ScreenVS i) : SV_Target
+{
+    uint width, height;
+    BloomMap.GetDimensions(width, height);
+    float2 size = float2(width, height);
+    float2 uv = ScreenUv(i);
+    float2 hop = Flags.xy * 1.5 / size;
+    float3 total = BloomMap.SampleLevel(ClampSampler, uv, 0).rgb * BlurWeights[0];
+    for (int k = 1; k < 5; k++)
+    {
+        total += BloomMap.SampleLevel(ClampSampler, uv + hop * k, 0).rgb * BlurWeights[k];
+        total += BloomMap.SampleLevel(ClampSampler, uv - hop * k, 0).rgb * BlurWeights[k];
+    }
+    return float4(total, 1.0);
+}
+
+// ---------------------------------------------------------------- ambient occlusion
+
+float3 WorldAt(int2 px, float2 size)
+{
+    float depth = DepthMap.Load(px, 0);
+    float2 ndc = (float2(px) + 0.5) / size * float2(2.0, -2.0) + float2(-1.0, 1.0);
+    float4 world = mul(float4(ndc, depth, 1.0), InvViewProj);
+    return world.xyz / world.w;
+}
+
+// Occlusion from the depth buffer: red holds the open fraction, green the distance to the camera.
+float4 OcclusionPixel(ScreenVS i) : SV_Target
+{
+    uint width, height, count;
+    DepthMap.GetDimensions(width, height, count);
+    float2 size = float2(width, height);
+    int2 px = int2(i.pos.xy);
+    if (DepthMap.Load(px, 0) >= 1.0) return float4(1.0, 60000.0, 0.0, 1.0);
+
+    float3 p = WorldAt(px, size);
+    float dist = length(p - CameraPos.xyz);
+    float reach = Flags.y;
+    float pixels = Flags.x * reach / dist;
+    if (pixels < 1.5) return float4(1.0, dist, 0.0, 1.0);
+    pixels = min(pixels, 48.0);
+
+    // Normal from the nearer neighbour on each axis, so edges do not bend it.
+    float3 ax = WorldAt(px + int2(1, 0), size) - p, cx = p - WorldAt(px - int2(1, 0), size);
+    float3 ay = WorldAt(px + int2(0, 1), size) - p, cy = p - WorldAt(px - int2(0, 1), size);
+    float3 dx = dot(ax, ax) < dot(cx, cx) ? ax : cx;
+    float3 dy = dot(ay, ay) < dot(cy, cy) ? ay : cy;
+    float3 n = normalize(cross(dx, dy));
+    n = dot(n, CameraPos.xyz - p) < 0.0 ? -n : n;
+
+    // The rotation repeats every four pixels; the blur pass averages one full period.
+    int cell = (px.x & 3) + ((px.y & 3) << 2);
+    float jitter = ((cell * 7) & 15) / 16.0;
+    float total = 0.0;
+    for (int k = 0; k < 12; k++)
+    {
+        float turn = (k + jitter) * 2.39996;
+        float spread = sqrt((k + 0.5) / 12.0) * pixels;
+        int2 at = px + int2(round(float2(cos(turn), sin(turn)) * spread));
+        float3 d = (WorldAt(at, size) - p) / reach;
+        total += max(dot(d, n) - 0.03, 0.0) / (dot(d, d) + 0.02);
+    }
+    return float4(saturate(1.0 - total * (0.76 / 12.0)), dist, 0.0, 1.0);
+}
+
+float4 OcclusionBlurPixel(ScreenVS i) : SV_Target
+{
+    int2 px = int2(i.pos.xy);
+    float2 mid = OcclusionMap.Load(int3(px, 0)).rg;
+    float total = 0.0, weight = 0.0;
+    for (int y = -2; y < 2; y++)
+    {
+        for (int x = -2; x < 2; x++)
+        {
+            float2 tap = OcclusionMap.Load(int3(px + int2(x, y), 0)).rg;
+            float w = abs(tap.g - mid.g) < 0.02 * mid.g + 0.3 ? 1.0 : 0.0;
+            total += tap.r * w;
+            weight += w;
+        }
+    }
+    return float4(weight > 0.0 ? total / weight : mid.r, mid.g, 0.0, 1.0);
 }
 
 // ---------------------------------------------------------------- ship
@@ -228,7 +353,7 @@ void ShadowPixel()
 {
 }
 
-float4 ShipPixel(ShipVS i) : SV_Target
+float4 ShadeShip(ShipVS i, float3 camera)
 {
     float4 texel = AlbedoMap.Sample(WrapSampler, i.uv);
     float3 sampled = texel.rgb;
@@ -237,7 +362,7 @@ float4 ShipPixel(ShipVS i) : SV_Target
     float3 dp1 = ddx(i.world), dp2 = ddy(i.world);
     float2 duv1 = ddx(i.uv), duv2 = ddy(i.uv);
     clip(lerp(1.0, texel.a, BaseColor.a) - Flags.z);
-    float3 toCamera = CameraPos.xyz - i.world;
+    float3 toCamera = camera - i.world;
     float dist = length(toCamera);
     float3 v = toCamera / dist;
 
@@ -291,6 +416,25 @@ float4 ShipPixel(ShipVS i) : SV_Target
 
     float alpha = Flags.w > 0.5 ? lerp(1.0, texel.a, BaseColor.a) : 1.0;
     return float4(Fog(color, v, dist), alpha);
+}
+
+float4 ShipPixel(ShipVS i) : SV_Target
+{
+    return ShadeShip(i, CameraPos.xyz);
+}
+
+// The ship mirrored in the plane of the sea, drawn as the water surface would show it.
+ShipVS ReflectVertex(ShipIn i)
+{
+    ShipVS o = ShipVertex(i);
+    o.pos = mul(float4(o.world.x, -o.world.y, o.world.z, 1.0), ViewProj);
+    return o;
+}
+
+float4 ReflectPixel(ShipVS i) : SV_Target
+{
+    clip(i.world.y);
+    return ShadeShip(i, CameraPos.xyz * float3(1.0, -1.0, 1.0));
 }
 
 // ---------------------------------------------------------------- ocean
@@ -350,6 +494,16 @@ WaterVS WaterVertex(float3 position : POSITION)
     return o;
 }
 
+// Looks up the mirrored ship where a ray leaving the surface along r would meet it after the given length.
+float4 ShipReflection(float3 p, float3 r, float reach)
+{
+    float3 q = p + r * reach;
+    float4 projected = mul(float4(q.x, -q.y, q.z, 1.0), ViewProj);
+    float2 uv = projected.xy / max(projected.w, 1e-4) * float2(0.5, -0.5) + 0.5;
+    float2 edge = abs(uv - 0.5);
+    return ReflectMap.SampleLevel(ClampSampler, uv, 0) * step(max(edge.x, edge.y), 0.5) * step(0.0, projected.w);
+}
+
 float4 WaterPixel(WaterVS i) : SV_Target
 {
     float t = CameraPos.w;
@@ -375,6 +529,13 @@ float4 WaterPixel(WaterVS i) : SV_Target
     float3 r = reflect(-v, n);
     r.y = abs(r.y) + 0.01;
     float3 reflection = Sky(normalize(r), 1.0, 0.0);
+
+    // Ship reflection, from a calmer normal so the image holds together. It is stored premultiplied.
+    float3 calm = normalize(lerp(float3(0.0, 1.0, 0.0), n, 0.45));
+    float3 rs = reflect(-v, calm);
+    rs.y = abs(rs.y) + 0.01;
+    float4 mirrored = 0.5 * (ShipReflection(i.world, rs, 6.0) + ShipReflection(i.world, rs, 18.0));
+    reflection = reflection * (1.0 - mirrored.a) + mirrored.rgb;
 
     float shadow = Shadow(i.light, 0.002);
 
