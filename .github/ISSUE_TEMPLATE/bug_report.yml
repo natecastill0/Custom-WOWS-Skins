@@ -1,0 +1,85 @@
+name: Bug report
+description: Report a crash, a wrong result, or a skin that does not load in the game.
+title: 'Bug: '
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search the [open issues](https://github.com/natecastill0/Custom-WOWS-Skins/issues) before filing.
+
+        Do not attach game files. Textures and models unpacked from World of Warships belong to Wargaming and must not be uploaded here. Name the ship and the texture file instead (for example `ISB007_Lepanto_1945_a.dds`).
+  - type: input
+    id: version
+    attributes:
+      label: World of Skins version
+      description: The release tag of the download. **Settings → About** shows the version without the preview number.
+      placeholder: v0.1.0-preview.5
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Pattern, palette, or weathering
+        - Stamps or color grade
+        - Texture import or repaint by color area
+        - Model import (GLB, OBJ)
+        - 3D preview
+        - Export (DDS, PNG)
+        - Install to game
+        - Skin library
+        - Settings or themes
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: List each step from starting the app to the problem.
+      placeholder: |
+        1. Open Studio and import `ISB007_Lepanto_1945_a.dds`
+        2. Select the Dazzle pattern
+        3. Select Install to game
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result
+      description: Include the text of any error notice. Screenshots of the app can be dragged into this field.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Error log
+      description: Paste the latest entries of `%AppData%\WorldOfSkins\error.log`. Remove your Windows user name from file paths.
+      render: text
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: Windows 11 24H2
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: Graphics adapter
+      description: Needed for 3D preview problems.
+      placeholder: NVIDIA GeForce RTX 3060
+  - type: input
+    id: game
+    attributes:
+      label: Game version and ship
+      description: Needed for install problems and for skins that do not show or crash the client. The launcher shows the game version.
+      placeholder: Lepanto

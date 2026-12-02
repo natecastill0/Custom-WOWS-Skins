@@ -1,0 +1,47 @@
+name: Feature request
+description: Propose a new feature or a change to an existing one.
+title: 'Feature: '
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search the [open issues](https://github.com/natecastill0/Custom-WOWS-Skins/issues) before filing. The README lists known [limitations](https://github.com/natecastill0/Custom-WOWS-Skins/tree/world-of-skins#limitations).
+
+        Do not attach game files. Textures and models unpacked from World of Warships belong to Wargaming and must not be uploaded here.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: Describe what cannot be done today, or what takes too many steps.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: Describe the feature and where it appears in the app.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Pattern, palette, or weathering
+        - Stamps or color grade
+        - Texture import or repaint by color area
+        - Model import (GLB, OBJ)
+        - 3D preview
+        - Export (DDS, PNG)
+        - Install to game
+        - Skin library
+        - Settings or themes
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: references
+    attributes:
+      label: References
+      description: Link to tools, mods, or screenshots that show the result. Optional.
