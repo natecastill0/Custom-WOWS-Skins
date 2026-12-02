@@ -30,6 +30,32 @@ if (args.Length == 3 && args[0] == "regions")
     Console.WriteLine($"mask and repaint at {source.Width} x {source.Height}: {clock.ElapsedMilliseconds} ms");
     File.WriteAllBytes(Path.Combine(args[2], "regions-repaint.png"), Png.Encode(repainted.Resize(1024, 1024 * source.Height / source.Width)));
     File.WriteAllBytes(Path.Combine(args[2], "regions-source.png"), Png.Encode(source.Resize(1024, 1024 * source.Height / source.Width)));
+
+    // The same repaint with stamps and a grade: a generated emblem on a white background, placed four times.
+    var emblem = new PixelBuffer(400, 400);
+    for (int y = 0; y < 400; y++)
+    {
+        for (int x = 0; x < 400; x++)
+        {
+            double dx = x - 199.5, dy = y - 199.5;
+            bool disc = dx * dx + dy * dy < 170 * 170, bar = disc && Math.Abs(dy + dx * 0.4) < 26;
+            var c = bar ? new Rgb(24, 28, 36) : disc ? new Rgb(214, 170, 40) : new Rgb(255, 255, 255);
+            int o = (y * 400 + x) * 4;
+            emblem.Data[o] = c.B; emblem.Data[o + 1] = c.G; emblem.Data[o + 2] = c.R; emblem.Data[o + 3] = 255;
+        }
+    }
+    var cut = Stamps.Cutout(emblem, true);
+    Console.WriteLine($"emblem cut to {cut.Width} x {cut.Height}");
+    masked.Stamps =
+    [
+        new SkinStamp("emblem", 1200 / 4096.0, 3799 / 4096.0, 290 / 4096.0), new SkinStamp("emblem", 3000 / 4096.0, 3799 / 4096.0, 290 / 4096.0),
+        new SkinStamp("emblem", 1200 / 4096.0, 3356 / 4096.0, 270 / 4096.0, Flip: true), new SkinStamp("emblem", 3000 / 4096.0, 3356 / 4096.0, 270 / 4096.0, Flip: true),
+    ];
+    masked.Saturation = 1.3; masked.Gamma = 0.78; masked.Contrast = 1.1;
+    clock.Restart();
+    var stamped = SkinRenderer.Render(masked, source.Width, source.Height, source, 2, stampImage: _ => cut);
+    Console.WriteLine($"with stamps and grade: {clock.ElapsedMilliseconds} ms");
+    File.WriteAllBytes(Path.Combine(args[2], "regions-stamped.png"), Png.Encode(stamped.Resize(1024, 1024 * source.Height / source.Width)));
     return;
 }
 

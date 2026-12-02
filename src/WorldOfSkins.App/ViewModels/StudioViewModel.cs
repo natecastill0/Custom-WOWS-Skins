@@ -39,6 +39,11 @@ public sealed class StudioViewModel : ObservableObject
     private bool _syncingRegions;
     private bool _sourceExpanded;
     private IReadOnlyList<RegionToggle> _regionItems = [];
+    private readonly StampLibrary _stampImages = new();
+    private IReadOnlyList<StampItem> _stampItems = [];
+    private StampItem? _activeStamp;
+    private bool _syncingStamps;
+    private bool _stampsExpanded;
 
     public StudioViewModel(MainViewModel main)
     {
@@ -63,6 +68,8 @@ public sealed class StudioViewModel : ObservableObject
         ImportTextureCommand = new RelayCommand(ImportTexture);
         ClearTextureCommand = new RelayCommand(ClearTexture, () => HasBaseTexture);
         ImportModelCommand = new RelayCommand(ImportModel);
+        AddStampCommand = new RelayCommand(AddStamp);
+        ResetGradeCommand = new RelayCommand(() => { Recipe.Saturation = 1; Recipe.Gamma = 1; Recipe.Contrast = 1; }, () => Recipe.HasGrade);
         ClearModelCommand = new RelayCommand(ClearModel, () => HasCustomModel);
         ExportCommand = new RelayCommand(Export, () => !IsBusy);
         InstallCommand = new RelayCommand(InstallToGame, () => !IsBusy);
@@ -71,6 +78,7 @@ public sealed class StudioViewModel : ObservableObject
         Recipe.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(SkinRecipe.Regions) && !_syncingRegions) RebuildRegionItems();
+            if (e.PropertyName == nameof(SkinRecipe.Stamps) && !_syncingStamps) RebuildStampItems();
         };
         ScheduleRender();
         ScheduleThumbnails();
@@ -98,6 +106,8 @@ public sealed class StudioViewModel : ObservableObject
     public ICommand ImportTextureCommand { get; }
     public ICommand ClearTextureCommand { get; }
     public ICommand ImportModelCommand { get; }
+    public ICommand AddStampCommand { get; }
+    public ICommand ResetGradeCommand { get; }
     public ICommand ClearModelCommand { get; }
     public ICommand ExportCommand { get; }
     public ICommand InstallCommand { get; }
@@ -184,6 +194,74 @@ public sealed class StudioViewModel : ObservableObject
         _syncingRegions = true;
         Recipe.Regions = _regionItems.Select(i => new PaintRegion(i.Color, i.Paint, i.Share)).ToArray();
         _syncingRegions = false;
+    }
+
+    /// <summary>True while the Stamps section is open.</summary>
+    public bool StampsExpanded { get => _stampsExpanded; set => Set(ref _stampsExpanded, value); }
+
+    /// <summary>Stamps of the skin, each with its placement controls.</summary>
+    public IReadOnlyList<StampItem> StampItems { get => _stampItems; private set { _stampItems = value; Raise(); } }
+
+    private void RebuildStampItems()
+    {
+        StampItems = Recipe.Stamps.Select(s => new StampItem(s, OnStampChanged, RemoveStamp)).ToList();
+        SetActiveStamp(_stampItems.LastOrDefault());
+    }
+
+    private void SetActiveStamp(StampItem? item)
+    {
+        if (ReferenceEquals(_activeStamp, item)) return;
+        if (_activeStamp is not null) _activeStamp.IsActive = false;
+        _activeStamp = item;
+        if (item is not null) item.IsActive = true;
+    }
+
+    private void OnStampChanged(StampItem item)
+    {
+        SetActiveStamp(item);
+        _syncingStamps = true;
+        Recipe.Stamps = _stampItems.Select(i => i.ToStamp()).ToArray();
+        _syncingStamps = false;
+    }
+
+    private void RemoveStamp(StampItem item) => Recipe.Stamps = _stampItems.Where(i => !ReferenceEquals(i, item)).Select(i => i.ToStamp()).ToArray();
+
+    /// <summary>Moves the stamp edited last to a point of the texture, given as fractions of its width and height.</summary>
+    public void MoveActiveStamp(double x, double y) => _activeStamp?.MoveTo(Math.Clamp(x, 0, 1), Math.Clamp(y, 0, 1));
+
+    private async void AddStamp()
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "Add stamp image",
+            Filter = "Images|*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.dds|All files|*.*",
+        };
+        if (dialog.ShowDialog() == true) await AddStampFileAsync(dialog.FileName);
+    }
+
+    /// <summary>Adds a stamp from an image file at the centre of the texture.</summary>
+    public async Task<bool> AddStampFileAsync(string path)
+    {
+        if (!await LoadStampImageAsync(path)) return false;
+        Recipe.Stamps = [.. Recipe.Stamps, new SkinStamp(path, Size: 0.16)];
+        StampsExpanded = true;
+        return true;
+    }
+
+    private async Task<bool> LoadStampImageAsync(string path)
+    {
+        try
+        {
+            await Task.Run(() => _stampImages.Load(path));
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException
+                                       or UnauthorizedAccessException or System.Runtime.InteropServices.COMException
+                                       or FileFormatException or ArgumentException)
+        {
+            _main.ReportError("Could not read the stamp image", ex);
+            return false;
+        }
     }
 
     /// <summary>Loads a source texture from a file, as the Import texture button does after the file dialog.</summary>
@@ -313,11 +391,11 @@ public sealed class StudioViewModel : ObservableObject
         try
         {
             int dw = Math.Max(4, width / 2), dh = Math.Max(4, height / 2);
-            var draft = await Task.Run(() => SkinRenderer.Render(snapshot, dw, dh, baseDraft, 1, token), token);
+            var draft = await Task.Run(() => SkinRenderer.Render(snapshot, dw, dh, baseDraft, 1, token, _stampImages.Resolve), token);
             if (token.IsCancellationRequested) return;
             Texture = ImageIO.ToBitmap(draft);
             await Task.Delay(160, token);
-            var full = await Task.Run(() => SkinRenderer.Render(snapshot, width, height, basePreview, 3, token), token);
+            var full = await Task.Run(() => SkinRenderer.Render(snapshot, width, height, basePreview, 3, token, _stampImages.Resolve), token);
             if (token.IsCancellationRequested) return;
             Texture = ImageIO.ToBitmap(full);
         }
@@ -403,6 +481,11 @@ public sealed class StudioViewModel : ObservableObject
         {
             if (File.Exists(modelPath)) await LoadModelAsync(modelPath);
             else _main.Notify(NoticeKind.Warning, "Model file is missing", modelPath);
+        }
+        foreach (string stampPath in recipe.Stamps.Select(s => s.ImagePath).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (File.Exists(stampPath)) await LoadStampImageAsync(stampPath);
+            else _main.Notify(NoticeKind.Warning, "Stamp image is missing", stampPath);
         }
         Show3D = !ShowUvHint;
         ScheduleRender();
@@ -568,7 +651,7 @@ public sealed class StudioViewModel : ObservableObject
     private PixelBuffer RenderFinal(SkinRecipe snapshot)
     {
         var (w, h) = FinalSize();
-        return SkinRenderer.Render(snapshot, w, h, _baseTexture, 3);
+        return SkinRenderer.Render(snapshot, w, h, _baseTexture, 3, stampImage: _stampImages.Resolve);
     }
 
     private static byte[] Encode(PixelBuffer image, ExportFormat format, bool mipmaps) => format switch
@@ -716,7 +799,7 @@ public sealed class StudioViewModel : ObservableObject
             {
                 Directory.CreateDirectory(AppPaths.LibraryFolder);
                 File.WriteAllText(file, snapshot.ToJson());
-                File.WriteAllBytes(Path.ChangeExtension(file, ".png"), Png.Encode(SkinRenderer.Render(snapshot, tw, th, basePreview, 2)));
+                File.WriteAllBytes(Path.ChangeExtension(file, ".png"), Png.Encode(SkinRenderer.Render(snapshot, tw, th, basePreview, 2, stampImage: _stampImages.Resolve)));
             });
             _main.Library.Refresh();
             _main.Notify(NoticeKind.Success, "Saved to library", Path.GetFileName(file));
@@ -747,4 +830,83 @@ public sealed class RegionToggle(Rgb color, bool paint, double share, Action cha
     }
 
     public string Label => $"{Color.ToHex()}, {Math.Max(1, Math.Round(Share * 100)):0}% of the texture";
+}
+
+/// <summary>Placement controls of one stamp.</summary>
+public sealed class StampItem : ObservableObject
+{
+    private readonly Action<StampItem> _changed;
+    private readonly string _path;
+    private double _x, _y, _size, _rotation;
+    private bool _flip, _removeBackground, _isActive;
+
+    public StampItem(SkinStamp stamp, Action<StampItem> changed, Action<StampItem> remove)
+    {
+        _changed = changed;
+        _path = stamp.ImagePath;
+        _x = stamp.X; _y = stamp.Y; _size = stamp.Size; _rotation = stamp.Rotation;
+        _flip = stamp.Flip; _removeBackground = stamp.RemoveBackground;
+        RemoveCommand = new RelayCommand(() => remove(this));
+    }
+
+    public string Name => Path.GetFileName(_path);
+    public ICommand RemoveCommand { get; }
+
+    public double X { get => _x; set { if (Set(ref _x, value)) _changed(this); } }
+    public double Y { get => _y; set { if (Set(ref _y, value)) _changed(this); } }
+    public double Size { get => _size; set { if (Set(ref _size, value)) _changed(this); } }
+    public double Rotation { get => _rotation; set { if (Set(ref _rotation, value)) _changed(this); } }
+    public bool Flip { get => _flip; set { if (Set(ref _flip, value)) _changed(this); } }
+    public bool RemoveBackground { get => _removeBackground; set { if (Set(ref _removeBackground, value)) _changed(this); } }
+
+    /// <summary>True for the stamp that a click in the Texture view moves.</summary>
+    public bool IsActive { get => _isActive; set => Set(ref _isActive, value); }
+
+    /// <summary>Sets both coordinates and reports one change.</summary>
+    public void MoveTo(double x, double y)
+    {
+        bool moved = Set(ref _x, x, nameof(X));
+        moved |= Set(ref _y, y, nameof(Y));
+        if (moved) _changed(this);
+    }
+
+    public SkinStamp ToStamp() => new(_path, _x, _y, _size, _rotation, _flip, _removeBackground);
+}
+
+/// <summary>Stamp images read from disk and their prepared versions. Safe to use from the render thread.</summary>
+public sealed class StampLibrary
+{
+    private const int MaxSide = 2048;
+    private readonly object _gate = new();
+    private readonly Dictionary<string, PixelBuffer> _images = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<(string Path, bool Removed), PixelBuffer> _prepared = [];
+
+    /// <summary>Reads an image file, replacing an earlier copy of the same path.</summary>
+    public void Load(string path)
+    {
+        var image = ImageIO.Load(path, out _);
+        int longest = Math.Max(image.Width, image.Height);
+        if (longest > MaxSide) image = image.Resize(Math.Max(1, image.Width * MaxSide / longest), Math.Max(1, image.Height * MaxSide / longest));
+        lock (_gate)
+        {
+            _images[path] = image;
+            foreach (var key in _prepared.Keys.Where(k => string.Equals(k.Path, path, StringComparison.OrdinalIgnoreCase)).ToList())
+                _prepared.Remove(key);
+        }
+    }
+
+    /// <summary>Returns the image of a stamp, cut out as the stamp asks, or null when its file was not loaded.</summary>
+    public PixelBuffer? Resolve(SkinStamp stamp)
+    {
+        var key = (stamp.ImagePath.ToUpperInvariant(), stamp.RemoveBackground);
+        PixelBuffer? image;
+        lock (_gate)
+        {
+            if (_prepared.TryGetValue(key, out var ready)) return ready;
+            if (!_images.TryGetValue(stamp.ImagePath, out image)) return null;
+        }
+        var cut = Stamps.Cutout(image, stamp.RemoveBackground);
+        lock (_gate) _prepared[key] = cut;
+        return cut;
+    }
 }

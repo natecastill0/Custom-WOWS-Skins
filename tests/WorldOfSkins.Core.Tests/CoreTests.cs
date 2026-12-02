@@ -737,3 +737,187 @@ public class PaintRegionTests
     }
 }
 
+public class StampTests
+{
+    private static PixelBuffer Filled(int width, int height, Rgb color, byte alpha = 255)
+    {
+        var image = new PixelBuffer(width, height);
+        for (int i = 0; i < image.Data.Length; i += 4)
+        {
+            image.Data[i] = color.B; image.Data[i + 1] = color.G; image.Data[i + 2] = color.R; image.Data[i + 3] = alpha;
+        }
+        return image;
+    }
+
+    private static void Box(PixelBuffer image, int x0, int y0, int x1, int y1, Rgb color, byte alpha = 255)
+    {
+        for (int y = y0; y <= y1; y++)
+        {
+            for (int x = x0; x <= x1; x++)
+            {
+                int o = (y * image.Width + x) * 4;
+                image.Data[o] = color.B; image.Data[o + 1] = color.G; image.Data[o + 2] = color.R; image.Data[o + 3] = alpha;
+            }
+        }
+    }
+
+    private static Rgb At(PixelBuffer image, int x, int y)
+    {
+        int o = (y * image.Width + x) * 4;
+        return new Rgb(image.Data[o + 2], image.Data[o + 1], image.Data[o]);
+    }
+
+    private static readonly Rgb White = new(255, 255, 255), Blue = new(30, 60, 200), Red = new(200, 30, 30), Grey = new(120, 120, 120);
+
+    [Fact]
+    public void Cutout_removes_the_white_around_the_subject_and_crops_to_it()
+    {
+        var image = Filled(100, 80, White);
+        Box(image, 20, 10, 59, 49, Blue);
+        Box(image, 30, 20, 32, 22, White); // a highlight, too small to be background
+
+        var cut = Stamps.Cutout(image, removeBackground: true);
+        Assert.Equal((40, 40), (cut.Width, cut.Height));
+        Assert.Equal(255, cut.Data[(20 * 40 + 20) * 4 + 3]);
+        Assert.Equal(255, cut.Data[(11 * 40 + 11) * 4 + 3]);
+        Assert.Equal(White, At(cut, 11, 11));
+    }
+
+    [Fact]
+    public void Cutout_removes_large_enclosed_white()
+    {
+        var image = Filled(100, 100, White);
+        Box(image, 10, 10, 89, 89, Blue);
+        Box(image, 30, 30, 69, 69, White);
+
+        var cut = Stamps.Cutout(image, removeBackground: true);
+        Assert.Equal((80, 80), (cut.Width, cut.Height));
+        Assert.Equal(0, cut.Data[(40 * 80 + 40) * 4 + 3]);
+        Assert.Equal(255, cut.Data[(5 * 80 + 40) * 4 + 3]);
+    }
+
+    [Fact]
+    public void Cutout_keeps_white_when_the_image_has_its_own_transparency_or_removal_is_off()
+    {
+        var image = Filled(60, 60, White, alpha: 0);
+        Box(image, 10, 10, 49, 49, White);
+        var cut = Stamps.Cutout(image, removeBackground: true);
+        Assert.Equal((40, 40), (cut.Width, cut.Height));
+        Assert.Equal(255, cut.Data[(20 * 40 + 20) * 4 + 3]);
+
+        var opaque = Filled(30, 20, White);
+        var kept = Stamps.Cutout(opaque, removeBackground: false);
+        Assert.Equal((30, 20), (kept.Width, kept.Height));
+    }
+
+    [Fact]
+    public void Draw_places_scales_and_rotates_the_image()
+    {
+        var cut = Filled(10, 20, Red);
+        var target = Filled(200, 100, Grey);
+        Stamps.Draw(target, cut, new SkinStamp("stamp.png", 0.5, 0.5, Size: 0.2));
+        Assert.Equal(Red, At(target, 100, 50));
+        Assert.Equal(Red, At(target, 100, 57));
+        Assert.Equal(Grey, At(target, 108, 50));
+
+        var turned = Filled(200, 100, Grey);
+        Stamps.Draw(turned, cut, new SkinStamp("stamp.png", 0.5, 0.5, Size: 0.2, Rotation: 90));
+        Assert.Equal(Red, At(turned, 108, 50));
+        Assert.Equal(Grey, At(turned, 100, 57));
+    }
+
+    [Fact]
+    public void Draw_mirrors_and_rotates_clockwise()
+    {
+        var cut = Filled(20, 20, Red);
+        Box(cut, 10, 0, 19, 19, Blue); // blue on the right half
+        var plain = Filled(100, 100, Grey);
+        Stamps.Draw(plain, cut, new SkinStamp("stamp.png", 0.5, 0.5, Size: 0.2));
+        Assert.Equal(Red, At(plain, 45, 50));
+        Assert.Equal(Blue, At(plain, 55, 50));
+
+        var mirrored = Filled(100, 100, Grey);
+        Stamps.Draw(mirrored, cut, new SkinStamp("stamp.png", 0.5, 0.5, Size: 0.2, Flip: true));
+        Assert.Equal(Blue, At(mirrored, 45, 50));
+
+        // A quarter turn clockwise moves the right half to the bottom.
+        var turned = Filled(100, 100, Grey);
+        Stamps.Draw(turned, cut, new SkinStamp("stamp.png", 0.5, 0.5, Size: 0.2, Rotation: 90));
+        Assert.Equal(Blue, At(turned, 50, 55));
+        Assert.Equal(Red, At(turned, 50, 45));
+    }
+
+    [Fact]
+    public void Draw_blends_by_coverage_and_ignores_stamps_off_the_texture()
+    {
+        var cut = Filled(10, 10, Red, alpha: 128);
+        var target = Filled(50, 50, Grey);
+        Stamps.Draw(target, cut, new SkinStamp("stamp.png", 0.5, 0.5, Size: 0.2));
+        var mixed = At(target, 25, 25);
+        Assert.InRange(mixed.R, 155, 165);
+        Assert.InRange(mixed.G, 70, 80);
+
+        var untouched = Filled(50, 50, Grey);
+        Stamps.Draw(untouched, cut, new SkinStamp("stamp.png", 3, 3, Size: 0.2));
+        Assert.Equal(Filled(50, 50, Grey).Data, untouched.Data);
+    }
+
+    [Fact]
+    public void Render_draws_stamps_through_the_resolver_and_skips_missing_images()
+    {
+        var recipe = new SkinRecipe
+        {
+            Pattern = PatternKind.Solid, Color1 = Grey, Fade = 0, Rust = 0, Grime = 0, Plating = 0,
+            Stamps = [new SkinStamp("a.png", 0.25, 0.5, Size: 0.3), new SkinStamp("missing.png", 0.75, 0.5, Size: 0.3)],
+        };
+        var cut = Filled(16, 16, Red);
+        var image = SkinRenderer.Render(recipe, 128, 64, null, 1, stampImage: s => s.ImagePath == "a.png" ? cut : null);
+        Assert.Equal(Red, At(image, 32, 32));
+        Assert.True(At(image, 96, 32).G > 100);
+
+        var without = SkinRenderer.Render(recipe, 128, 64, null, 1);
+        Assert.True(At(without, 32, 32).G > 100);
+    }
+
+    [Fact]
+    public void Grade_is_neutral_at_one_and_follows_each_control()
+    {
+        var image = Filled(4, 4, new Rgb(180, 90, 60));
+        SkinRenderer.Grade(image, 1, 1, 1);
+        Assert.Equal(new Rgb(180, 90, 60), At(image, 1, 1));
+
+        var grey = Filled(4, 4, new Rgb(180, 90, 60));
+        SkinRenderer.Grade(grey, 0, 1, 1);
+        Assert.Equal(new Rgb(180, 180, 180), At(grey, 1, 1));
+
+        var bright = Filled(4, 4, new Rgb(180, 90, 60));
+        SkinRenderer.Grade(bright, 1, 0.7, 1);
+        Assert.True(At(bright, 1, 1).R > 190);
+        // Hue is kept: channels keep their ratio to the brightest one.
+        Assert.InRange(At(bright, 1, 1).G / (double)At(bright, 1, 1).R, 0.49, 0.51);
+
+        var vivid = Filled(4, 4, new Rgb(180, 90, 60));
+        SkinRenderer.Grade(vivid, 1.5, 1, 1);
+        Assert.Equal(180, At(vivid, 1, 1).R);
+        Assert.True(At(vivid, 1, 1).B < 10);
+    }
+
+    [Fact]
+    public void Stamps_and_grade_survive_the_project_file()
+    {
+        var recipe = new SkinRecipe
+        {
+            Stamps = [new SkinStamp(@"C:\art\emblem.png", 0.2, 0.7, 0.1, 45, true, false)],
+            Saturation = 1.3, Gamma = 0.78, Contrast = 1.1,
+        };
+        var loaded = SkinRecipe.FromJson(recipe.ToJson());
+        Assert.Equal(recipe.Stamps, loaded.Stamps);
+        Assert.Equal((1.3, 0.78, 1.1), (loaded.Saturation, loaded.Gamma, loaded.Contrast));
+        Assert.True(loaded.HasGrade);
+
+        var old = SkinRecipe.FromJson("{}");
+        Assert.Empty(old.Stamps);
+        Assert.False(old.HasGrade);
+    }
+}
+

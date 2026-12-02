@@ -8,8 +8,9 @@ public static class SkinRenderer
     /// </summary>
     /// <param name="baseTexture">Texture to composite onto. Resampled to the output size when it differs.</param>
     /// <param name="samples">Supersampling grid size per axis, 1 to 4.</param>
+    /// <param name="stampImage">Returns the prepared image of a stamp (see <see cref="Stamps.Cutout"/>), or null to skip it.</param>
     public static PixelBuffer Render(SkinRecipe recipe, int width, int height, PixelBuffer? baseTexture = null,
-        int samples = 2, CancellationToken ct = default)
+        int samples = 2, CancellationToken ct = default, Func<SkinStamp, PixelBuffer?>? stampImage = null)
     {
         samples = Math.Clamp(samples, 1, 4);
         var options = new ParallelOptions { CancellationToken = ct };
@@ -164,7 +165,44 @@ public static class SkinRenderer
                 dst[di] = ToByte(b); dst[di + 1] = ToByte(g); dst[di + 2] = ToByte(r); dst[di + 3] = alpha;
             }
         });
+
+        // Pass 4: stamps, then the grade over the whole texture.
+        if (stampImage is not null)
+        {
+            foreach (var stamp in recipe.Stamps)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (stampImage(stamp) is { } image) Stamps.Draw(output, image, stamp);
+            }
+        }
+        if (recipe.HasGrade) Grade(output, recipe.Saturation, recipe.Gamma, recipe.Contrast, options);
         return output;
+    }
+
+    /// <summary>
+    /// Adjusts saturation, brightness curve, and contrast in place. Each pixel keeps its hue; the brightest channel
+    /// sets the brightness.
+    /// </summary>
+    public static void Grade(PixelBuffer image, double saturation, double gamma, double contrast, ParallelOptions? options = null)
+    {
+        var curve = new double[256];
+        for (int i = 0; i < 256; i++) curve[i] = Math.Clamp((Math.Pow(i / 255.0, gamma) - 0.5) * contrast + 0.5, 0, 1) * 255;
+        var data = image.Data;
+        int width = image.Width;
+        Parallel.For(0, image.Height, options ?? new ParallelOptions(), y =>
+        {
+            for (int o = y * width * 4, end = o + width * 4; o < end; o += 4)
+            {
+                int b = data[o], g = data[o + 1], r = data[o + 2];
+                int max = Math.Max(r, Math.Max(g, b)), min = Math.Min(r, Math.Min(g, b));
+                if (max == 0) continue;
+                double value = curve[max], spread = max - min;
+                double strength = Math.Min(1, spread / max * saturation);
+                data[o] = ToByte(value * (1 - strength * (spread > 0 ? (max - b) / spread : 0)));
+                data[o + 1] = ToByte(value * (1 - strength * (spread > 0 ? (max - g) / spread : 0)));
+                data[o + 2] = ToByte(value * (1 - strength * (spread > 0 ? (max - r) / spread : 0)));
+            }
+        });
     }
 
     private static byte ToByte(double v) => (byte)Math.Clamp(v + 0.5, 0, 255);

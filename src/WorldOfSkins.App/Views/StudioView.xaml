@@ -63,7 +63,8 @@
                     <Grid Margin="28" Visibility="{Binding ShowFlat, Converter={StaticResource BoolToVis}}">
                         <Viewbox Stretch="Uniform">
                             <Border Background="{StaticResource WosChecker}">
-                                <Image Source="{Binding Texture}" Stretch="None" RenderOptions.BitmapScalingMode="HighQuality" />
+                                <Image Source="{Binding Texture}" Stretch="None" RenderOptions.BitmapScalingMode="HighQuality"
+                                       MouseLeftButtonDown="OnTexturePointer" MouseMove="OnTexturePointer" />
                             </Border>
                         </Viewbox>
                     </Grid>
@@ -275,6 +276,60 @@
                             <c:ParamSlider Label="Grime" Value="{Binding Recipe.Grime}" />
                             <c:ParamSlider Label="Rust" Value="{Binding Recipe.Rust}" />
                             <c:ParamSlider Label="Sun and salt fade" Value="{Binding Recipe.Fade}" />
+                        </StackPanel>
+                    </Expander>
+
+                    <Expander Header="Color grade" Margin="0,0,0,8">
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource WosCaption}" Margin="0,0,0,8"
+                                       Text="Applies to the finished texture, including the parts of a source texture that the pattern does not cover." />
+                            <c:ParamSlider Label="Saturation" Value="{Binding Recipe.Saturation}" Minimum="0" Maximum="2" />
+                            <c:ParamSlider Label="Gamma (lower is brighter)" Value="{Binding Recipe.Gamma}" Minimum="0.4" Maximum="2" Format="0.00" />
+                            <c:ParamSlider Label="Contrast" Value="{Binding Recipe.Contrast}" Minimum="0.5" Maximum="1.6" />
+                            <Button Content="Reset" Command="{Binding ResetGradeCommand}" HorizontalAlignment="Left" Margin="0,4,0,0" />
+                        </StackPanel>
+                    </Expander>
+
+                    <Expander x:Name="StampsSection" Header="Stamps" IsExpanded="{Binding StampsExpanded, Mode=TwoWay}" Margin="0,0,0,8">
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource WosCaption}" Margin="0,0,0,8"
+                                       Text="Images drawn on the skin, such as an emblem or a character. Click or drag in the Texture view to move the stamp edited last." />
+                            <Button Content="Add stamp" Command="{Binding AddStampCommand}" HorizontalAlignment="Left" />
+                            <ItemsControl ItemsSource="{Binding StampItems}" Focusable="False" Margin="0,10,0,0">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border CornerRadius="4" BorderThickness="1" Padding="10,8,10,10" Margin="0,0,0,8">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsActive}" Value="True">
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <StackPanel>
+                                                <Grid Margin="0,0,0,6">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Style="{StaticResource WosBodyStrong}" Text="{Binding Name}" TextTrimming="CharacterEllipsis"
+                                                               VerticalAlignment="Center" ToolTip="{Binding Name}" />
+                                                    <Button Grid.Column="1" Content="Remove" Command="{Binding RemoveCommand}" Margin="8,0,0,0" />
+                                                </Grid>
+                                                <c:ParamSlider Label="Across" Value="{Binding X}" />
+                                                <c:ParamSlider Label="Down" Value="{Binding Y}" />
+                                                <c:ParamSlider Label="Size" Value="{Binding Size}" Minimum="0.01" Maximum="0.6" />
+                                                <c:ParamSlider Label="Rotation" Value="{Binding Rotation}" Minimum="-180" Maximum="180" Format="0°" />
+                                                <CheckBox Content="Mirror" IsChecked="{Binding Flip}" />
+                                                <CheckBox Content="Remove white background" IsChecked="{Binding RemoveBackground}" />
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
                         </StackPanel>
                     </Expander>
 

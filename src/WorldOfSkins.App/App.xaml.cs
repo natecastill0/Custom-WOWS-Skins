@@ -81,6 +81,25 @@ public partial class App : Application
         return sheet;
     }
 
+    /// <summary>Stand-in for a stamp image: a red disc with a dark bar on a white background.</summary>
+    private static PixelBuffer SmokeEmblem()
+    {
+        const int size = 200;
+        var emblem = new PixelBuffer(size, size);
+        for (int y = 0; y < size; y++)
+        {
+            for (int x = 0; x < size; x++)
+            {
+                double dx = x - 99.5, dy = y - 99.5;
+                bool disc = dx * dx + dy * dy < 80 * 80, bar = disc && Math.Abs(dy) < 14;
+                (byte r, byte g, byte b) = bar ? ((byte)24, (byte)28, (byte)36) : disc ? ((byte)200, (byte)36, (byte)40) : ((byte)255, (byte)255, (byte)255);
+                int o = (y * size + x) * 4;
+                emblem.Data[o] = b; emblem.Data[o + 1] = g; emblem.Data[o + 2] = r; emblem.Data[o + 3] = 255;
+            }
+        }
+        return emblem;
+    }
+
     private static T? FindByName<T>(DependencyObject root, string name) where T : FrameworkElement
     {
         int count = VisualTreeHelper.GetChildrenCount(root);
@@ -135,6 +154,24 @@ public partial class App : Application
             await Task.Delay(800);
             Capture(window, Path.Combine(folder, "Studio-regions.png"));
             int regionCount = main.Studio.RegionItems.Count, painted = main.Studio.RegionItems.Count(r => r.Paint);
+
+            // A stamp with a white background, and a colour grade, on the same sheet.
+            string emblem = Path.Combine(Path.GetDirectoryName(sheet)!, "emblem.png");
+            File.WriteAllBytes(emblem, Png.Encode(SmokeEmblem()));
+            if (!await main.Studio.AddStampFileAsync(emblem))
+            {
+                WriteSmokeResult(folder, "FAILED\nThe generated stamp image did not load.");
+                Shutdown(1);
+                return;
+            }
+            main.Studio.MoveActiveStamp(0.3, 0.3);
+            main.Studio.Recipe.Saturation = 1.3;
+            main.Studio.Recipe.Gamma = 0.8;
+            main.Studio.SourceExpanded = false;
+            await Task.Delay(2500);
+            FindByName<Expander>(window, "StampsSection")?.BringIntoView();
+            await Task.Delay(800);
+            Capture(window, Path.Combine(folder, "Studio-stamps.png"));
 
             if (Controls.ShipViewport.LastError is { } error)
             {

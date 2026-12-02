@@ -40,6 +40,8 @@ public sealed class SkinRecipe : ObservableObject
     private string? _targetPath;
     private bool _regionMask;
     private PaintRegion[] _regions = [];
+    private SkinStamp[] _stamps = [];
+    private double _saturation = 1, _gamma = 1, _contrast = 1;
 
     public string Name { get => _name; set => Set(ref _name, value ?? ""); }
     public PatternKind Pattern { get => _pattern; set => Set(ref _pattern, value); }
@@ -86,10 +88,28 @@ public sealed class SkinRecipe : ObservableObject
     /// <summary>Colour areas of the source texture and which of them take the pattern.</summary>
     public PaintRegion[] Regions { get => _regions; set => Set(ref _regions, value ?? []); }
 
+    /// <summary>Images placed on the skin, drawn in order.</summary>
+    public SkinStamp[] Stamps { get => _stamps; set => Set(ref _stamps, value ?? []); }
+
+    /// <summary>Colour strength of the finished texture. 1 leaves it unchanged, 0 gives grey.</summary>
+    public double Saturation { get => _saturation; set => Set(ref _saturation, Range(value, 0, 2)); }
+
+    /// <summary>Exponent applied to the brightness of the finished texture. Values below 1 brighten it.</summary>
+    public double Gamma { get => _gamma; set => Set(ref _gamma, Range(value, 0.4, 2)); }
+
+    /// <summary>Contrast of the finished texture around middle brightness. 1 leaves it unchanged.</summary>
+    public double Contrast { get => _contrast; set => Set(ref _contrast, Range(value, 0.5, 1.6)); }
+
+    /// <summary>True when the grade changes the texture.</summary>
+    [JsonIgnore]
+    public bool HasGrade => Saturation != 1 || Gamma != 1 || Contrast != 1;
+
     [JsonIgnore]
     public Rgb[] Colors => [Color1, Color2, Color3, Color4];
 
     private static double Clamp01(double v) => double.IsNaN(v) ? 0 : Math.Clamp(v, 0, 1);
+
+    private static double Range(double v, double min, double max) => double.IsNaN(v) ? 1 : Math.Clamp(v, min, max);
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -117,5 +137,7 @@ public sealed class SkinRecipe : ObservableObject
         BaseTexturePath = other.BaseTexturePath; ModelPath = other.ModelPath;
         FlipModelV = other.FlipModelV; TargetPath = other.TargetPath;
         RegionMask = other.RegionMask; Regions = [.. other.Regions];
+        Stamps = [.. other.Stamps];
+        Saturation = other.Saturation; Gamma = other.Gamma; Contrast = other.Contrast;
     }
 }
