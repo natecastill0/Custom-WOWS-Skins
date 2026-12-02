@@ -12,7 +12,7 @@ The screenshot is captured by the smoke test on a build machine without a graphi
 - Thirteen built-in palettes and a color picker for each of the four colors
 - Scale, rotation, detail, distortion, edge softness, and seed controls
 - Weathering layers: hull plating, grime, rust, fade
-- 3D preview at sea with orbit, zoom, pan, and turntable, rendered with Direct3D 11: physically based shading, sun shadows, animated ocean, procedural sky, filmic tone mapping
+- 3D preview at sea with orbit, zoom, pan, and turntable, rendered with Direct3D 11: physically based shading, sun shadows, animated ocean with ship reflections, procedural sky, ambient occlusion, bloom, filmic tone mapping
 - Four built-in hulls (destroyer, cruiser, battleship, carrier)
 - Import of a ship texture (DDS, PNG, JPEG, BMP, TIFF) to recolor it with tint, multiply, or overlay blending
 - Import of a ship model (binary glTF `.glb` or Wavefront OBJ) to preview the skin on the ship's own geometry and UV layout. GLB files keep their base colour, normal, and metallic-roughness textures.
@@ -120,6 +120,7 @@ Pushing a tag named `v<version>` runs the workflow, then publishes the built exe
 - BC7 textures cannot be imported. Convert them to PNG or DXT5 first.
 - The built-in hulls are generic shapes. They do not match the UV layout of game textures; import the ship's model for that.
 - The preview does not use the game's engine. Lighting, water, and sky are separate implementations and differ from the client.
+- Ship reflections, ambient occlusion, and bloom were checked on the Windows software rasterizer with the built-in hulls. They have not been run on a graphics adapter yet.
 - GLB import was checked with one WoWS Toolkit export (a battleship: 355,069 triangles, 83 materials) through the loader and the development rasterizer in `tools/RenderPreview`. The Direct3D preview has only been run with the built-in hulls. Normal maps are read with the glTF convention (+Y up).
 - Patterns are generated in texture space. On a ship model they break at the borders of the texture's UV islands.
 - The scale of game model exports is estimated at 13.5 metres per unit.
