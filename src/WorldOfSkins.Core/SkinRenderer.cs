@@ -3,6 +3,29 @@ namespace WorldOfSkins.Core;
 /// <summary>Renders a <see cref="SkinRecipe"/> to pixels.</summary>
 public static class SkinRenderer
 {
+    /// <summary>Colour of a hull without a skin when there is no source texture: a neutral grey.</summary>
+    public static readonly Rgb BareHull = new(0x8A, 0x93, 0x9B);
+
+    /// <summary>
+    /// Renders the texture of a ship without a skin: a copy of the source texture at the output size, or
+    /// <see cref="BareHull"/> when there is none.
+    /// </summary>
+    public static PixelBuffer RenderBare(int width, int height, PixelBuffer? baseTexture = null)
+    {
+        if (baseTexture is not null)
+        {
+            if (baseTexture.Width != width || baseTexture.Height != height) return baseTexture.Resize(width, height);
+            return new PixelBuffer(width, height, (byte[])baseTexture.Data.Clone());
+        }
+        var image = new PixelBuffer(width, height);
+        var data = image.Data;
+        for (int i = 0; i < data.Length; i += 4)
+        {
+            data[i] = BareHull.B; data[i + 1] = BareHull.G; data[i + 2] = BareHull.R; data[i + 3] = 255;
+        }
+        return image;
+    }
+
     /// <summary>
     /// Renders the recipe at the given size.
     /// </summary>

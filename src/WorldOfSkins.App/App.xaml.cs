@@ -263,6 +263,16 @@ public partial class App : Application
         return file.ToArray();
     }
 
+    /// <summary>True when the centre of the image has the colour of a hull without a skin or a source texture.</summary>
+    private static bool IsBareHull(BitmapSource image)
+    {
+        var pixel = new byte[4];
+        new FormatConvertedBitmap(image, PixelFormats.Bgra32, null, 0)
+            .CopyPixels(new Int32Rect(image.PixelWidth / 2, image.PixelHeight / 2, 1, 1), pixel, 4, 0);
+        var grey = SkinRenderer.BareHull;
+        return pixel[0] == grey.B && pixel[1] == grey.G && pixel[2] == grey.R;
+    }
+
     private static T? FindByName<T>(DependencyObject root, string name) where T : FrameworkElement
     {
         int count = VisualTreeHelper.GetChildrenCount(root);
@@ -311,6 +321,20 @@ public partial class App : Application
             studio.Show3D = true;
             await Task.Delay(2500);
             Capture(window, Path.Combine(folder, "Studio-light.png"));
+
+            // The switch above the preview hides the skin. A built-in hull without a source texture turns plain grey.
+            var skinImage = studio.Texture;
+            studio.ShowSkin = false;
+            await Task.Delay(2500);
+            Capture(window, Path.Combine(folder, "Studio-bare.png"));
+            bool greyHull = studio.Texture is { } hidden && !ReferenceEquals(hidden, skinImage) && IsBareHull(hidden);
+            studio.ShowSkin = true;
+            await Task.Delay(600);
+            if (!greyHull || skinImage is null || !ReferenceEquals(studio.Texture, skinImage))
+            {
+                Fail($"Show skin did not hide and bring back the skin of a built-in hull: grey while hidden {greyHull}.");
+                return;
+            }
 
             string work = Path.Combine(Path.GetTempPath(), "WorldOfSkins-smoke");
             if (Directory.Exists(work)) Directory.Delete(work, true);
@@ -403,6 +427,20 @@ public partial class App : Application
             studio.Step = StudioStep.Look;
             await Task.Delay(1500);
             Capture(window, Path.Combine(folder, "Studio-model.png"));
+
+            // With the skin hidden, no texture of the skin is on the model, and it shows the images stored in it.
+            studio.ShowSkin = false;
+            await Task.Delay(2500);
+            Capture(window, Path.Combine(folder, "Studio-model-bare.png"));
+            bool modelBare = studio.PreviewSkinTarget is null && studio.ExtraSkins.Count == 0;
+            studio.ShowSkin = true;
+            await Task.Delay(1500);
+            if (!modelBare || studio.PreviewSkinTarget != ship || studio.ExtraSkins.Count != 1)
+            {
+                Fail("Show skin did not hide and bring back the skin on the model: "
+                    + $"hidden {modelBare}, skin target {studio.PreviewSkinTarget}, other textures shown {studio.ExtraSkins.Count}.");
+                return;
+            }
 
             // The stamp is centred on the port side and reaches over the starboard side's area of the texture.
             int hullParts = studio.IslandCount;

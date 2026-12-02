@@ -140,9 +140,10 @@ public sealed partial class StudioViewModel
         RebuildStampItems();
         RaiseSourceState();
         Raise(nameof(SkinTarget));
+        Raise(nameof(PreviewSkinTarget));
         Raise(nameof(IslandCount));
         Raise(nameof(StripeImageItem));
-        if (Active.Image is { } image) Texture = image;
+        if (Shown(Active) is { } image) Texture = image;
         PublishSkins();
         ScheduleRender();
     }
@@ -179,10 +180,11 @@ public sealed partial class StudioViewModel
         }
         _loading = false;
         _activeStampIndex = -1;
-        Texture = Active.Image;
+        Texture = Shown(Active);
         AssignTargets();
         RebuildAllItems();
         Raise(nameof(SkinTarget));
+        Raise(nameof(PreviewSkinTarget));
         Raise(nameof(IslandCount));
         if (!HasBaseTexture) Show3D = true;
         ScheduleRender();
@@ -457,6 +459,7 @@ public sealed partial class StudioViewModel
             AssignTargets();
             RebuildAllItems();
             Raise(nameof(SkinTarget));
+            Raise(nameof(PreviewSkinTarget));
             ScheduleRender();
             return index;
         }

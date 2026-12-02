@@ -50,6 +50,34 @@ public class RendererTests
     }
 
     [Fact]
+    public void RenderBare_WithoutSourceIsOpaqueGrey()
+    {
+        var image = SkinRenderer.RenderBare(16, 8);
+        Assert.Equal(16, image.Width);
+        Assert.Equal(8, image.Height);
+        for (int i = 0; i < image.Data.Length; i += 4)
+        {
+            Assert.Equal(SkinRenderer.BareHull.B, image.Data[i]);
+            Assert.Equal(SkinRenderer.BareHull.G, image.Data[i + 1]);
+            Assert.Equal(SkinRenderer.BareHull.R, image.Data[i + 2]);
+            Assert.Equal(255, image.Data[i + 3]);
+        }
+    }
+
+    [Fact]
+    public void RenderBare_CopiesSourceTexture()
+    {
+        var baseTex = new PixelBuffer(32, 16);
+        for (int i = 0; i < baseTex.Data.Length; i++) baseTex.Data[i] = (byte)(i * 7);
+        var same = SkinRenderer.RenderBare(32, 16, baseTex);
+        Assert.Equal(baseTex.Data, same.Data);
+        Assert.NotSame(baseTex.Data, same.Data);
+        var half = SkinRenderer.RenderBare(16, 8, baseTex);
+        Assert.Equal(16, half.Width);
+        Assert.Equal(8, half.Height);
+    }
+
+    [Fact]
     public void Render_HonorsCancellation()
     {
         using var cts = new CancellationTokenSource();

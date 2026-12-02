@@ -22,6 +22,7 @@ The screenshot is captured by the smoke test on a build machine without a graphi
 - Checks on added files: a coloured test grid in place of a game texture, and textures taken from `res_mods`, are reported
 - Ship profile for the Italian battleship Lepanto: named areas, deck outlines, a cover for the red and white marking stripes, preset stamp placements, and a default colour grade
 - 3D preview at sea with orbit, zoom, pan, and turntable, rendered with Direct3D 11: physically based shading, sun shadows, animated ocean with ship reflections, procedural sky, ambient occlusion, bloom, filmic tone mapping. Every texture of the skin shows on its part of the model.
+- **Show skin** switch above the preview: turn it off to see the ship without the skin
 - Four built-in hulls (destroyer, cruiser, battleship, carrier)
 - Import of ship textures (DDS, PNG, JPEG, BMP, TIFF)
 - Import of a ship model (binary glTF `.glb` or Wavefront OBJ) to preview the skin on the ship's own geometry and UV layout. GLB files keep their base colour, normal, and metallic-roughness textures.
@@ -114,6 +115,16 @@ With an imported model, a stamp is cut off at the border of the part of the ship
 
 Without a model, and with the built-in hulls, stamps are drawn whole. The colours of a texture do not show where a part ends: a striped deck is one part in several colours.
 
+### Preview without the skin
+
+Turn off **Show skin** (the eye button above the preview) to see the ship without the skin. A **Skin hidden** label shows in the preview. Turn the switch on again to show the skin.
+
+- The Texture view shows the source texture of the texture being edited, or a plain grey when it has none.
+- With an imported GLB model, the 3D view shows the image stored in the model for every texture.
+- With a built-in hull or an OBJ model, the 3D view shows the same texture as the Texture view.
+
+The switch changes the preview only. **Install to game**, **Save as ZIP**, **Save to folder**, and the export of one image write the skin in either state. A new or opened skin is shown.
+
 ### Install location
 
 **Install to game** writes to `<game>\bin\<newest build>\res_mods\<texture path>`. If `res_mods` contains folders named after game versions, the newest one is used.
@@ -168,7 +179,7 @@ Do not attach textures or models unpacked from the game. Name the ship and the t
 
 ## Smoke test
 
-`WorldOfSkins.exe --smoke-test <folder>` opens each page and walks through the Studio steps with generated files: two textures of a made-up ship in an unpacked folder, a model of two boxes, a pattern image, and a stamp image. It builds the skin to a folder and to a ZIP file, compares the files with the originals by name and size, opens the skin again from its saved form, saves screenshots to the folder, writes `result.txt`, and exits with code 0 on success. The GitHub Actions workflow runs it on a Windows runner.
+`WorldOfSkins.exe --smoke-test <folder>` opens each page and walks through the Studio steps with generated files: two textures of a made-up ship in an unpacked folder, a model of two boxes, a pattern image, and a stamp image. It builds the skin to a folder and to a ZIP file, compares the files with the originals by name and size, hides and shows the skin on a built-in hull and on the model, opens the skin again from its saved form, saves screenshots to the folder, writes `result.txt`, and exits with code 0 on success. The GitHub Actions workflow runs it on a Windows runner.
 
 ## Releases
 

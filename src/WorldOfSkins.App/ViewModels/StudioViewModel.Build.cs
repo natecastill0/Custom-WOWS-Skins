@@ -32,7 +32,7 @@ public sealed partial class StudioViewModel
     /// <summary>True to move the selected stamp by dragging on the ship in the 3D view while Placement is open.</summary>
     public bool PickOnDrag { get => _pickOnDrag; set { if (Set(ref _pickOnDrag, value)) Raise(nameof(PickOnModel)); } }
 
-    public bool PickOnModel => _pickOnDrag && Step == StudioStep.Placement;
+    public bool PickOnModel => _pickOnDrag && _showSkin && Step == StudioStep.Placement;
 
     /// <summary>Changes whenever the grid of the Texture view has to be drawn again.</summary>
     public int OverlayVersion { get => _overlayVersion; private set => Set(ref _overlayVersion, value); }
