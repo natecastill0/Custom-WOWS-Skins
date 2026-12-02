@@ -1,0 +1,1173 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Lepanto Skin Maker</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: a rail of four steps (Files, Look, Placement, Build) beside one working column.
+   The diagonal stripe in the header echoes the red-striped foredeck on the texture sheet. */
+:root{
+  --bg:#edf0f2; --surface:#f8f9fa; --surface2:#e2e7ea; --ink:#15222d; --muted:#566673; --line:#c9d1d7;
+  --accent:#a3212d; --accent-ink:#ffffff; --accent-fg:#a3212d; --steel:#2c6482;
+  --ok:#23744a; --warn:#8a5a00; --err:#b3261e;
+  --f-display:"Barlow Condensed","Arial Narrow",system-ui,sans-serif;
+  --f-body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --f-mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0e1920; --surface:#15232d; --surface2:#1d2f3b; --ink:#e5ecf0; --muted:#93a5b1; --line:#2b3d49;
+  --accent:#c9414d; --accent-ink:#ffffff; --accent-fg:#f08a92; --steel:#7fb8d8;
+  --ok:#6bcf97; --warn:#e4b653; --err:#f58a82; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0e1920; --surface:#15232d; --surface2:#1d2f3b; --ink:#e5ecf0; --muted:#93a5b1; --line:#2b3d49;
+  --accent:#c9414d; --accent-ink:#ffffff; --accent-fg:#f08a92; --steel:#7fb8d8;
+  --ok:#6bcf97; --warn:#e4b653; --err:#f58a82; color-scheme:dark}
+
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 var(--f-body);
+  padding-block:20px 64px;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:10;background:var(--bg)}
+.wrap{max-width:1120px;margin:0 auto;display:flex;flex-direction:column;gap:22px}
+h1,h2,h3,p{margin:0}
+button,input,select{font:inherit}
+:focus-visible{outline:2px solid var(--steel);outline-offset:2px}
+
+/* header */
+.top{display:flex;flex-wrap:wrap;gap:16px 32px;align-items:flex-end;justify-content:space-between}
+.brand{display:flex;gap:14px;align-items:stretch}
+.stripe{width:12px;background:repeating-linear-gradient(135deg,var(--accent) 0 6px,var(--surface) 6px 12px);border:1px solid var(--line)}
+h1{font:700 clamp(28px,4.5vw,40px)/1 var(--f-display);letter-spacing:.035em;text-transform:uppercase}
+.sub{margin-top:6px;font:400 12px/1.3 var(--f-mono);letter-spacing:.04em;color:var(--muted)}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{display:inline-flex;gap:8px;align-items:center;padding:7px 10px;border:1px solid var(--line);border-radius:3px;background:var(--surface);font:500 12px/1 var(--f-mono);color:var(--muted)}
+.chip::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--muted);opacity:.6}
+.chip.on{color:var(--ink)}
+.chip.on::before{background:var(--ok);opacity:1}
+
+/* shell + tabs */
+.shell{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;align-items:start}
+.tabs{position:sticky;top:env(safe-area-inset-top,0px);z-index:9;display:flex;gap:2px;overflow-x:auto;background:var(--bg);padding:6px 0 0;border-bottom:1px solid var(--line)}
+.tabs button{display:flex;align-items:baseline;gap:10px;background:none;border:0;border-bottom:3px solid transparent;color:var(--muted);font:600 15px/1.2 var(--f-body);padding:10px 14px;cursor:pointer;white-space:nowrap}
+.tabs button .n{font:500 12px var(--f-mono);opacity:.8}
+.tabs button:hover{color:var(--ink)}
+.tabs button[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--accent)}
+@media (min-width:880px){
+  .shell{grid-template-columns:190px minmax(0,1fr);gap:40px}
+  .tabs{flex-direction:column;overflow:visible;top:calc(env(safe-area-inset-top,0px) + 16px);background:transparent;border-bottom:0;padding:0;gap:0}
+  .tabs button{border-bottom:0;border-left:3px solid transparent;padding:11px 14px}
+  .tabs button[aria-selected="true"]{border-left-color:var(--accent)}
+}
+main{min-width:0;display:flex;flex-direction:column;gap:20px}
+section[role="tabpanel"]{display:flex;flex-direction:column;gap:20px;min-width:0}
+.phead{display:flex;flex-direction:column;gap:6px}
+h2{font:700 28px/1.1 var(--f-display);letter-spacing:.03em;text-transform:uppercase}
+.lede{color:var(--muted);max-width:62ch}
+h3{font:600 17px/1.2 var(--f-display);letter-spacing:.06em;text-transform:uppercase;padding-top:14px}
+.hint{font-size:13px;color:var(--muted);max-width:68ch}
+.mono{font-family:var(--f-mono);font-size:12.5px}
+
+/* buttons + fields */
+.btn{padding:9px 16px;border-radius:4px;border:1px solid var(--line);background:var(--surface);color:var(--ink);font-weight:600;font-size:14px;cursor:pointer;line-height:1.2}
+.btn:hover{border-color:var(--muted)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.btn.primary:hover{filter:brightness(1.08)}
+.btn.ghost{background:transparent}
+.btn.small{padding:6px 11px;font-size:13px}
+.btn.danger{color:var(--err)}
+.btn:disabled{opacity:.45;cursor:not-allowed;filter:none}
+input[type=number],input[type=text],select{color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:4px;padding:7px 9px;min-width:0;max-width:100%}
+input[type=number]{font-family:var(--f-mono);font-size:13.5px;width:100%}
+input[type=range]{width:100%;accent-color:var(--accent)}
+input[type=color]{width:44px;height:30px;padding:2px;border:1px solid var(--line);border-radius:4px;background:var(--surface);cursor:pointer}
+
+/* groups */
+.group{border:1px solid var(--line);background:var(--surface);border-radius:6px;padding:0 18px 8px;min-width:0}
+.group>h3{padding:14px 0 6px}
+.group>.hint{padding-bottom:6px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:16px;align-items:start}
+
+/* files */
+.drop{display:flex;flex-direction:column;gap:4px;align-items:center;justify-content:center;text-align:center;padding:26px 16px;border:2px dashed var(--line);border-radius:6px;background:var(--surface);cursor:pointer}
+.drop strong{font:600 18px var(--f-display);letter-spacing:.06em;text-transform:uppercase}
+.drop span{color:var(--muted);font-size:13px}
+.drop:hover,.drop.over{border-color:var(--accent-fg);background:var(--surface2)}
+.notice{padding:10px 14px;border:1px solid var(--line);border-left:3px solid var(--steel);border-radius:4px;background:var(--surface);font-size:14px}
+.notice.bad{border-left-color:var(--err)}
+.frow{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
+.group>h3+.hint+.frow,.group>h3+.frow{border-top:0}
+.thumb{width:44px;height:44px;object-fit:contain;border:1px solid var(--line);border-radius:3px;background:#fff;flex:none}
+.fmain{flex:1 1 240px;min-width:0;display:flex;flex-direction:column;gap:2px}
+.fname{font-weight:600}
+.fsub{color:var(--muted);font:400 12px/1.3 var(--f-mono);overflow-wrap:anywhere}
+.fnote{font-size:13px;color:var(--muted)}
+.fstat{font:500 12.5px var(--f-mono)}
+.fstat.ok{color:var(--ok)} .fstat.miss{color:var(--muted)} .fstat.opt{color:var(--muted)}
+.fwarn{font-size:13px;color:var(--warn)}
+.ferr{font-size:13px;color:var(--err)}
+.fact{display:flex;gap:8px;flex-wrap:wrap}
+.foot{display:flex;flex-wrap:wrap;gap:10px 20px;align-items:center;justify-content:space-between;color:var(--muted);font-size:13px}
+
+/* look */
+.srow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:12px 0;border-top:1px solid var(--line);align-items:baseline}
+.group>h3+.srow,.group>h3+.hint+.srow{border-top:0}
+.srow label{font-weight:500}
+.srow output{font:500 13px var(--f-mono);color:var(--muted)}
+.srow input[type=range]{grid-column:1/-1;margin:4px 0}
+.srow .hint{grid-column:1/-1}
+.cgroup{border-top:1px solid var(--line)}
+.group>h3+.cgroup,.group>h3+.actions+.cgroup{border-top:0}
+.crow{display:flex;gap:12px;align-items:center;padding:12px 0}
+.sw{display:flex;flex-wrap:wrap;gap:6px;padding:0 0 12px}
+.swb{width:26px;height:26px;padding:0;border:1px solid var(--line);border-radius:3px;cursor:pointer}
+.swb:hover{outline:2px solid var(--muted);outline-offset:1px}
+.crow .cl{flex:1;min-width:0}
+.crow .cl small{display:block;color:var(--muted);font-size:13px}
+.crow output{font:500 13px var(--f-mono);color:var(--muted)}
+.check{display:flex;gap:10px;align-items:flex-start;padding:12px 0;border-top:1px solid var(--line);cursor:pointer}
+.group>h3+.check{border-top:0}
+.check input{margin-top:4px;accent-color:var(--accent);flex:none}
+.check small{display:block;color:var(--muted);font-size:13px}
+.actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+
+/* placement */
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:4px;overflow:hidden;align-self:flex-start}
+.seg button{border:0;background:var(--surface);color:var(--muted);padding:8px 16px;font-weight:600;cursor:pointer}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
+.split{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;align-items:start}
+@media (min-width:1180px){.split{grid-template-columns:minmax(0,1fr) minmax(0,440px)}.mapcol{position:sticky;top:calc(env(safe-area-inset-top,0px) + 16px)}}
+.mapcol{display:flex;flex-direction:column;gap:8px;min-width:0}
+.listcol{display:flex;flex-direction:column;gap:12px;min-width:0}
+.mapwrap{border:1px solid var(--line);border-radius:4px;overflow:hidden;background:var(--surface2);max-width:560px}
+.mapwrap svg{display:block;width:100%;height:auto}
+.under{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;font-size:13px;color:var(--muted)}
+.under label{display:inline-flex;gap:6px;align-items:center;cursor:pointer;color:var(--ink)}
+.under label.off{color:var(--muted);cursor:not-allowed}
+.under input{accent-color:var(--accent)}
+.pblock{border:1px solid var(--line);background:var(--surface);border-radius:6px;padding:12px 14px;display:flex;flex-direction:column;gap:10px}
+.pblock.hi{border-color:var(--accent-fg)}
+.phd{display:flex;gap:10px;align-items:center}
+.pidx{flex:none;width:26px;height:26px;border-radius:50%;background:var(--ink);color:var(--bg);display:grid;place-items:center;font:500 12px var(--f-mono)}
+.phd input[type=text]{flex:1;min-width:0}
+.pfields{display:grid;grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:10px;align-items:end}
+.pfields label{display:flex;flex-direction:column;gap:3px;font:500 11px var(--f-mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.pfields label.fl{flex-direction:row;align-items:center;gap:8px;padding-bottom:8px;text-transform:none;font:500 13px var(--f-body);letter-spacing:0;color:var(--ink);cursor:pointer}
+.pfields .fl input{accent-color:var(--accent)}
+.addrow{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.empty{color:var(--muted);padding:6px 0}
+.m-bg{fill:var(--surface2)}
+.m-grid{stroke:var(--ink);stroke-opacity:.14;stroke-width:1;vector-effect:non-scaling-stroke}
+.m-z{stroke:none}
+.m-zp{fill:var(--steel);fill-opacity:.2}
+.m-zs{fill:var(--accent-fg);fill-opacity:.18}
+.m-zu{fill:var(--muted);fill-opacity:.1}
+.m-lab{font:500 84px var(--f-mono);fill:var(--ink);paint-order:stroke;stroke:var(--surface);stroke-width:14px;stroke-linejoin:round}
+.m-axis{font:500 74px var(--f-mono);fill:var(--muted);paint-order:stroke;stroke:var(--surface);stroke-width:12px}
+.m-poly{fill:none;stroke:var(--steel);stroke-width:1.5;stroke-dasharray:6 4;vector-effect:non-scaling-stroke}
+.m-poly.w{stroke:var(--accent-fg)}
+.m-box{fill:var(--accent-fg);fill-opacity:.28;stroke:var(--accent-fg);stroke-width:1.5;vector-effect:non-scaling-stroke}
+.hi .m-box{fill-opacity:.5;stroke-width:3}
+.m-head{fill:var(--accent-fg)}
+.m-idx{font:500 120px var(--f-mono);fill:var(--ink);paint-order:stroke;stroke:var(--surface);stroke-width:18px;text-anchor:middle;dominant-baseline:central}
+
+/* build */
+.trow{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;justify-content:space-between;padding:12px 0;border-top:1px solid var(--line)}
+.group>h3+.trow{border-top:0}
+.trow .check{padding:0;border:0;flex:1 1 280px}
+.tstat{font:500 12.5px var(--f-mono)}
+.tstat.ok{color:var(--ok)} .tstat.miss{color:var(--muted)}
+.prog{display:flex;flex-direction:column;gap:8px;padding:14px 16px;border:1px solid var(--line);border-radius:6px;background:var(--surface)}
+.prog .now{display:flex;gap:10px;align-items:center;font-weight:500}
+.spin{width:14px;height:14px;border:2px solid var(--line);border-top-color:var(--accent-fg);border-radius:50%;animation:spin .8s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation:none;border-top-color:var(--accent-fg)}}
+.log{list-style:none;margin:0;padding:0;max-height:180px;overflow:auto;font:400 12px/1.6 var(--f-mono);color:var(--muted)}
+.log li.err{color:var(--err)}
+.log time{opacity:.7;margin-right:8px}
+.err-box{padding:12px 14px;border:1px solid var(--err);border-radius:4px;color:var(--err);background:var(--surface);overflow-wrap:anywhere}
+.previews{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:16px}
+.previews figure{margin:0;display:flex;flex-direction:column;gap:6px;min-width:0}
+.previews canvas{width:100%;height:auto;aspect-ratio:1;border:1px solid var(--line);border-radius:4px;background:var(--surface2);display:block}
+.previews figcaption{font:400 12px var(--f-mono);color:var(--muted)}
+.flist{list-style:none;margin:0;padding:0;font:400 12.5px/1.8 var(--f-mono)}
+.flist li{display:flex;justify-content:space-between;gap:16px;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.flist li span:last-child{color:var(--muted);white-space:nowrap}
+details{border:1px solid var(--line);border-radius:6px;background:var(--surface);padding:12px 16px}
+details summary{cursor:pointer;font-weight:600}
+details .body{display:flex;flex-direction:column;gap:8px;padding-top:10px;font-size:14px}
+code{font:400 12.5px var(--f-mono);background:var(--surface2);padding:1px 5px;border-radius:3px;overflow-wrap:anywhere}
+</style>
+
+<div class="wrap">
+  <header class="top">
+    <div class="brand">
+      <div class="stripe" aria-hidden="true"></div>
+      <div>
+        <h1>Lepanto Skin Maker</h1>
+        <p class="sub">ISB007 · Italian battleship · DXT1 texture sets for res_mods</p>
+      </div>
+    </div>
+    <div class="chips" id="chips" aria-label="What can be built"></div>
+  </header>
+
+  <div class="shell">
+    <nav class="tabs" role="tablist" aria-label="Steps">
+      <button role="tab" id="t-files" aria-controls="tab-files" aria-selected="true"><span class="n">1</span>Files</button>
+      <button role="tab" id="t-look" aria-controls="tab-look" aria-selected="false" tabindex="-1"><span class="n">2</span>Look</button>
+      <button role="tab" id="t-place" aria-controls="tab-place" aria-selected="false" tabindex="-1"><span class="n">3</span>Placement</button>
+      <button role="tab" id="t-build" aria-controls="tab-build" aria-selected="false" tabindex="-1"><span class="n">4</span>Build</button>
+    </nav>
+
+    <main>
+      <!-- 1 FILES -->
+      <section role="tabpanel" id="tab-files" aria-labelledby="t-files">
+        <div class="phead">
+          <h2>Files</h2>
+          <p class="lede">Add the original game textures, your pattern images and your characters. Files are kept in this browser on this device, so you add them once.</p>
+        </div>
+        <div class="drop" id="drop" tabindex="0" role="button" aria-label="Add files">
+          <strong>Drop files here</strong>
+          <span>or click to choose. Originals, patterns and characters are sorted by file name. A ZIP is searched for the originals and only those are taken out.</span>
+        </div>
+        <input type="file" id="dropInput" multiple hidden>
+        <input type="file" id="pickOne" hidden>
+        <p class="notice" id="notice" role="status" hidden></p>
+        <div id="fileGroups" style="display:flex;flex-direction:column;gap:16px"></div>
+        <div class="foot"><span id="storeNote"></span><button class="btn ghost small danger" id="clearAll" type="button">Remove all saved files</button></div>
+      </section>
+
+      <!-- 2 LOOK -->
+      <section role="tabpanel" id="tab-look" aria-labelledby="t-look" hidden>
+        <div class="phead">
+          <h2>Look</h2>
+          <p class="lede">Colour, pattern size and finishing. Changes are saved as you go and apply at the next build.</p>
+        </div>
+        <div id="lookBody" class="grid2"></div>
+        <div class="actions"><button class="btn ghost" id="resetAll" type="button">Reset look and placement to defaults</button></div>
+      </section>
+
+      <!-- 3 PLACEMENT -->
+      <section role="tabpanel" id="tab-place" aria-labelledby="t-place" hidden>
+        <div class="phead">
+          <h2>Placement</h2>
+          <p class="lede">Where characters are stamped. Positions are pixels on the 4096 × 4096 sheet and mark the centre of the character. The map shows the same numbers; the box is approximate because the cut-out is trimmed when building.</p>
+        </div>
+        <div class="seg" role="group" aria-label="Sheet">
+          <button type="button" id="seg-hull" aria-pressed="true">Hull sheet</button>
+          <button type="button" id="seg-deck" aria-pressed="false">Deck sheet</button>
+        </div>
+        <div id="panes"></div>
+      </section>
+
+      <!-- 4 BUILD -->
+      <section role="tabpanel" id="tab-build" aria-labelledby="t-build" hidden>
+        <div class="phead">
+          <h2>Build</h2>
+          <p class="lede">Builds the DDS files at the exact byte size of the originals, with the original headers, then packs them as a ZIP in the res_mods folder layout.</p>
+        </div>
+        <div class="group"><h3>What to build</h3><div id="targets"></div></div>
+        <div class="actions">
+          <button class="btn primary" id="go" type="button">Build skin</button>
+          <span class="hint" id="goNote">A full build holds several 4096 × 4096 images in memory. Use a desktop browser and close other heavy tabs. The page can stutter while it works.</span>
+        </div>
+        <div class="prog" id="prog" hidden>
+          <div class="now"><span class="spin" id="spin" aria-hidden="true"></span><span id="now" role="status" aria-live="polite"></span><span class="mono" id="timer" style="margin-left:auto"></span></div>
+          <ul class="log" id="log"></ul>
+        </div>
+        <div class="err-box" id="errBox" role="alert" hidden></div>
+        <div class="previews" id="previews" hidden>
+          <figure id="fig-hull" hidden><div id="pv-hull"></div><figcaption>Hull sheet, preview</figcaption></figure>
+          <figure id="fig-super" hidden><div id="pv-super"></div><figcaption>Superstructure and decks sheet, preview</figcaption></figure>
+        </div>
+        <div class="group" id="results" hidden>
+          <h3>Result</h3>
+          <p class="hint" id="resultNote"></p>
+          <ul class="flist" id="flist"></ul>
+          <div class="actions" style="padding:12px 0 6px">
+            <button class="btn primary" id="zipBtn" type="button">Download ZIP</button>
+            <span class="hint" id="zipNote"></span>
+          </div>
+        </div>
+        <details>
+          <summary>Installing the files</summary>
+          <div class="body" id="installBody"></div>
+        </details>
+      </section>
+    </main>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+(function(){
+// lepanto_core.mjs - engine of the Lepanto skin maker (no UI). Browser-only (needs canvas, Image, createImageBitmap).
+// Usage:
+//   import {buildSkin,packZip,DEFAULTS,BUILTIN} from './lepanto_core.mjs';
+//   const files = await buildSkin(inputs, options, hooks);   // -> {filename: Uint8Array}
+//   inputs : {'hull_pattern.png':ArrayBuffer, 'deck_pattern.png':..., 'super_pattern.png':..., 'gun_pattern.png':..., 'character.png':..., 'character2.png':...}
+//            (optional overrides: any original texture name -> ArrayBuffer of the real .dd0/.dds file)
+//   options: see DEFAULTS.   hooks: {status(msg,isError), preview(kind,rgbaUint8ClampedArray,width)}  kind = 'hull' | 'super'
+//   const zipBytes = await packZip(files, JSZip);   // folder layout of res_mods
+let F={},O={},H={};
+const BI={
+'ISB007_Lepanto_1945_a.dd0':{h:'RERTIHwAAAAHEAAAABAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAEAAAARFhUMQAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAA=',n:8388736,u:1},
+'ISB007_Lepanto_1945_a.dd1':{h:'RERTIHwAAAAHEAAAAAgAAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAEAAAARFhUMQAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAA=',n:2097280},
+'ISB007_Lepanto_1945_a.dd2':{h:'RERTIHwAAAAHEAAAAAQAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAEAAAARFhUMQAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAA=',n:524416},
+'ISB007_Lepanto_1945_a.dds':{h:'RERTIHwAAAAHEAIAAAIAAAACAAAAAAAAAAAAAAoAAAADAAAAUUhERAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAEAAAARFhUMQAAAAAAAAAAAAAAAAAAAAAAAAAACBBAAAAAAAAAAAAAAAAAAAAAAAA=',n:174904},
+'ISB007_Lepanto_1945_DeckHouse_a.dd0':{h:'RERTIHwAAAAHEAAAABAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAEAAAARFhUMQAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAA=',n:8388736,u:1},
+'IGM068_381mm_50_quad_OTTO_a.dd0':{h:'RERTIHwAAAAHEAAAAAQAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAEAAAARFhUMQAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAA=',n:524416,u:1},
+'IGM068_381mm_50_quad_OTTO_a.dds':{h:'RERTIHwAAAAHEAIAAAIAAAACAAAAAAAAAAAAAAoAAAABAAAAUUhERAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAEAAAARFhUMQAAAAAAAAAAAAAAAAAAAAAAAAAACBBAAAAAAAAAAAAAAAAAAAAAAAA=',n:174904},
+'IGS014_152mm55_barrels_3_M1936_a.dds':{h:'RERTIHwAAAAHEAIAAAIAAAACAAAAAAAAAAAAAAoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAEAAAARFhUMQAAAAAAAAAAAAAAAAAAAAAAAAAACBBAAAAAAAAAAAAAAAAAAAAAAAA=',n:174904,u:1},
+'IGS034_90mm50_barrels_2_M1939_a.dds':{h:'RERTIHwAAAAHEAIAAAIAAAACAAAAAAAAAAAAAAoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAEAAAARFhUMQAAAAAAAAAAAAAAAAAAAAAAAAAACBBAAAAAAAAAAAAAAAAAAAAAAAA=',n:174904,u:1},
+};
+async function loadBuiltins(){for(const[k,v]of Object.entries(BI)){if(F[k]||v.u)continue;F[k]={hdr:Uint8Array.from(atob(v.h),c=>c.charCodeAt(0)),byteLength:v.n}}}
+const HULL='ISB007_Lepanto_1945_a',DH='ISB007_Lepanto_1945_DeckHouse_a',MB='IGM068_381mm_50_quad_OTTO_a',S1='IGS014_152mm55_barrels_3_M1936_a',S2='IGS034_90mm50_barrels_2_M1939_a';
+const DIRS={ship:'res_mods/content/gameplay/italy/ship/battleship/textures/',main:'res_mods/content/gameplay/italy/gun/main/textures/',sec:'res_mods/content/gameplay/italy/gun/secondary/textures/'};
+const DEF_PL=[['F port bow',1200,3799,290,false],['F port bow',3000,3799,290,false],['E stbd bow',1200,3356,270,true],['E stbd bow',3000,3356,270,true],['C port mid',2600,2630,185,false],['D stbd mid',2600,2968,180,true]];
+const DECKPOLY=[[0,1476],[1287,1576],[2191,1776],[2775,2060],[2775,2163],[1867,2635],[48,2763],[0,2731]];
+const DECKS=[DECKPOLY,[[2266,500],[2300,373],[3442,27],[4095,24],[4095,1190],[3650,1170],[3000,1040],[2500,880],[2303,787],[2266,657]],[[3220,1120],[3680,1120],[3720,1700],[3700,1900],[3400,1930],[3300,1500]]];
+const DEFAULTS={sat:1.3,gam:.78,con:1.1,hs:.4,ds:.55,ss:.48,iv:.45,cu:'#5c1422',cd:'#46261c',cs:'#0c1a36',
+ targets:{hull:true,super:true,guns:true},deckPattern:true,clip:true,coverStripes:true,
+ placements:DEF_PL,deckPlacements:[['deck stripes',1750,2130,640,true,180]]};
+const hex=h=>[1,3,5].map(i=>parseInt(h.substr(i,2),16));
+const has=n=>!!F[n];
+const tick=()=>new Promise(r=>setTimeout(r,15));
+const say=async(m,e)=>{if(H.status)H.status(m,e);await tick()};
+// ---------- DDS
+function decodeDXT1(buf){if(buf.d)return{w:buf.w,h:buf.h,d:buf.d};const dv=new DataView(buf);if(dv.getUint32(0,true)!==0x20534444)throw Error('Not a DDS file');
+ if(String.fromCharCode(...new Uint8Array(buf,84,4))!=='DXT1')throw Error('Only DXT1 DDS is supported');
+ const h=dv.getUint32(12,true),w=dv.getUint32(16,true),o=new Uint8ClampedArray(w*h*4);let p=128;const c=[0,0,0,0].map(()=>[0,0,0]);
+ const un=v=>[(v>>11&31)*255/31,(v>>5&63)*255/63,(v&31)*255/31];
+ for(let by=0;by<h;by+=4)for(let bx=0;bx<w;bx+=4){const c0=dv.getUint16(p,true),c1=dv.getUint16(p+2,true),bits=dv.getUint32(p+4,true);p+=8;
+  const a=un(c0),b=un(c1);c[0]=a;c[1]=b;
+  if(c0>c1){c[2]=a.map((v,i)=>(2*v+b[i])/3);c[3]=a.map((v,i)=>(v+2*b[i])/3)}else{c[2]=a.map((v,i)=>(v+b[i])/2);c[3]=[0,0,0]}
+  for(let i=0;i<16;i++){const q=c[bits>>(2*i)&3],j=((by+(i>>2))*w+bx+(i&3))*4;o[j]=q[0];o[j+1]=q[1];o[j+2]=q[2];o[j+3]=255}}
+ let sp=0,cnt=0;for(let i=0;i<o.length;i+=4*997){sp+=Math.max(o[i],o[i+1],o[i+2])-Math.min(o[i],o[i+1],o[i+2]);cnt++}
+ if(sp/cnt>80)throw Error('One of the files is the rainbow test grid, not the original game texture. Re-extract the originals with the WoWS Toolkit (Resource Unpacker > Packages) instead of taking them from res_mods.');
+ return{w,h,d:o}}
+function encodeDXT1(d,w,h){const bw=Math.max(1,w>>2),bh=Math.max(1,h>>2),out=new Uint8Array(bw*bh*8),dv=new DataView(out.buffer);let p=0;
+ const px=new Uint8Array(48),pal=new Int32Array(12);
+ const pk=(r,g,b)=>((r*31/255+.5|0)<<11)|((g*63/255+.5|0)<<5)|(b*31/255+.5|0);
+ for(let by=0;by<bh;by++)for(let bx=0;bx<bw;bx++){
+  let mn=[255,255,255],mx=[0,0,0];
+  for(let i=0;i<16;i++){const x=Math.min(w-1,bx*4+(i&3)),y=Math.min(h-1,by*4+(i>>2)),j=(y*w+x)*4;for(let k=0;k<3;k++){const v=d[j+k];px[i*3+k]=v;if(v<mn[k])mn[k]=v;if(v>mx[k])mx[k]=v}}
+  const lo=mn.map((v,k)=>v+(mx[k]-v)/16),hi=mx.map((v,k)=>v-(mx[k]-v)/16);
+  let c0=pk(hi[0],hi[1],hi[2]),c1=pk(lo[0],lo[1],lo[2]),idx=0;
+  if(c0<c1){const t=c0;c0=c1;c1=t}
+  if(c0!==c1){const u=v=>[(v>>11&31)*255/31,(v>>5&63)*255/63,(v&31)*255/31],a=u(c0),b=u(c1),
+    P=[a,b,a.map((v,i)=>(2*v+b[i])/3),a.map((v,i)=>(v+2*b[i])/3)];
+   for(let i=0;i<16;i++){let best=0,bd=1e9;for(let q=0;q<4;q++){const e0=px[i*3]-P[q][0],e1=px[i*3+1]-P[q][1],e2=px[i*3+2]-P[q][2],dd=e0*e0+e1*e1+e2*e2;if(dd<bd){bd=dd;best=q}}idx|=best<<(2*i)}}
+  dv.setUint16(p,c0,true);dv.setUint16(p+2,c1,true);dv.setUint32(p+4,idx>>>0,true);p+=8}
+ return out}
+function half(d,w,h){const nw=Math.max(1,w>>1),nh=Math.max(1,h>>1),o=new Uint8ClampedArray(nw*nh*4);
+ for(let y=0;y<nh;y++)for(let x=0;x<nw;x++){const x1=Math.min(w-1,2*x+1),y1=Math.min(h-1,2*y+1),A=(2*y*w+2*x)*4,B=(2*y*w+x1)*4,C=(y1*w+2*x)*4,D=(y1*w+x1)*4,j=(y*nw+x)*4;
+  for(let k=0;k<4;k++)o[j+k]=(d[A+k]+d[B+k]+d[C+k]+d[D+k]+2)>>2}return{d:o,w:nw,h:nh}}
+function makeDDS(fin,W,size,mips,hdrBuf,name,parts){
+ let cur={d:fin,w:W,h:W};while(cur.w>size)cur=half(cur.d,cur.w,cur.h);
+ const chunks=[];let n=0;for(let l=0;l<=mips;l++){const e=encodeDXT1(cur.d,cur.w,cur.h);chunks.push(e);n+=e.length;if(l<mips)cur=half(cur.d,cur.w,cur.h)}
+ if(128+n!==hdrBuf.byteLength)throw Error(`${name}: size mismatch (${128+n} vs original ${hdrBuf.byteLength}). Is the original the right file?`);
+ const out=new Uint8Array(128+n);out.set(hdrBuf.hdr||new Uint8Array(hdrBuf,0,128));
+ if(parts!=null)new DataView(out.buffer).setUint32(32,parts,true);
+ let o=128;chunks.forEach(c=>{out.set(c,o);o+=c.length});return out}
+
+// ---------- image helpers
+function blur(a,w,h,r,n=1){const t=new Float32Array(a.length),k=2*r+1,cl=v=>v<0?0:v>=w?w-1:v;
+ for(let it=0;it<n;it++){
+  for(let y=0;y<h;y++){const b=y*w;let s=0;for(let i=-r;i<=r;i++)s+=a[b+cl(i)];
+   for(let x=0;x<w;x++){t[b+x]=s/k;s+=a[b+cl(x+r+1)]-a[b+cl(x-r)]}}
+  const cs=new Float32Array(w),rc=v=>v<0?0:v>=h?h-1:v;
+  for(let i=-r;i<=r;i++){const b=rc(i)*w;for(let x=0;x<w;x++)cs[x]+=t[b+x]}
+  for(let y=0;y<h;y++){const b=y*w,ad=rc(y+r+1)*w,sb=rc(y-r)*w;for(let x=0;x<w;x++){a[b+x]=cs[x]/k;cs[x]+=t[ad+x]-t[sb+x]}}}
+ return a}
+const lin=new Float32Array(256).map((_,i)=>{const c=i/255;return c<=.04045?c/12.92:Math.pow((c+.055)/1.055,2.4)});
+function lab(r,g,b,o){r=lin[r];g=lin[g];b=lin[b];
+ const x=(.4124*r+.3576*g+.1805*b)/.9505,y=.2126*r+.7152*g+.0722*b,z=(.0193*r+.1192*g+.9505*b)/1.089;
+ const f=v=>v>.008856?Math.cbrt(v):7.787*v+16/116,fx=f(x),fy=f(y),fz=f(z);
+ o[0]=(116*fy-16)*2.55;o[1]=500*(fx-fy);o[2]=200*(fy-fz)}
+function classify(d,n,refs){const R=refs.map(c=>{const o=[0,0,0];lab(c[0],c[1],c[2],o);return o}),cls=new Uint8Array(n),o=[0,0,0];
+ for(let i=0;i<n;i++){lab(d[i*4],d[i*4+1],d[i*4+2],o);let bi=0,bd=1e9;for(let k=0;k<R.length;k++){const a=o[0]-R[k][0],b=o[1]-R[k][1],c=o[2]-R[k][2],dd=a*a+b*b+c*c;if(dd<bd){bd=dd;bi=k}}cls[i]=bi}return cls}
+function maskOf(test,n,W,H,r=3){const m=new Float32Array(n);for(let i=0;i<n;i++)m[i]=test(i)?1:0;blur(m,W,H,r,2);for(let i=0;i<n;i++)m[i]=m[i]>.5?1:0;return blur(m,W,H,1,2)}
+function lumaOf(d,n){const L=new Float32Array(n);for(let i=0;i<n;i++)L[i]=.299*d[i*4]+.587*d[i*4+1]+.114*d[i*4+2]+1;return L}
+function meanL(L,m){let s=0,c=0;for(let i=0;i<L.length;i++)if(m[i]>.5){s+=L[i];c++}return c?s/c:128}
+function blurred(L,W,H,s){return blur(Float32Array.from(L),W,H,s,2)}
+const cl=(v,a,b)=>v<a?a:v>b?b:v;
+function paint(o,m,W,H,f){const c=[0,0,0],n=W*H;for(let y=0,i=0;y<H;y++)for(let x=0;x<W;x++,i++){const a=m[i];if(a<.003)continue;f(i,x,y,c);const j=i*4,b=1-a;o[j]=o[j]*b+c[0]*a;o[j+1]=o[j+1]*b+c[1]*a;o[j+2]=o[j+2]*b+c[2]*a}}
+async function bmp(name){return createImageBitmap(new Blob([F[name]]))}
+async function makeTile(name,scale,mix){const b=await bmp(name),w=Math.max(1,Math.round(b.width*scale)),h=Math.max(1,Math.round(b.height*scale)),c=document.createElement('canvas');c.width=w;c.height=h;
+ const x=c.getContext('2d');x.imageSmoothingQuality='high';x.drawImage(b,0,0,w,h);const d=x.getImageData(0,0,w,h).data;
+ if(mix)for(let i=0;i<d.length;i+=4)for(let k=0;k<3;k++)d[i+k]=d[i+k]*(1-mix[3])+mix[k]*mix[3];
+ return{w,h,d}}
+const tl=(T,x,y)=>((y%T.h)*T.w+x%T.w)*4;
+function grade(d,sat,gam,con){for(let i=0;i<d.length;i+=4){const r=d[i],g=d[i+1],b=d[i+2],mx=Math.max(r,g,b),mn=Math.min(r,g,b);if(mx===0)continue;
+ let s=Math.min(1,(mx-mn)/mx*sat),v=Math.pow(mx/255,gam);v=cl((v-.5)*con+.5,0,1);const rg=mx-mn;
+ d[i]=255*v*(1-s*(1-(rg?(r-mn)/rg:1)));d[i+1]=255*v*(1-s*(1-(rg?(g-mn)/rg:1)));d[i+2]=255*v*(1-s*(1-(rg?(b-mn)/rg:1)))}}
+// ---------- character cutout
+async function cutChar(nm='character.png'){const b=await bmp(nm),W=b.width,H=b.height,c=document.createElement('canvas');c.width=W;c.height=H;const x=c.getContext('2d');x.drawImage(b,0,0);
+ const im=x.getImageData(0,0,W,H),d=im.data,n=W*H,mn=new Uint8Array(n);for(let i=0;i<n;i++)mn[i]=Math.min(d[i*4],d[i*4+1],d[i*4+2]);
+ const bg=new Uint8Array(n),st=new Int32Array(n);let sp=0;
+ const fill=(seed,test,mark,list)=>{sp=0;st[sp++]=seed;mark[seed]=1;let cnt=0;while(sp){const i=st[--sp];cnt++;if(list)list.push(i);const px=i%W,py=(i/W)|0;
+  if(px>0&&!mark[i-1]&&test(i-1)){mark[i-1]=1;st[sp++]=i-1}if(px<W-1&&!mark[i+1]&&test(i+1)){mark[i+1]=1;st[sp++]=i+1}
+  if(py>0&&!mark[i-W]&&test(i-W)){mark[i-W]=1;st[sp++]=i-W}if(py<H-1&&!mark[i+W]&&test(i+W)){mark[i+W]=1;st[sp++]=i+W}}return cnt};
+ const t1=i=>mn[i]>=238;
+ for(let x2=0;x2<W;x2++)for(const y2 of[0,H-1]){const i=y2*W+x2;if(t1(i)&&!bg[i])fill(i,t1,bg)}
+ for(let y2=0;y2<H;y2++)for(const x2 of[0,W-1]){const i=y2*W+x2;if(t1(i)&&!bg[i])fill(i,t1,bg)}
+ const seen=new Uint8Array(n),t2=i=>mn[i]>=251&&!bg[i];
+ for(let i=0;i<n;i++)if(t2(i)&&!seen[i]){const lst=[];if(fill(i,t2,seen,lst)>600)lst.forEach(k=>bg[k]=1)}
+ const a=new Float32Array(n);for(let i=0;i<n;i++)a[i]=bg[i]?0:1;blur(a,W,H,1,2);
+ let x0=W,x1=0,y0=H,y1=0;for(let i=0;i<n;i++)if(a[i]>.5){const px=i%W,py=(i/W)|0;if(px<x0)x0=px;if(px>x1)x1=px;if(py<y0)y0=py;if(py>y1)y1=py}
+ const cw=x1-x0+1,ch=y1-y0+1,o=document.createElement('canvas');o.width=cw;o.height=ch;const oc=o.getContext('2d'),oi=oc.createImageData(cw,ch);
+ for(let y2=0;y2<ch;y2++)for(let x2=0;x2<cw;x2++){const s=(y0+y2)*W+x0+x2,t=(y2*cw+x2)*4;oi.data[t]=d[s*4];oi.data[t+1]=d[s*4+1];oi.data[t+2]=d[s*4+2];oi.data[t+3]=a[s]*255}
+ oc.putImageData(oi,0,0);return o}
+function stamp(out,W,cv,cx,cy,th,flip){const tw=Math.round(cv.width*th/cv.height),c=document.createElement('canvas');c.width=tw;c.height=th;const x=c.getContext('2d');x.imageSmoothingQuality='high';
+ if(flip){x.translate(tw,0);x.scale(-1,1)}x.drawImage(cv,0,0,tw,th);const d=x.getImageData(0,0,tw,th).data,xa=Math.round(cx-tw/2),ya=Math.round(cy-th/2);
+ for(let y=0;y<th;y++)for(let xx=0;xx<tw;xx++){const a=d[(y*tw+xx)*4+3]/255;if(!a)continue;const px=xa+xx,py=ya+y;if(px<0||py<0||px>=W||py>=W)continue;const j=(py*W+px)*4,s=(y*tw+xx)*4;
+  for(let k=0;k<3;k++)out[j+k]=out[j+k]*(1-a)+d[s+k]*a}}
+
+function stamp2(out,W,cv,cx,cy,th,flip,rot,clip){const tw=Math.round(cv.width*th/cv.height),D=Math.ceil(Math.hypot(tw,th)),c=document.createElement('canvas');c.width=c.height=D;const x=c.getContext('2d');x.imageSmoothingQuality='high';
+ x.translate(D/2,D/2);x.rotate((rot||0)*Math.PI/180);if(flip)x.scale(-1,1);x.drawImage(cv,-tw/2,-th/2,tw,th);
+ const d=x.getImageData(0,0,D,D).data,xa=Math.round(cx-D/2),ya=Math.round(cy-D/2);
+ for(let y=0;y<D;y++)for(let xx=0;xx<D;xx++){let a=d[(y*D+xx)*4+3]/255;if(!a)continue;const px=xa+xx,py=ya+y;if(px<0||py<0||px>=W||py>=W)continue;if(clip)a*=clip[py*W+px];if(!a)continue;const j=(py*W+px)*4,s=(y*D+xx)*4;for(let k=0;k<3;k++)out[j+k]=out[j+k]*(1-a)+d[s+k]*a}}
+function polyMask(pts,W){const c=document.createElement('canvas');c.width=c.height=W;const x=c.getContext('2d');x.fillStyle='#fff';x.beginPath();pts.forEach((p,i)=>i?x.lineTo(p[0],p[1]):x.moveTo(p[0],p[1]));x.fill();const d=x.getImageData(0,0,W,W).data,m=new Float32Array(W*W);for(let i=0;i<m.length;i++)m[i]=d[i*4]/255;return blur(m,W,W,2,1)}
+// ---------- builders
+const RES={};
+async function buildHull(){
+ await say('Hull: decoding…');const o=decodeDXT1(F[HULL+'.dd0']),W=o.w,n=W*o.h,src=o.d,out=new Uint8ClampedArray(src);
+ const L=lumaOf(src,n);
+ await say('Hull: classifying regions…');
+ const names=['hull1','hull2','olive1','olive2','dark','black','white'],cls=classify(src,n,[[112,136,148],[101,121,129],[79,76,60],[94,91,77],[60,64,63],[38,38,36],[174,176,176]]);
+ const set=(...k)=>{const s=k.map(x=>names.indexOf(x));return i=>s.includes(cls[i])};
+ await say('Hull: painting hull sides…');
+ const mh=maskOf(set('hull1','hull2'),n,W,W),Tl=await makeTile('hull_pattern.png',O.hs),Lb=blurred(L,W,W,10);
+ paint(out,mh,W,W,(i,x,y,c)=>{const t=tl(Tl,x,y),k=cl(L[i]/(Lb[i]+1),.55,1.35);c[0]=Tl.d[t]*k;c[1]=Tl.d[t+1]*k;c[2]=Tl.d[t+2]*k});
+ await say('Hull: waterline band…');
+ const mo=maskOf(set('olive1','olive2'),n,W,W),uw=hex(O.cu),mo_=meanL(L,mo);
+ paint(out,mo,W,W,(i,x,y,c)=>{const k=cl(L[i]/mo_,.5,1.5);c[0]=uw[0]*k;c[1]=uw[1]*k;c[2]=uw[2]*k});
+ if(has('deck_pattern.png')){await say('Hull: deck areas…');const md=maskOf(set('dark'),n,W,W),Td=await makeTile('deck_pattern.png',O.ds),Lb2=blurred(L,W,W,14);
+  paint(out,md,W,W,(i,x,y,c)=>{const t=tl(Td,x,y),k=cl(L[i]/(Lb2[i]+1),.5,1.4);c[0]=Td.d[t]*k;c[1]=Td.d[t+1]*k;c[2]=Td.d[t+2]*k})}
+ const mb=maskOf(set('black'),n,W,W,2),dp=hex(O.cd),mb_=meanL(L,mb);
+ paint(out,mb,W,W,(i,x,y,c)=>{const k=cl(L[i]/mb_,.6,2.2);c[0]=dp[0]*k;c[1]=dp[1]*k;c[2]=dp[2]*k});
+ if(has('character.png')){await say('Hull: placing characters…');const cv=await cutChar();const pl=O.placements;
+  pl.forEach(p=>stamp(out,W,cv,p[1],p[2],p[3],p[4]))}
+ await say('Hull: colour grade…');grade(out,O.sat,O.gam,O.con);if(H.preview)H.preview('hull',out,W);
+ const files={};
+ for(const[e,s,m]of[['dd0',4096,0],['dd1',2048,0],['dd2',1024,0],['dds',512,9]]){await say(`Hull: compressing .${e}…`);files[`${HULL}.${e}`]=makeDDS(out,W,s,m,F[`${HULL}.${e}`],`${HULL}.${e}`)}
+ return files}
+
+async function buildSuper(){
+ await say('Superstructure: decoding…');const o=decodeDXT1(F[DH+'.dd0']),W=o.w,n=W*o.h,src=o.d,out=new Uint8ClampedArray(src),L=lumaOf(src,n);
+ const cls=classify(src,n,[[112,136,148],[101,121,129],[60,64,63],[160,50,50],[190,190,190],[105,85,65],[79,76,60],[30,30,30],[120,70,50]]);
+ await say('Superstructure: painting walls…');
+ const mw=maskOf(i=>cls[i]<2,n,W,W),md=maskOf(i=>cls[i]===2,n,W,W),im=O.iv,T=await makeTile('super_pattern.png',O.ss,[240,228,205,im]),Lb=blurred(L,W,W,4),mwL=meanL(L,mw);
+ paint(out,mw,W,W,(i,x,y,c)=>{const t=tl(T,x,y),k=cl(L[i]/(Lb[i]+1),.4,1.45)*Math.pow(cl(L[i]/mwL,.55,1.25),.6);c[0]=T.d[t]*k;c[1]=T.d[t+1]*k;c[2]=T.d[t+2]*k});
+ const sd=hex(O.cs),mdL=meanL(L,md);
+ paint(out,md,W,W,(i,x,y,c)=>{const k=cl(L[i]/mdL,.55,1.7);c[0]=sd[0]*k;c[1]=sd[1]*k;c[2]=sd[2]*k});
+ if(O.deckPattern&&has('deck_pattern.png')){await say('Superstructure: deck pattern…');const Td=await makeTile('deck_pattern.png',O.ds),Ld=blurred(L,W,W,14),mk=new Float32Array(W*W);
+  for(const p of DECKS){const m=polyMask(p,W);for(let i=0;i<m.length;i++)if(m[i]>mk[i])mk[i]=m[i]}
+  paint(out,mk,W,W,(i,x,y,c)=>{const t=tl(Td,x,y),k=cl(L[i]/(Ld[i]+1),.5,1.4);c[0]=Td.d[t]*k;c[1]=Td.d[t+1]*k;c[2]=Td.d[t+2]*k})}
+ if(O.coverStripes&&has('deck_pattern.png')){await say('Superstructure: covering red and white stripes…');
+  const f=new Float32Array(n),isRed=i=>{const r=src[i*4],g=src[i*4+1],b=src[i*4+2];return cls[i]===3||(r>130&&r-g>70&&r-b>70)},
+   isWhite=i=>{const r=src[i*4],g=src[i*4+1],b=src[i*4+2],mx=Math.max(r,g,b),mn=Math.min(r,g,b);return cls[i]===4||(mn>150&&mx-mn<30)};
+  for(let i=0;i<n;i++)f[i]=isRed(i)?1:0;
+  blur(f,W,W,2,2);const core=new Uint8Array(n);for(let i=0;i<n;i++)core[i]=f[i]>.3?1:0;
+  for(let i=0;i<n;i++)f[i]=core[i];blur(f,W,W,30,2);
+  const pm=polyMask(DECKPOLY,W),cand=new Uint8Array(n);
+  for(let i=0;i<n;i++){const inP=pm[i]>.5;cand[i]=(core[i]||(f[i]>.03&&isWhite(i))||(inP&&(isRed(i)||isWhite(i)||cls[i]===8)))?1:0}
+  for(let i=0;i<n;i++)f[i]=cand[i];blur(f,W,W,3,2);for(let i=0;i<n;i++)f[i]=f[i]>.04?1:0;blur(f,W,W,1,2);
+  for(let i=0;i<n;i++)if(pm[i]>f[i])f[i]=pm[i];
+  const Ts=await makeTile('deck_pattern.png',O.ds);
+  paint(out,f,W,W,(i,x,y,c)=>{const t=tl(Ts,x,y);c[0]=Ts.d[t];c[1]=Ts.d[t+1];c[2]=Ts.d[t+2]})}
+ if(has('character2.png')){await say('Superstructure: placing deck character…');const cv=await cutChar('character2.png');const pl=O.deckPlacements;
+  const clip=O.clip?polyMask(DECKPOLY,W):null;pl.forEach(p=>stamp2(out,W,cv,p[1],p[2],p[3],p[4],p[5],clip))}
+ grade(out,O.sat,O.gam,O.con);if(H.preview)H.preview('super',out,W);
+ const files={},src2={dd0:F[DH+'.dd0'],dd1:F[DH+'.dd1']||F[HULL+'.dd1'],dd2:F[DH+'.dd2']||F[HULL+'.dd2'],dds:F[DH+'.dds']||F[HULL+'.dds']};
+ for(const[e,s,m]of[['dd0',4096,0],['dd1',2048,0],['dd2',1024,0],['dds',512,9]]){
+  if(!src2[e]){await say(`Superstructure: skipped .${e} (needs hull .${e} for its header)`);continue}
+  await say(`Superstructure: compressing .${e}…`);files[`${DH}.${e}`]=makeDDS(out,W,s,m,src2[e],`${DH}.${e}`)}
+ return files}
+
+function gunTex(src,W,scale,Tg){const n=W*W,out=new Uint8ClampedArray(src),L=lumaOf(src,n),Lb=blurred(L,W,W,3);
+ const m=maskOf(i=>src[i*4+2]-src[i*4]>5&&L[i]>95,n,W,W,2),mL=meanL(L,m);
+ paint(out,m,W,W,(i,x,y,c)=>{const t=tl(Tg,x,y),k=cl(L[i]/(Lb[i]+1),.45,1.5)*Math.pow(cl(L[i]/mL,.5,1.2),.8);c[0]=Tg.d[t]*k;c[1]=Tg.d[t+1]*k;c[2]=Tg.d[t+2]*k});
+ grade(out,1.2,.85,1.08);return out}
+async function buildGuns(){const files={};
+ if(has(MB+'.dd0')){await say('Main battery…');const o=decodeDXT1(F[MB+'.dd0']),f=gunTex(o.d,o.w,.4,await makeTile('gun_pattern.png',.4));
+  files[MB+'.dd0']=makeDDS(f,o.w,1024,0,F[MB+'.dd0'],MB+'.dd0');
+  const hs=F[MB+'.dds']||F[HULL+'.dds'];if(hs)files[MB+'.dds']=makeDDS(f,o.w,512,9,hs,MB+'.dds',F[MB+'.dds']?null:1)}
+ for(const nme of[S1,S2])if(has(nme+'.dds')){await say(nme+'…');const o=decodeDXT1(F[nme+'.dds']),f=gunTex(o.d,o.w,.22,await makeTile('gun_pattern.png',.22));files[nme+'.dds']=makeDDS(f,o.w,512,9,F[nme+'.dds'],nme+'.dds')}
+ return files}
+
+// ---------- public API
+const BUILTIN=BI;
+async function buildSkin(files,options={},hooks={}){
+ F={...files};H=hooks;O={...DEFAULTS,...options,targets:{...DEFAULTS.targets,...(options.targets||{})}};
+ const out={};
+ await loadBuiltins();
+ if(O.targets.hull){if(has('hull_pattern.png')&&has(HULL+'.dd0'))Object.assign(out,await buildHull());else await say('Hull skipped: needs the hull original and hull_pattern.png',1)}
+ if(O.targets.super&&has(DH+'.dd0')&&has('super_pattern.png'))Object.assign(out,await buildSuper());
+ if(O.targets.guns&&has('gun_pattern.png'))Object.assign(out,await buildGuns());
+ F={};return out}
+async function packZip(out,JSZip){const z=new JSZip();
+ for(const[n,d]of Object.entries(out)){const dir=n.startsWith('ISB')?DIRS.ship:n.startsWith('IGM')?DIRS.main:DIRS.sec;z.file(dir+n,d)}
+ return z.generateAsync({type:'uint8array'})}
+window.Lepanto={buildSkin,packZip,DEFAULTS,BUILTIN,DIRS,DECKPOLY,DECKS,decodeDXT1,encodeDXT1};
+
+})();
+</script>
+<script>
+(()=>{
+'use strict';
+const L=window.Lepanto,B=L.BUILTIN;
+const $=(s,r=document)=>r.querySelector(s);
+function el(tag,props,...kids){
+  const n=document.createElement(tag);
+  if(props)for(const[k,v]of Object.entries(props)){
+    if(v==null||v===false)continue;
+    if(k==='class')n.className=v;
+    else if(k==='text')n.textContent=v;
+    else if(k.startsWith('on'))n.addEventListener(k.slice(2),v);
+    else if(k==='value'||k==='checked'||k==='disabled'||k==='hidden')n[k]=v;
+    else n.setAttribute(k,v===true?'':v);
+  }
+  for(const c of kids.flat())if(c!=null&&c!==false)n.append(c.nodeType?c:document.createTextNode(String(c)));
+  return n;
+}
+const tick=ms=>new Promise(r=>setTimeout(r,ms));
+const fmtMB=n=>(n/1048576).toFixed(n<10485760?2:1)+' MB';
+const fin=(v,d)=>Number.isFinite(+v)?+v:d;
+
+/* ---------- names ---------- */
+const HULL0='ISB007_Lepanto_1945_a.dd0',DH0='ISB007_Lepanto_1945_DeckHouse_a.dd0',MB0='IGM068_381mm_50_quad_OTTO_a.dd0',
+  S1='IGS014_152mm55_barrels_3_M1936_a.dds',S2='IGS034_90mm50_barrels_2_M1939_a.dds';
+const ORIG=[
+  {k:HULL0,t:'Hull',d:'Hull and waterline sheet, 4096'},
+  {k:DH0,t:'Superstructure and decks',d:'DeckHouse sheet, 4096'},
+  {k:MB0,t:'Main guns, 381 mm quad',d:'Shared with other ships'},
+  {k:S1,t:'Secondary guns, 152 mm',d:'Shared with other ships'},
+  {k:S2,t:'Secondary guns, 90 mm',d:'Shared with other ships'}];
+const PATS=[
+  {k:'hull_pattern.png',t:'Hull pattern',d:'Tiled over the grey hull sides. Needed for the hull.'},
+  {k:'super_pattern.png',t:'Superstructure pattern',d:'Tiled over superstructure walls and mixed with ivory. Needed for the superstructure.'},
+  {k:'deck_pattern.png',t:'Deck pattern',d:'Optional. Used on dark deck areas of the hull sheet and on the wooden decks of the deck sheet.',opt:true},
+  {k:'gun_pattern.png',t:'Gun pattern',d:'Tiled over barrels and mounts. Needed for the guns.'}];
+const CHARS=[
+  {k:'character.png',t:'Hull character',d:'Optional. Stamped on the hull sides. A white background is removed automatically.',opt:true},
+  {k:'character2.png',t:'Deck character',d:'Optional. Stamped on the foredeck. A white background is removed automatically.',opt:true}];
+const IMG_KEYS=[...PATS,...CHARS].map(x=>x.k);
+const PATKEYS=['hull_pattern.png','super_pattern.png','deck_pattern.png','gun_pattern.png'];
+
+/* ---------- colours taken from the patterns ---------- */
+const PAL={};
+const lum=c=>.299*c[0]+.587*c[1]+.114*c[2];
+const sat=c=>{const m=Math.max(...c);return m?(m-Math.min(...c))/m:0};
+const toHex=c=>'#'+c.map(v=>Math.max(0,Math.min(255,Math.round(v))).toString(16).padStart(2,'0')).join('');
+const fitLuma=(c,t)=>{const l=lum(c)||1,f=Math.max(.4,Math.min(1.6,t/l));return c.map(v=>v*f)};
+function medianCut(px,k){
+  if(!px.length)return[];
+  const boxes=[px];
+  while(boxes.length<k){
+    let bi=-1,bs=0,bc=0;
+    boxes.forEach((b,i)=>{if(b.length<2)return;for(let c=0;c<3;c++){let lo=255,hi=0;for(const p of b){if(p[c]<lo)lo=p[c];if(p[c]>hi)hi=p[c]}const r=(hi-lo)*Math.sqrt(b.length);if(r>bs){bs=r;bi=i;bc=c}}});
+    if(bi<0)break;
+    const b=boxes[bi].slice().sort((p,q)=>p[bc]-q[bc]),m=b.length>>1;
+    boxes.splice(bi,1,b.slice(0,m),b.slice(m));
+  }
+  return boxes.map(b=>{const s=[0,0,0];for(const p of b)for(let c=0;c<3;c++)s[c]+=p[c];return{rgb:s.map(v=>Math.round(v/b.length)),share:b.length/px.length}}).sort((a,b)=>b.share-a.share);
+}
+async function palette(buf){
+  const bm=await createImageBitmap(new Blob([buf])),n=48,c=document.createElement('canvas');
+  c.width=c.height=n;
+  const x=c.getContext('2d',{willReadFrequently:true});x.imageSmoothingQuality='high';x.drawImage(bm,0,0,n,n);if(bm.close)bm.close();
+  const d=x.getImageData(0,0,n,n).data,px=[];
+  for(let i=0;i<d.length;i+=4)if(d[i+3]>8)px.push([d[i],d[i+1],d[i+2]]);
+  return medianCut(px,6);
+}
+function swatchColours(){
+  const out=[];
+  for(const k of['hull_pattern.png','super_pattern.png','deck_pattern.png'])
+    for(const c of(PAL[k]||[]))if(!out.some(o=>Math.hypot(o[0]-c.rgb[0],o[1]-c.rgb[1],o[2]-c.rgb[2])<24))out.push(c.rgb);
+  return out.slice(0,12);
+}
+const NAMES=['Hull','Superstructure','Guns'];
+
+/* ---------- storage ---------- */
+const idb={db:null,
+  open(){return new Promise(res=>{try{const r=indexedDB.open('lepanto-skin',1);r.onupgradeneeded=()=>r.result.createObjectStore('files');r.onsuccess=()=>{idb.db=r.result;res()};r.onerror=()=>res();r.onblocked=()=>res()}catch(e){res()}})},
+  run(mode,fn){return new Promise(res=>{if(!idb.db)return res();try{const t=idb.db.transaction('files',mode),r=fn(t.objectStore('files'));t.oncomplete=()=>res(r&&r.result);t.onerror=t.onabort=()=>res()}catch(e){res()}})},
+  put(k,v){return idb.run('readwrite',s=>s.put(v,k))},
+  del(k){return idb.run('readwrite',s=>s.delete(k))},
+  clear(){return idb.run('readwrite',s=>s.clear())},
+  all(){return new Promise(res=>{if(!idb.db)return res([]);try{const out=[],r=idb.db.transaction('files','readonly').objectStore('files').openCursor();r.onsuccess=()=>{const c=r.result;if(c){out.push([c.key,c.value]);c.continue()}else res(out)};r.onerror=()=>res(out)}catch(e){res([])}})}
+};
+const SKEY='lepanto.settings.v2';
+const isHex=v=>typeof v==='string'&&/^#[0-9a-f]{6}$/i.test(v);
+function cleanPl(p,deck){
+  if(!p||typeof p!=='object')return null;
+  const o={name:String(p.name||'Character').slice(0,60),x:Math.round(fin(p.x,2000)),y:Math.round(fin(p.y,2000)),h:Math.max(8,Math.round(fin(p.h,200))),flip:!!p.flip};
+  if(deck)o.rot=[0,90,180,270].includes(+p.rot)?+p.rot:0;
+  return o;
+}
+function defaults(){
+  const D=L.DEFAULTS;
+  return {sat:D.sat,gam:D.gam,con:D.con,hs:D.hs,ds:D.ds,ss:D.ss,iv:D.iv,cu:D.cu,cd:D.cd,cs:D.cs,
+    deckPattern:D.deckPattern,clip:D.clip,coverStripes:D.coverStripes!==false,targets:{...D.targets},
+    pl:D.placements.map(p=>({name:p[0],x:p[1],y:p[2],h:p[3],flip:!!p[4]})),
+    dpl:D.deckPlacements.map(p=>({name:p[0],x:p[1],y:p[2],h:p[3],flip:!!p[4],rot:p[5]||0}))};
+}
+function loadS(){
+  const d=defaults();
+  try{
+    const j=JSON.parse(localStorage.getItem(SKEY)||'null');
+    if(j&&typeof j==='object'){
+      for(const k of['sat','gam','con','hs','ds','ss','iv'])if(Number.isFinite(+j[k]))d[k]=+j[k];
+      for(const k of['cu','cd','cs'])if(isHex(j[k]))d[k]=j[k];
+      for(const k of['deckPattern','clip','coverStripes'])if(typeof j[k]==='boolean')d[k]=j[k];
+      if(j.targets)for(const k of Object.keys(d.targets))if(typeof j.targets[k]==='boolean')d.targets[k]=j.targets[k];
+      if(Array.isArray(j.pl))d.pl=j.pl.map(p=>cleanPl(p,false)).filter(Boolean);
+      if(Array.isArray(j.dpl))d.dpl=j.dpl.map(p=>cleanPl(p,true)).filter(Boolean);
+    }
+  }catch(e){}
+  return d;
+}
+
+/* ---------- state ---------- */
+let S=loadS();
+const FILES=new Map(),META={},ERR={},WARN={},THUMB={};
+const UNDER={hull:'none',deck:'none'},UIMG={hull:{orig:null,built:null},deck:{orig:null,built:null}};
+let BUILT=null,building=false,dirty=false,storeOK=false;
+const saveS=()=>{try{localStorage.setItem(SKEY,JSON.stringify(S))}catch(e){}markDirty()};
+function markDirty(){dirty=true;if(BUILT)$('#resultNote').textContent=resultText()+' Settings or files changed since this build.'}
+
+const has=k=>FILES.has(k);
+function missing(t){
+  const m=[];
+  if(t==='hull'){if(!has(HULL0))m.push('hull original');if(!has('hull_pattern.png'))m.push('hull pattern')}
+  else if(t==='super'){if(!has(DH0))m.push('superstructure original');if(!has('super_pattern.png'))m.push('superstructure pattern')}
+  else{if(!has('gun_pattern.png'))m.push('gun pattern');if(!has(MB0)&&!has(S1)&&!has(S2))m.push('a gun original')}
+  return m;
+}
+const avail=()=>({hull:!missing('hull').length,super:!missing('super').length,guns:!missing('guns').length});
+const eff=t=>S.targets[t]&&avail()[t];
+
+/* ---------- tabs ---------- */
+const TABS=['files','look','place','build'];
+function showTab(id,focus){
+  TABS.forEach(t=>{const on=t===id;const b=$('#t-'+t);b.setAttribute('aria-selected',String(on));b.tabIndex=on?0:-1;$('#tab-'+t).hidden=!on});
+  if(focus)$('#t-'+id).focus();
+  if(id==='place'){drawMap('hull');drawMap('deck')}
+  if(id==='build')renderBuild();
+}
+TABS.forEach((t,i)=>{
+  $('#t-'+t).addEventListener('click',()=>showTab(t));
+  $('#t-'+t).addEventListener('keydown',e=>{
+    const k=e.key;let j=null;
+    if(k==='ArrowDown'||k==='ArrowRight')j=(i+1)%TABS.length;
+    else if(k==='ArrowUp'||k==='ArrowLeft')j=(i+TABS.length-1)%TABS.length;
+    else if(k==='Home')j=0;else if(k==='End')j=TABS.length-1;
+    if(j!=null){e.preventDefault();showTab(TABS[j],true)}
+  });
+});
+
+/* ---------- header chips ---------- */
+function renderChips(){
+  const a=avail();
+  $('#chips').replaceChildren(...[['hull',0],['super',1],['guns',2]].map(([k,i])=>
+    el('span',{class:'chip '+(a[k]?'on':''),title:a[k]?'Ready to build':'Needs: '+missing(k).join(', ')},NAMES[i]+(a[k]?' ready':' needs files'))));
+}
+
+/* ---------- files ---------- */
+async function imgMeta(buf){const bm=await createImageBitmap(new Blob([buf]));const m={w:bm.width,h:bm.height};if(bm.close)bm.close();return m}
+function setThumb(key,buf){if(THUMB[key])URL.revokeObjectURL(THUMB[key]);THUMB[key]=URL.createObjectURL(new Blob([buf]))}
+function checkOrig(key,buf){
+  const n=B[key].n;
+  if(buf.byteLength!==n)return `Wrong size: ${buf.byteLength.toLocaleString()} bytes, expected ${n.toLocaleString()}. This is not the unmodified original.`;
+  const dv=new DataView(buf);
+  if(dv.getUint32(0,true)!==0x20534444)return 'Not a DDS file.';
+  if(String.fromCharCode(...new Uint8Array(buf,84,4))!=='DXT1')return 'Not a DXT1 texture.';
+  return null;
+}
+function rainbow(buf){
+  const dv=new DataView(buf),n=(buf.byteLength-128)>>3,st=Math.max(1,Math.floor(n/4000));let s=0,c=0;
+  for(let k=0;k<n;k+=st){const v=dv.getUint16(128+k*8,true),r=(v>>11&31)*255/31,g=(v>>5&63)*255/63,b=(v&31)*255/31;s+=Math.max(r,g,b)-Math.min(r,g,b);c++}
+  return c>0&&s/c>80;
+}
+async function addFile(key,buf){
+  delete ERR[key];delete WARN[key];
+  if(B[key]){
+    const e=checkOrig(key,buf);
+    if(e){ERR[key]=e;return false}
+    if(rainbow(buf))WARN[key]='This looks like the rainbow test grid, not the original. Extract the originals again with the WoWS Toolkit.';
+  }else{
+    try{META[key]=await imgMeta(buf)}catch(e){ERR[key]='The browser cannot read this as an image.';return false}
+    setThumb(key,buf);
+    if(PATKEYS.includes(key)){try{PAL[key]=await palette(buf)}catch(e){PAL[key]=[]}}
+  }
+  FILES.set(key,buf);
+  await idb.put(key,buf);
+  if(key===HULL0){UIMG.hull.orig=null;if(UNDER.hull==='orig')UNDER.hull='none'}
+  if(key===DH0){UIMG.deck.orig=null;if(UNDER.deck==='orig')UNDER.deck='none'}
+  markDirty();
+  return true;
+}
+async function removeFile(key){
+  FILES.delete(key);delete ERR[key];delete WARN[key];delete META[key];delete PAL[key];
+  if(THUMB[key]){URL.revokeObjectURL(THUMB[key]);delete THUMB[key]}
+  await idb.del(key);
+  if(key===HULL0){UIMG.hull.orig=null;if(UNDER.hull==='orig')UNDER.hull='none'}
+  if(key===DH0){UIMG.deck.orig=null;if(UNDER.deck==='orig')UNDER.deck='none'}
+  markDirty();
+}
+function routeName(name){
+  const n=name.toLowerCase().replace(/ \(\d+\)(?=\.[^.]+$)/,'').replace(/_a_\d+(?=\.)/,'_a');
+  for(const k of Object.keys(B))if(k.toLowerCase()===n)return k;
+  const base=n.replace(/\.[^.]+$/,'');
+  for(const p of['hull','deck','super','gun'])if(base.startsWith(p+'_pattern'))return p+'_pattern.png';
+  if(base.startsWith('character2'))return 'character2.png';
+  if(base.startsWith('character'))return 'character.png';
+  return null;
+}
+function say(msg,bad){const n=$('#notice');n.textContent=msg;n.hidden=!msg;n.className='notice'+(bad?' bad':'')}
+async function importZip(file){
+  if(typeof JSZip==='undefined')throw new Error('The ZIP library did not load. Reload the page and try again');
+  say('Opening '+file.name+'…');await tick(30);
+  const zip=await JSZip.loadAsync(file);
+  const cand={};
+  zip.forEach((path,entry)=>{
+    if(entry.dir||/(^|\/)__MACOSX\//.test(path))return;
+    const key=routeName(path.split('/').pop());
+    if(!key||!(ORIG.some(o=>o.k===key)||IMG_KEYS.includes(key)))return;
+    (cand[key]=cand[key]||[]).push(entry);
+  });
+  let added=0;
+  for(const[key,list]of Object.entries(cand)){
+    /* copies under res_mods are often test grids, so try them last */
+    list.sort((a,b)=>/res_mods/i.test(a.name)-/res_mods/i.test(b.name));
+    let good=false;
+    for(const entry of list){
+      say('Reading '+entry.name.split('/').pop()+' from the ZIP…');await tick(20);
+      const buf=await entry.async('arraybuffer');
+      if(await addFile(key,buf)){added=good?added:added+1;if(!WARN[key]){good=true;break}}
+    }
+    if(has(key))delete ERR[key];
+  }
+  if(!added)throw new Error('none of the five originals were found inside');
+  return added;
+}
+async function handleFiles(list,forceKey){
+  const files=[...list];if(!files.length)return;
+  let ok=0,extra=0;const bad=[],unknown=[];
+  say('Reading '+files.length+' file'+(files.length>1?'s':'')+'…');
+  for(const f of files){
+    if(/\.zip$/i.test(f.name)&&!forceKey){
+      try{ok+=await importZip(f)}catch(e){bad.push(f.name+' ('+(e&&e.message||'could not be read')+')')}
+      continue;
+    }
+    const key=forceKey||routeName(f.name);
+    if(!key){unknown.push(f.name);continue}
+    const buf=await f.arrayBuffer();
+    const done=await addFile(key,buf);
+    if(done){ok++;if(B[key]&&!ORIG.some(o=>o.k===key))extra++}else bad.push(f.name);
+  }
+  const parts=[];
+  if(ok)parts.push(`Added ${ok} file${ok>1?'s':''}.`);
+  const left=ORIG.filter(o=>!has(o.k)).map(o=>o.t);
+  if(files.some(f=>/\.zip$/i.test(f.name))&&left.length)parts.push(`Still missing: ${left.join(', ')}.`);
+  if(extra)parts.push(`${extra} extra DDS file${extra>1?'s were':' was'} accepted but is not required.`);
+  if(bad.length)parts.push(`Not accepted: ${bad.join(', ')} (see the messages below).`);
+  if(unknown.length)parts.push(`Could not tell what these are: ${unknown.join(', ')}. Use the Choose button on the matching row instead.`);
+  say(parts.join(' '),bad.length>0||unknown.length>0);
+  renderFiles();renderChips();renderBuild();renderLook();
+}
+function fileRow(def,isImg){
+  const k=def.k,have=has(k),err=ERR[k],warn=WARN[k];
+  const buf=FILES.get(k);
+  const stat=have?`Loaded · ${fmtMB(buf.byteLength)}${META[k]?` · ${META[k].w}×${META[k].h}`:''}`:(def.opt?'Not added (optional)':'Missing');
+  return el('div',{class:'frow'},
+    isImg&&have&&THUMB[k]?el('img',{class:'thumb',src:THUMB[k],alt:''}):null,
+    el('div',{class:'fmain'},
+      el('span',{class:'fname',text:def.t}),
+      el('span',{class:'fsub',text:isImg?k:k}),
+      def.d?el('span',{class:'fnote',text:def.d}):null,
+      el('span',{class:'fstat '+(have?'ok':def.opt?'opt':'miss'),text:stat}),
+      warn?el('span',{class:'fwarn',text:warn}):null,
+      err?el('span',{class:'ferr',text:(have?'Not replaced. ':'')+err}):null),
+    el('div',{class:'fact'},
+      el('button',{class:'btn small',type:'button',onclick:()=>{const p=$('#pickOne');p.dataset.key=k;p.accept=isImg?'image/*':'.dd0,.dd1,.dd2,.dds';p.value='';p.click()}},have?'Replace':'Choose…'),
+      have?el('button',{class:'btn small ghost',type:'button',onclick:async()=>{await removeFile(k);renderFiles();renderChips();renderBuild();renderLook()}},'Remove'):null));
+}
+function renderFiles(){
+  $('#fileGroups').replaceChildren(
+    el('div',{class:'group'},el('h3',{text:'Original game textures'}),
+      el('p',{class:'hint',text:'Unmodified DXT1 files from the game. Extract them with the WoWS Toolkit (Resource Unpacker, Packages). Do not take them from res_mods: if you installed test grids there, those are not originals. The smaller mip files (.dd1, .dd2, .dds) are not needed; their headers are built in.'}),
+      ...ORIG.map(o=>fileRow(o,false))),
+    el('div',{class:'group'},el('h3',{text:'Patterns'}),...PATS.map(o=>fileRow(o,true))),
+    el('div',{class:'group'},el('h3',{text:'Characters'}),...CHARS.map(o=>fileRow(o,true))));
+  $('#storeNote').textContent=storeOK?'Saved in this browser only. Nothing is uploaded.':'Saving is unavailable in this view, so files must be added again next visit.';
+}
+const drop=$('#drop');
+drop.addEventListener('click',()=>{const p=$('#dropInput');p.value='';p.click()});
+drop.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();drop.click()}});
+$('#dropInput').addEventListener('change',e=>handleFiles(e.target.files));
+$('#pickOne').addEventListener('change',e=>{const k=e.target.dataset.key;handleFiles(e.target.files,k)});
+['dragenter','dragover'].forEach(t=>drop.addEventListener(t,e=>{e.preventDefault();drop.classList.add('over')}));
+['dragleave','drop'].forEach(t=>drop.addEventListener(t,e=>{e.preventDefault();drop.classList.remove('over')}));
+drop.addEventListener('drop',e=>{if(e.dataTransfer)handleFiles(e.dataTransfer.files)});
+['dragover','drop'].forEach(t=>window.addEventListener(t,e=>{if(e.target!==drop&&!drop.contains(e.target))e.preventDefault()}));
+let clearArmed=null;
+$('#clearAll').addEventListener('click',async e=>{
+  const b=e.currentTarget;
+  if(!clearArmed){b.textContent='Click again to remove everything';clearArmed=setTimeout(()=>{clearArmed=null;b.textContent='Remove all saved files'},3500);return}
+  clearTimeout(clearArmed);clearArmed=null;b.textContent='Remove all saved files';
+  for(const k of[...FILES.keys()])await removeFile(k);
+  await idb.clear();say('All saved files removed.');renderFiles();renderChips();renderBuild();renderLook();
+});
+
+/* ---------- look ---------- */
+function sliderRow(key,label,min,max,step,hint,fmt=v=>v.toFixed(2)){
+  const out=el('output',{for:'r-'+key,text:fmt(S[key])});
+  const inp=el('input',{type:'range',min,max,step,value:S[key],id:'r-'+key});
+  inp.addEventListener('input',()=>{S[key]=parseFloat(inp.value);out.textContent=fmt(S[key]);saveS()});
+  return el('div',{class:'srow'},el('label',{for:'r-'+key,text:label}),out,inp,hint?el('p',{class:'hint',text:hint}):null);
+}
+function colorRow(key,label,hint){
+  const out=el('output',{text:S[key].toLowerCase()});
+  const inp=el('input',{type:'color',id:'c-'+key,value:S[key],'aria-label':label});
+  inp.addEventListener('input',()=>{S[key]=inp.value;out.textContent=inp.value;saveS()});
+  const sw=swatchColours();
+  return el('div',{class:'cgroup'},
+    el('div',{class:'crow'},el('div',{class:'cl'},el('label',{for:'c-'+key,text:label}),el('small',{text:hint})),out,inp),
+    sw.length?el('div',{class:'sw',role:'group','aria-label':'Colours from your patterns for '+label},
+      ...sw.map(c=>{const hx=toHex(c);return el('button',{type:'button',class:'swb',title:'Use '+hx,'aria-label':'Use '+hx,style:'background:'+hx,onclick:()=>{S[key]=hx;saveS();renderLook()}})})):null);
+}
+function autoMatch(){
+  const hull=PAL['hull_pattern.png']||PAL['deck_pattern.png']||PAL['super_pattern.png'];
+  const sup=PAL['super_pattern.png']||hull;
+  if(!hull||!hull.length){$('#matchNote').textContent='Add a pattern on the Files step first.';return}
+  const body=p=>{const b=p.filter(c=>c.share>=.04);return b.length?b:p};
+  const darkest=p=>body(p).slice().sort((a,b)=>lum(a.rgb)-lum(b.rgb))[0];
+  const accent=p=>{const q=body(p).slice().sort((a,b)=>sat(b.rgb)-sat(a.rgb))[0];return sat(q.rgb)>.18?q:darkest(p)};
+  S.cu=toHex(fitLuma(accent(hull).rgb,45));
+  S.cd=toHex(fitLuma(darkest(hull).rgb,40));
+  S.cs=toHex(fitLuma(darkest(sup).rgb,40));
+  saveS();renderLook();
+  $('#matchNote').textContent='Matched to your patterns. Fine-tune with the pickers or the swatches.';
+}
+function checkRow(key,label,hint){
+  const cb=el('input',{type:'checkbox',id:'k-'+key,checked:!!S[key]});
+  cb.addEventListener('change',()=>{S[key]=cb.checked;saveS()});
+  return el('label',{class:'check',for:'k-'+key},cb,el('span',{},label,el('small',{text:hint})));
+}
+function renderLook(){
+  const f2=v=>v.toFixed(2);
+  $('#lookBody').replaceChildren(
+    el('div',{class:'group'},el('h3',{text:'Colour grade'}),
+      sliderRow('sat','Saturation',0.4,2.2,0.01,'Colour strength after painting. Above 1 is more vivid.'),
+      sliderRow('gam','Brightness curve',0.5,1.3,0.01,'Lower is brighter, higher is darker.'),
+      sliderRow('con','Contrast',0.7,1.6,0.01)),
+    el('div',{class:'group'},el('h3',{text:'Pattern size'}),
+      el('p',{class:'hint',text:'Scale applied to your pattern image before it is tiled. Smaller gives a finer pattern.'}),
+      sliderRow('hs','Hull plating',0.1,1.5,0.01),
+      sliderRow('ds','Decks',0.1,1.5,0.01),
+      sliderRow('ss','Superstructure',0.1,1.5,0.01)),
+    el('div',{class:'group'},el('h3',{text:'Colours'}),
+      el('div',{class:'actions',style:'padding:2px 0 10px'},
+        el('button',{class:'btn small',type:'button',id:'matchBtn',disabled:!swatchColours().length,onclick:autoMatch},'Match to patterns'),
+        el('span',{class:'hint',id:'matchNote',text:swatchColours().length?'Picks a fitting colour for each area from your hull and superstructure patterns. The swatches under each colour are taken from the patterns too.':'Add a pattern on the Files step to match colours to it.'})),
+      colorRow('cu','Underwater band','The olive strip along the waterline.'),
+      colorRow('cd','Dark hull patches','The near-black areas of the hull sheet.'),
+      colorRow('cs','Dark superstructure areas','Dark panels on the deck sheet.')),
+    el('div',{class:'group'},el('h3',{text:'Superstructure and decks'}),
+      sliderRow('iv','Ivory mix',0,1,0.01,'0 keeps your pattern as it is, 1 is solid ivory on the walls.'),
+      checkRow('deckPattern','Paint wooden decks with the deck pattern','Needs the deck pattern file. Covers the big deck, the round platform and the foredeck wedge.'),
+      checkRow('coverStripes','Cover every red and white stripe completely','Paints all red and white stripes on the deck sheet with the deck pattern, flat so no ghost stripes show through. This includes the foredeck wedge and the small stripe patch at the right edge. Needs the deck pattern file.'),
+      checkRow('clip','Keep the deck character inside the foredeck wedge','Stops the character spilling over the edge of the red-striped area.')));
+}
+let resetArmed=null;
+$('#resetAll').addEventListener('click',e=>{
+  const b=e.currentTarget;
+  if(!resetArmed){b.textContent='Click again to reset everything on Look and Placement';resetArmed=setTimeout(()=>{resetArmed=null;b.textContent='Reset look and placement to defaults'},3500);return}
+  clearTimeout(resetArmed);resetArmed=null;b.textContent='Reset look and placement to defaults';
+  const t=S.targets;S=defaults();S.targets=t;saveS();renderLook();renderPl('hull');renderPl('deck');drawMap('hull');drawMap('deck');
+});
+
+/* ---------- placement ---------- */
+const ZONES=[
+  {id:'C',short:'C port mid',y0:2520,y1:2739,x0:1150,flip:false},
+  {id:'D',short:'D stbd mid',y0:2862,y1:3074,x0:1150,flip:true},
+  {id:'F',short:'F port bow',y0:3640,y1:3958,x0:0,flip:false},
+  {id:'E',short:'E stbd bow',y0:3205,y1:3508,x0:0,flip:true},
+  {id:'A',short:'A port stern',y0:1827,y1:2036,x0:0,flip:false,unused:true},
+  {id:'B',short:'B stbd stern',y0:2168,y1:2377,x0:0,flip:true,unused:true}];
+const ZLABEL={C:'port, mid',D:'starboard, mid (mirrored)',F:'port, bow',E:'starboard, bow (mirrored)',A:'port, stern (thin)',B:'starboard, stern (thin)'};
+const ORIENT=[
+  {l:'Along the deck (default)',flip:true,rot:180},
+  {l:'Along the deck, reversed',flip:true,rot:0},
+  {l:'Across the deck, 90°',flip:true,rot:90},
+  {l:'Across the deck, 270°',flip:true,rot:270}];
+const DECKNAMES=['Foredeck wedge','Wooden deck','Round platform'];
+const arrOf=w=>w==='hull'?S.pl:S.dpl;
+const num=v=>Number.isFinite(v)?Math.round(v*10)/10:0;
+
+function drawMap(which,hi){
+  const svg=$('#map-'+which);if(!svg)return;
+  const arr=arrOf(which),img=UIMG[which][UNDER[which]]||null;
+  const m=META[which==='hull'?'character.png':'character2.png'];const asp=m?m.w/m.h:0.5;
+  let s='<rect class="m-bg" width="4096" height="4096"/>';
+  if(img)s+=`<image href="${img}" x="0" y="0" width="4096" height="4096"/>`;
+  const rows=which==='deck'?16:8,rh=4096/rows;
+  for(let i=1;i<8;i++)s+=`<line class="m-grid" x1="${i*512}" y1="0" x2="${i*512}" y2="4096"/>`;
+  for(let j=1;j<rows;j++)s+=`<line class="m-grid" x1="0" y1="${j*rh}" x2="4096" y2="${j*rh}"/>`;
+  if(which==='hull'){
+    for(const z of ZONES){
+      const cls=z.unused?'m-zu':z.flip?'m-zs':'m-zp';
+      s+=`<rect class="m-z ${cls}" x="${z.x0}" y="${z.y0}" width="${4096-z.x0}" height="${z.y1-z.y0}"/>`;
+      s+=`<text class="m-lab" x="${z.x0+40}" y="${z.y0+95}">${z.id} ${ZLABEL[z.id]}</text>`;
+    }
+    s+=`<text class="m-axis" x="40" y="4070">bow · x · stern</text><text class="m-axis" x="4056" y="4070" text-anchor="end">x 4096</text>`;
+  }else{
+    'ABCDEFGH'.split('').forEach((c,i)=>{s+=`<text class="m-axis" x="${i*512+24}" y="84">${c}</text>`});
+    for(let j=1;j<=16;j++)s+=`<text class="m-axis" x="14" y="${(j-1)*256+170}" style="font-size:60px">${j}</text>`;
+    L.DECKS.forEach((p,i)=>{
+      s+=`<polygon class="m-poly ${i===0?'w':''}" points="${p.map(q=>q[0]+','+q[1]).join(' ')}"/>`;
+      s+=`<text class="m-lab" style="font-size:70px" x="${p[0][0]+60}" y="${p[0][1]+120}">${DECKNAMES[i]||''}</text>`;
+    });
+    s+=`<text class="m-axis" x="4056" y="4070" text-anchor="end">x → bow</text>`;
+  }
+  arr.forEach((p,i)=>{
+    const w=num(p.h*asp),h=num(p.h),rot=which==='deck'?(p.rot||0):0,x=num(p.x),y=num(p.y);
+    const bar=Math.max(16,h*0.06);
+    s+=`<g class="${i===hi?'hi':''}"><g transform="translate(${x} ${y}) rotate(${rot})"><rect class="m-box" x="${-w/2}" y="${-h/2}" width="${w}" height="${h}"/><rect class="m-head" x="${-w*0.25}" y="${-h/2}" width="${w*0.5}" height="${bar}"/></g><text class="m-idx" x="${x}" y="${y}">${i+1}</text></g>`;
+  });
+  svg.innerHTML=s;
+}
+function numField(label,p,k,which,min){
+  const inp=el('input',{type:'number',step:1,value:p[k]});
+  inp.addEventListener('input',()=>{const v=parseFloat(inp.value);if(!Number.isFinite(v))return;p[k]=Math.max(min,Math.round(v));saveS();drawMap(which,arrOf(which).indexOf(p))});
+  inp.addEventListener('blur',()=>{inp.value=p[k]});
+  return el('label',{},label,inp);
+}
+function block(which,p,i){
+  const name=el('input',{type:'text',value:p.name,maxlength:60,'aria-label':'Name of character '+(i+1)});
+  name.addEventListener('input',()=>{p.name=name.value;saveS()});
+  const flip=el('input',{type:'checkbox',checked:!!p.flip});
+  flip.addEventListener('change',()=>{p.flip=flip.checked;saveS();drawMap(which,i)});
+  let rot=null;
+  if(which==='deck'){
+    rot=el('select',{'aria-label':'Rotation'},...[0,90,180,270].map(r=>el('option',{value:r,text:r+'°'})));
+    rot.value=String(p.rot||0);
+    rot.addEventListener('change',()=>{p.rot=+rot.value;saveS();drawMap(which,i)});
+  }
+  const b=el('div',{class:'pblock'},
+    el('div',{class:'phd'},el('span',{class:'pidx',text:String(i+1)}),name,
+      el('button',{class:'btn small ghost danger',type:'button',onclick:()=>{arrOf(which).splice(i,1);saveS();renderPl(which);drawMap(which)}},'Remove')),
+    el('div',{class:'pfields'},
+      numField('X',p,'x',which,0),numField('Y',p,'y',which,0),numField('Height',p,'h',which,8),
+      rot?el('label',{},'Rotation',rot):null,
+      el('label',{class:'fl'},flip,'Flip')));
+  const hl=()=>{b.classList.add('hi');drawMap(which,i)},un=()=>{b.classList.remove('hi');drawMap(which)};
+  b.addEventListener('pointerenter',hl);b.addEventListener('pointerleave',un);
+  b.addEventListener('focusin',hl);b.addEventListener('focusout',un);
+  return b;
+}
+function renderPl(which){
+  const host=$('#pl-'+which),arr=arrOf(which);
+  host.replaceChildren(...(arr.length?arr.map((p,i)=>block(which,p,i)):[el('p',{class:'empty',text:which==='hull'?'No hull characters. Add one below.':'No deck character. Add one below.'})]));
+}
+function buildPane(which){
+  const isHull=which==='hull';
+  const zoneSel=isHull?el('select',{id:'zone-sel','aria-label':'Strip'},...ZONES.map(z=>el('option',{value:z.id,text:z.id+' · '+ZLABEL[z.id]}))):null;
+  const orSel=!isHull?el('select',{id:'orient-sel','aria-label':'Orientation'},...ORIENT.map((o,i)=>el('option',{value:i,text:o.l}))):null;
+  const add=el('button',{class:'btn',type:'button',onclick:()=>{
+    if(isHull){
+      const z=ZONES.find(q=>q.id===zoneSel.value);
+      S.pl.push({name:z.short,x:z.x0>0?2600:1200,y:Math.round((z.y0+z.y1)/2),h:Math.round((z.y1-z.y0)*0.88),flip:z.flip});
+    }else{
+      const o=ORIENT[+orSel.value];
+      S.dpl.push({name:'deck character',x:1750,y:2130,h:640,flip:o.flip,rot:o.rot});
+    }
+    saveS();renderPl(which);drawMap(which);
+  }},'Add character');
+  const radios=['none','orig','built'].map(v=>{
+    const labelText={none:'None',orig:'Original sheet',built:'Last build'}[v];
+    const inp=el('input',{type:'radio',name:'under-'+which,value:v,checked:v==='none'});
+    inp.addEventListener('change',()=>setUnder(which,v));
+    return el('label',{id:`ul-${which}-${v}`},inp,labelText);
+  });
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  svg.setAttribute('viewBox','0 0 4096 4096');svg.id='map-'+which;svg.setAttribute('role','img');
+  svg.setAttribute('aria-label',(isHull?'Hull':'Deck')+' sheet map with character positions');
+  return el('div',{id:'pane-'+which,hidden:which!=='hull'},
+    el('div',{class:'split'},
+      el('div',{class:'listcol'},
+        el('div',{id:'pl-'+which,style:'display:flex;flex-direction:column;gap:12px'}),
+        el('div',{class:'addrow'},isHull?zoneSel:orSel,add),
+        el('p',{class:'hint',text:isHull
+          ?'X runs from the bow (small) to the stern (large). Starboard strips are mirrored in the texture, so tick Flip there. Port strips C and F and starboard strips D and E are the ones in use; A and B are thin and unused.'
+          :'The deck sheet is seen from above with the bow at the right. An unmirrored character needs Flip with 180°. Keep clear of the forward turret and barrels, which cover about x 0 to 1100.'})),
+      el('div',{class:'mapcol'},
+        el('div',{class:'under'},el('span',{text:'Underlay'}),...radios),
+        el('div',{class:'mapwrap'},svg),
+        el('p',{class:'hint',id:'mapmsg-'+which,text:'Grid lines every 512 px'+(isHull?'.':' across and 256 px down; the letters and numbers are the cell labels (D-A6 and so on).')}))));
+}
+function syncUnder(which){
+  ['none','orig','built'].forEach(v=>{
+    const lab=$(`#ul-${which}-${v}`),inp=lab.querySelector('input');
+    inp.checked=UNDER[which]===v;
+    const off=(v==='orig'&&!has(which==='hull'?HULL0:DH0))||(v==='built'&&!UIMG[which].built);
+    inp.disabled=off;lab.className=off?'off':'';
+  });
+}
+async function setUnder(which,mode){
+  const msg=$('#mapmsg-'+which);
+  if(mode==='orig'&&!UIMG[which].orig){
+    const buf=FILES.get(which==='hull'?HULL0:DH0);
+    if(!buf){msg.textContent='Add the original texture on the Files step first.';syncUnder(which);return}
+    try{
+      msg.textContent='Decoding the original sheet…';await tick(40);
+      const o=L.decodeDXT1(buf);
+      UIMG[which].orig=thumb(o.d,o.w,1024).toDataURL('image/jpeg',0.85);
+      msg.textContent='Showing the original sheet.';
+    }catch(e){msg.textContent=e.message;UNDER[which]='none';syncUnder(which);drawMap(which);return}
+  }
+  UNDER[which]=mode;syncUnder(which);drawMap(which);
+}
+function showSheet(w){
+  $('#pane-hull').hidden=w!=='hull';$('#pane-deck').hidden=w!=='deck';
+  $('#seg-hull').setAttribute('aria-pressed',String(w==='hull'));$('#seg-deck').setAttribute('aria-pressed',String(w==='deck'));
+  syncUnder(w);drawMap(w);
+}
+$('#seg-hull').addEventListener('click',()=>showSheet('hull'));
+$('#seg-deck').addEventListener('click',()=>showSheet('deck'));
+
+/* ---------- thumbnails ---------- */
+function thumb(d,w,size){
+  const st=Math.max(1,Math.floor(w/size)),n=Math.floor(w/st),c=document.createElement('canvas');
+  c.width=c.height=n;
+  const x=c.getContext('2d'),im=x.createImageData(n,n),o=im.data,step=Math.max(1,st>>1);
+  for(let y=0;y<n;y++)for(let xx=0;xx<n;xx++){
+    let r=0,g=0,b=0,k=0;
+    for(let dy=0;dy<st;dy+=step)for(let dx=0;dx<st;dx+=step){const j=((y*st+dy)*w+xx*st+dx)*4;r+=d[j];g+=d[j+1];b+=d[j+2];k++}
+    const q=(y*n+xx)*4;o[q]=r/k;o[q+1]=g/k;o[q+2]=b/k;o[q+3]=255;
+  }
+  x.putImageData(im,0,0);return c;
+}
+
+/* ---------- build ---------- */
+function renderBuild(){
+  const a=avail(),host=$('#targets');
+  const defs=[['hull','Hull','Hull sheet: 4 files (.dd0, .dd1, .dd2, .dds)'],
+    ['super','Superstructure and decks','DeckHouse sheet: 4 files'],
+    ['guns','Guns','Up to 4 files. These textures are shared with other ships that use the same guns.']];
+  host.replaceChildren(...defs.map(([k,t,d])=>{
+    const ok=a[k];
+    const cb=el('input',{type:'checkbox',id:'tg-'+k,checked:S.targets[k]&&ok,disabled:!ok});
+    cb.addEventListener('change',()=>{S.targets[k]=cb.checked;saveS();renderBuild()});
+    return el('div',{class:'trow'},
+      el('label',{class:'check',for:'tg-'+k},cb,el('span',{},el('strong',{text:t}),el('small',{text:d}))),
+      el('span',{class:'tstat '+(ok?'ok':'miss'),text:ok?'Ready':'Needs '+missing(k).join(' and ')}));
+  }));
+  $('#go').disabled=building||!['hull','super','guns'].some(eff);
+  $('#go').textContent=building?'Building…':'Build skin';
+  const D=L.DIRS;
+  $('#installBody').replaceChildren(
+    el('p',{text:'Copy the res_mods folder from the ZIP into the game build folder the client actually runs from, usually bin/<build number>/. Merge when asked. Repeat after every client update.'}),
+    el('p',{},'Ship textures go to ',el('code',{text:D.ship}),'.'),
+    el('p',{},'Main guns go to ',el('code',{text:D.main}),', secondary guns to ',el('code',{text:D.sec}),'.'),
+    el('p',{text:'Gun textures are shared with other ships, so those ships change too. The hull and DeckHouse sheets need all four resolutions replaced, otherwise only the waterline edge changes. The tool does that for you.'}));
+}
+const logEl=$('#log');
+let t0=0;
+function log(msg,bad){
+  const li=el('li',{class:bad?'err':''},el('time',{text:'+'+((performance.now()-t0)/1000).toFixed(1)+'s'}),msg);
+  logEl.append(li);while(logEl.children.length>300)logEl.firstChild.remove();
+  logEl.scrollTop=logEl.scrollHeight;
+  $('#now').textContent=msg;
+}
+function resultText(){
+  if(!BUILT)return '';
+  const names=Object.keys(BUILT),total=names.reduce((s,k)=>s+BUILT[k].length,0);
+  return `Built ${names.length} file${names.length===1?'':'s'}, ${fmtMB(total)}. Download the ZIP and copy res_mods into your game build folder (see Installing the files).`;
+}
+async function runBuild(){
+  if(building)return;
+  building=true;dirty=false;BUILT=null;renderBuild();
+  $('#errBox').hidden=true;$('#results').hidden=true;
+  ['hull','super'].forEach(k=>{$('#fig-'+k).hidden=true;$('#pv-'+k).replaceChildren()});$('#previews').hidden=true;
+  UIMG.hull.built=null;UIMG.deck.built=null;
+  logEl.replaceChildren();$('#prog').hidden=false;$('#spin').hidden=false;
+  t0=performance.now();
+  const timer=setInterval(()=>{$('#timer').textContent=((performance.now()-t0)/1000).toFixed(0)+' s'},500);
+  const inputs={};for(const[k,v]of FILES)inputs[k]=v;
+  const opts={sat:S.sat,gam:S.gam,con:S.con,hs:S.hs,ds:S.ds,ss:S.ss,iv:S.iv,cu:S.cu,cd:S.cd,cs:S.cs,
+    targets:{hull:!!eff('hull'),super:!!eff('super'),guns:!!eff('guns')},deckPattern:S.deckPattern,clip:S.clip,coverStripes:S.coverStripes,
+    placements:S.pl.map(p=>[p.name,p.x,p.y,p.h,p.flip]),
+    deckPlacements:S.dpl.map(p=>[p.name,p.x,p.y,p.h,p.flip,p.rot||0])};
+  try{
+    log('Starting…');
+    const out=await L.buildSkin(inputs,opts,{
+      status:(m,e)=>log(m,e),
+      preview:(kind,rgba,w)=>{
+        const c=thumb(rgba,w,1024);
+        UIMG[kind==='hull'?'hull':'deck'].built=c.toDataURL('image/jpeg',0.85);
+        $('#pv-'+kind).replaceChildren(c);$('#fig-'+kind).hidden=false;$('#previews').hidden=false;
+      }});
+    if(!Object.keys(out).length)throw new Error('Nothing was built. Check that the originals and patterns for the ticked parts are loaded.');
+    BUILT=out;dirty=false;
+    log('Done.');
+    $('#resultNote').textContent=resultText();
+    $('#flist').replaceChildren(...Object.keys(out).sort().map(n=>el('li',{},el('span',{text:n}),el('span',{text:fmtMB(out[n].length)}))));
+    $('#results').hidden=false;
+    $('#zipNote').textContent='';
+  }catch(e){
+    log(e.message||String(e),true);
+    const box=$('#errBox');
+    box.textContent=(e&&e.message?e.message:String(e))+(e&&e.name==='RangeError'?' The browser ran out of memory. Close other tabs, then build one part at a time by unticking the others.':'');
+    box.hidden=false;
+  }finally{
+    clearInterval(timer);$('#timer').textContent=((performance.now()-t0)/1000).toFixed(0)+' s';
+    $('#spin').hidden=true;building=false;renderBuild();syncUnder('hull');syncUnder('deck');
+  }
+}
+$('#go').addEventListener('click',runBuild);
+let DL=undefined;
+$('#zipBtn').addEventListener('click',async()=>{
+  const note=$('#zipNote');
+  if(!BUILT)return;
+  if(typeof JSZip==='undefined'){note.textContent='The ZIP library did not load. Reload the page and try again.';return}
+  if(DL===undefined){try{DL=await window.claude.use('downloads')}catch(e){DL=null}}
+  if(!DL){note.textContent='Saving files is not available in this view. Open the artifact in claude.ai to download.';return}
+  note.textContent='Packing…';
+  try{
+    const bytes=await L.packZip(BUILT,JSZip);
+    const r=await DL.save({filename:'lepanto_skin_res_mods.zip',data:new Blob([bytes])});
+    note.textContent=r&&r.status==='saved'?`Saved (${fmtMB(bytes.length)}).`:'Sent.';
+  }catch(e){
+    note.textContent=e&&e.code==='declined'?'Save cancelled.':(e&&e.message)||'Could not save the file.';
+  }
+});
+
+/* ---------- init ---------- */
+function renderAll(){renderFiles();renderChips();renderBuild();syncUnder('hull');syncUnder('deck')}
+async function init(){
+  const panes=$('#panes');
+  panes.append(buildPane('hull'),buildPane('deck'));
+  renderLook();renderPl('hull');renderPl('deck');drawMap('hull');drawMap('deck');
+  $('#storeNote').textContent='Opening saved files…';
+  renderAll();
+  await idb.open();storeOK=!!idb.db;
+  const saved=await idb.all();
+  for(const[k,v]of saved){
+    if(!(v instanceof ArrayBuffer))continue;
+    if(B[k]){FILES.set(k,v);if(checkOrig(k,v))FILES.delete(k)}
+    else if(IMG_KEYS.includes(k)){try{META[k]=await imgMeta(v);setThumb(k,v);FILES.set(k,v);if(PATKEYS.includes(k))PAL[k]=await palette(v)}catch(e){}}
+  }
+  dirty=false;
+  renderAll();renderLook();drawMap('hull');drawMap('deck');
+  if(!FILES.size)say('Start by dropping your files above. You need the hull original and a hull pattern to build the hull.');
+}
+init();
+})();
+</script>
+
+</body></html>
