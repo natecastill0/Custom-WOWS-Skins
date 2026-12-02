@@ -36,6 +36,9 @@ public sealed class StudioViewModel : ObservableObject
     private bool _autoRotate;
     private bool _isBusy;
     private bool _loading;
+    private bool _syncingRegions;
+    private bool _sourceExpanded;
+    private IReadOnlyList<RegionToggle> _regionItems = [];
 
     public StudioViewModel(MainViewModel main)
     {
@@ -65,6 +68,10 @@ public sealed class StudioViewModel : ObservableObject
         InstallCommand = new RelayCommand(InstallToGame, () => !IsBusy);
 
         Recipe.PropertyChanged += (_, e) => OnRecipeChanged(e.PropertyName);
+        Recipe.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(SkinRecipe.Regions) && !_syncingRegions) RebuildRegionItems();
+        };
         ScheduleRender();
         ScheduleThumbnails();
     }
@@ -160,6 +167,32 @@ public sealed class StudioViewModel : ObservableObject
     }
 
     public bool HasBaseTexture => _baseTexture is not null;
+
+    /// <summary>Colour areas of the source texture, each with a switch for painting it.</summary>
+    public IReadOnlyList<RegionToggle> RegionItems { get => _regionItems; private set { _regionItems = value; Raise(); Raise(nameof(HasRegions)); } }
+
+    public bool HasRegions => _regionItems.Count > 0;
+
+    /// <summary>True while the Source files section is open.</summary>
+    public bool SourceExpanded { get => _sourceExpanded; set => Set(ref _sourceExpanded, value); }
+
+    private void RebuildRegionItems() =>
+        RegionItems = Recipe.Regions.Select(r => new RegionToggle(r.Color, r.Paint, r.Share, OnRegionToggled)).ToList();
+
+    private void OnRegionToggled()
+    {
+        _syncingRegions = true;
+        Recipe.Regions = _regionItems.Select(i => new PaintRegion(i.Color, i.Paint, i.Share)).ToArray();
+        _syncingRegions = false;
+    }
+
+    /// <summary>Loads a source texture from a file, as the Import texture button does after the file dialog.</summary>
+    public async Task<bool> ImportTextureFileAsync(string path)
+    {
+        bool loaded = await LoadTextureAsync(path, adjustRecipe: true);
+        if (loaded) ScheduleRender();
+        return loaded;
+    }
     public bool HasCustomModel => _model.HasAuthoredUvs;
     public bool UsesBuiltInHull => !HasCustomModel;
     public bool ShowUvHint => HasBaseTexture && !HasCustomModel;
@@ -416,6 +449,16 @@ public sealed class StudioViewModel : ObservableObject
             var image = await Task.Run(() => ImageIO.Load(path, out format));
             SetBaseTexture(image, path);
             if (HasSkinTargets) SkinTarget = PickSkinTarget();
+            if (adjustRecipe || Recipe.Regions.Length == 0)
+            {
+                // Find the texture's colour areas. On import, limit the pattern to the hull paint.
+                var regions = await Task.Run(() => PaintRegions.Detect(image));
+                _loading = true;
+                Recipe.Regions = regions;
+                if (adjustRecipe) Recipe.RegionMask = regions.Length > 1;
+                _loading = false;
+            }
+            if (adjustRecipe) SourceExpanded = true;
             if (adjustRecipe)
             {
                 _loading = true;
@@ -449,6 +492,10 @@ public sealed class StudioViewModel : ObservableObject
     private void ClearTexture()
     {
         SetBaseTexture(null, null);
+        _loading = true;
+        Recipe.Regions = [];
+        Recipe.RegionMask = false;
+        _loading = false;
         Show3D = true;
         ScheduleRender();
     }
@@ -683,4 +730,21 @@ public sealed class StudioViewModel : ObservableObject
             IsBusy = false;
         }
     }
+}
+
+/// <summary>Switch for one colour area of the source texture.</summary>
+public sealed class RegionToggle(Rgb color, bool paint, double share, Action changed) : ObservableObject
+{
+    private bool _paint = paint;
+
+    public Rgb Color { get; } = color;
+    public double Share { get; } = share;
+
+    public bool Paint
+    {
+        get => _paint;
+        set { if (Set(ref _paint, value)) changed(); }
+    }
+
+    public string Label => $"{Color.ToHex()}, {Math.Max(1, Math.Round(Share * 100)):0}% of the texture";
 }

@@ -1,9 +1,11 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using WorldOfSkins.App.ViewModels;
+using WorldOfSkins.Core;
 
 namespace WorldOfSkins.App;
 
@@ -58,6 +60,39 @@ public partial class App : Application
     /// Opens every page, saves a screenshot of each, and exits with code 0 on success.
     /// Started with <c>--smoke-test &lt;folder&gt;</c>. Used by the build pipeline.
     /// </summary>
+    /// <summary>Stand-in for a hull texture: grey paint with panel lines and a white marking, a dark deck, a red band.</summary>
+    private static PixelBuffer SmokeSheet()
+    {
+        const int size = 512;
+        var sheet = new PixelBuffer(size, size);
+        for (int y = 0; y < size; y++)
+        {
+            for (int x = 0; x < size; x++)
+            {
+                (byte r, byte g, byte b) = y < 280 ? ((byte)115, (byte)137, (byte)148)
+                    : y < 410 ? ((byte)61, (byte)64, (byte)64)
+                    : ((byte)124, (byte)43, (byte)39);
+                if (y < 280 && (x % 64 == 0 || y % 40 == 0)) (r, g, b) = ((byte)(r * 0.7), (byte)(g * 0.7), (byte)(b * 0.7));
+                if (x is > 360 and < 470 && y is > 60 and < 120) (r, g, b) = (232, 232, 228);
+                int o = (y * size + x) * 4;
+                sheet.Data[o] = b; sheet.Data[o + 1] = g; sheet.Data[o + 2] = r; sheet.Data[o + 3] = 255;
+            }
+        }
+        return sheet;
+    }
+
+    private static T? FindByName<T>(DependencyObject root, string name) where T : FrameworkElement
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T element && element.Name == name) return element;
+            if (FindByName<T>(child, name) is { } found) return found;
+        }
+        return null;
+    }
+
     private async void RunSmokeTest(Window window, MainViewModel main, string folder)
     {
         DispatcherUnhandledException += (_, e) =>
@@ -84,6 +119,23 @@ public partial class App : Application
             main.Studio.Show3D = true;
             await Task.Delay(2500);
             Capture(window, Path.Combine(folder, "Studio-light.png"));
+
+            // Source texture import with colour regions, on a generated sheet.
+            string sheet = Path.Combine(Path.GetTempPath(), "WorldOfSkins-smoke", "hull_sheet.png");
+            Directory.CreateDirectory(Path.GetDirectoryName(sheet)!);
+            File.WriteAllBytes(sheet, Png.Encode(SmokeSheet()));
+            if (!await main.Studio.ImportTextureFileAsync(sheet))
+            {
+                WriteSmokeResult(folder, "FAILED\nThe generated source texture did not load.");
+                Shutdown(1);
+                return;
+            }
+            await Task.Delay(2500);
+            FindByName<ScrollViewer>(window, "OptionsScroll")?.ScrollToEnd();
+            await Task.Delay(800);
+            Capture(window, Path.Combine(folder, "Studio-regions.png"));
+            int regionCount = main.Studio.RegionItems.Count, painted = main.Studio.RegionItems.Count(r => r.Paint);
+
             if (Controls.ShipViewport.LastError is { } error)
             {
                 WriteSmokeResult(folder, "FAILED\n3D preview: " + error);
@@ -96,7 +148,7 @@ public partial class App : Application
                 Shutdown(1);
                 return;
             }
-            WriteSmokeResult(folder, "OK\n" + Controls.ShipViewport.Status);
+            WriteSmokeResult(folder, "OK\n" + Controls.ShipViewport.Status + $"\nregions {regionCount}, painted {painted}");
             Shutdown(0);
         }
         catch (Exception ex)

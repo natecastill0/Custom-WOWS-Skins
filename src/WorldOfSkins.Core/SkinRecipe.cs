@@ -38,6 +38,8 @@ public sealed class SkinRecipe : ObservableObject
     private string? _modelPath;
     private bool _flipModelV = true;
     private string? _targetPath;
+    private bool _regionMask;
+    private PaintRegion[] _regions = [];
 
     public string Name { get => _name; set => Set(ref _name, value ?? ""); }
     public PatternKind Pattern { get => _pattern; set => Set(ref _pattern, value); }
@@ -78,6 +80,12 @@ public sealed class SkinRecipe : ObservableObject
     /// <summary>Path of the replaced texture relative to the game's res_mods folder.</summary>
     public string? TargetPath { get => _targetPath; set => Set(ref _targetPath, value); }
 
+    /// <summary>True to paint the pattern only on the regions marked for paint and keep the rest of the source texture.</summary>
+    public bool RegionMask { get => _regionMask; set => Set(ref _regionMask, value); }
+
+    /// <summary>Colour areas of the source texture and which of them take the pattern.</summary>
+    public PaintRegion[] Regions { get => _regions; set => Set(ref _regions, value ?? []); }
+
     [JsonIgnore]
     public Rgb[] Colors => [Color1, Color2, Color3, Color4];
 
@@ -108,5 +116,6 @@ public sealed class SkinRecipe : ObservableObject
         PaintDecks = other.PaintDecks; DeckColor = other.DeckColor;
         BaseTexturePath = other.BaseTexturePath; ModelPath = other.ModelPath;
         FlipModelV = other.FlipModelV; TargetPath = other.TargetPath;
+        RegionMask = other.RegionMask; Regions = [.. other.Regions];
     }
 }

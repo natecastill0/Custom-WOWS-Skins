@@ -637,3 +637,103 @@ public class RealFileRuleTests : IDisposable
     public void GuessRelativePath_FollowsClientNaming(string file, string? expected) =>
         Assert.Equal(expected, ModInstaller.GuessRelativePath(file));
 }
+
+public class PaintRegionTests
+{
+    private static readonly Rgb Paint = new(115, 137, 148), Deck = new(61, 64, 64), Band = new(124, 43, 39);
+
+    /// <summary>Sheet with grey paint on the top 55 percent, a dark deck below it, and a red band at the bottom.</summary>
+    private static PixelBuffer Sheet(int size = 256)
+    {
+        var sheet = new PixelBuffer(size, size);
+        for (int y = 0; y < size; y++)
+        {
+            var c = y < size * 55 / 100 ? Paint : y < size * 85 / 100 ? Deck : Band;
+            for (int x = 0; x < size; x++)
+            {
+                int o = (y * size + x) * 4;
+                // Panel lines on the paint, as detail for the repaint to keep.
+                double k = c == Paint && x % 32 == 0 ? 0.7 : 1;
+                sheet.Data[o] = (byte)(c.B * k); sheet.Data[o + 1] = (byte)(c.G * k); sheet.Data[o + 2] = (byte)(c.R * k);
+                sheet.Data[o + 3] = 255;
+            }
+        }
+        return sheet;
+    }
+
+    private static bool Near(Rgb a, Rgb b, int tolerance = 10) =>
+        Math.Abs(a.R - b.R) <= tolerance && Math.Abs(a.G - b.G) <= tolerance && Math.Abs(a.B - b.B) <= tolerance;
+
+    [Fact]
+    public void Detect_finds_the_areas_and_selects_the_paint()
+    {
+        var regions = PaintRegions.Detect(Sheet());
+        Assert.Contains(regions, r => Near(r.Color, Paint) && r.Paint);
+        Assert.Contains(regions, r => Near(r.Color, Deck) && !r.Paint);
+        Assert.Contains(regions, r => Near(r.Color, Band) && !r.Paint);
+        Assert.True(regions[0].Share >= regions[^1].Share);
+        Assert.InRange(regions.Sum(r => r.Share), 0.9, 1.0001);
+    }
+
+    [Fact]
+    public void Mask_covers_the_painted_area_only()
+    {
+        var sheet = Sheet();
+        var mask = PaintRegions.Mask(sheet, PaintRegions.Detect(sheet));
+        Assert.Equal(1f, mask[40 * 256 + 100]);
+        Assert.Equal(0f, mask[180 * 256 + 100]);
+        Assert.Equal(0f, mask[240 * 256 + 100]);
+    }
+
+    [Fact]
+    public void Mask_without_regions_covers_everything()
+    {
+        var mask = PaintRegions.Mask(Sheet(32), []);
+        Assert.All(mask, v => Assert.Equal(1f, v));
+    }
+
+    [Fact]
+    public void Masked_render_keeps_unselected_areas_and_carries_detail_into_the_paint()
+    {
+        var sheet = Sheet();
+        var recipe = new SkinRecipe
+        {
+            Pattern = PatternKind.Solid, Color1 = new Rgb(200, 40, 40), Fade = 0, Rust = 0, Grime = 0, Plating = 0,
+            RegionMask = true, Regions = PaintRegions.Detect(sheet),
+        };
+        var result = SkinRenderer.Render(recipe, 256, 256, sheet, 1);
+
+        // Deck and band pixels away from the borders are untouched.
+        foreach (int y in new[] { 180, 240 })
+        {
+            int o = (y * 256 + 100) * 4;
+            Assert.Equal(sheet.Data.AsSpan(o, 4).ToArray(), result.Data.AsSpan(o, 4).ToArray());
+        }
+
+        // The paint takes the new colour, and a panel line stays darker than the plate beside it.
+        int plate = (40 * 256 + 112) * 4, line = (40 * 256 + 96) * 4;
+        Assert.True(result.Data[plate + 2] > 150 && result.Data[plate + 1] < 90);
+        Assert.True(result.Data[line + 2] < result.Data[plate + 2] - 15);
+    }
+
+    [Fact]
+    public void Unmasked_render_paints_every_area()
+    {
+        var sheet = Sheet();
+        var recipe = new SkinRecipe { Pattern = PatternKind.Solid, Color1 = new Rgb(200, 40, 40), Blend = BlendMode.Replace };
+        var result = SkinRenderer.Render(recipe, 256, 256, sheet, 1);
+        int o = (180 * 256 + 100) * 4;
+        Assert.NotEqual(sheet.Data.AsSpan(o, 3).ToArray(), result.Data.AsSpan(o, 3).ToArray());
+    }
+
+    [Fact]
+    public void Regions_survive_the_project_file()
+    {
+        var recipe = new SkinRecipe { RegionMask = true, Regions = [new PaintRegion(Paint, true, 0.55), new PaintRegion(Deck, false, 0.3)] };
+        var loaded = SkinRecipe.FromJson(recipe.ToJson());
+        Assert.True(loaded.RegionMask);
+        Assert.Equal(recipe.Regions, loaded.Regions);
+        Assert.Empty(SkinRecipe.FromJson("{}").Regions);
+    }
+}
+

@@ -7,7 +7,33 @@ if (args.Length == 2 && args[0] == "icon")
     return;
 }
 
-if (args.Length == 3 && args[0] == "glb")
+if (args.Length == 3 && args[0] == "regions")
+{
+    // Region check for a source texture: prints the colour areas and writes the mask and a repainted sheet.
+    byte[] bytes = File.ReadAllBytes(args[1]);
+    var source = bytes.Length > 4 && bytes[0] == 'D' && bytes[1] == 'D' ? Dds.Decode(bytes) : Png.Decode(bytes);
+    Directory.CreateDirectory(args[2]);
+    var regions = PaintRegions.Detect(source);
+    foreach (var region in regions)
+        Console.WriteLine($"{region.Color} {region.Share * 100,5:F1}% {(region.Paint ? "paint" : "keep")}");
+    var clock = System.Diagnostics.Stopwatch.StartNew();
+    var mask = PaintRegions.Mask(source, regions);
+    var maskImage = new PixelBuffer(source.Width, source.Height);
+    for (int i = 0; i < mask.Length; i++)
+    {
+        byte v = (byte)(mask[i] * 255);
+        maskImage.Data[i * 4] = v; maskImage.Data[i * 4 + 1] = v; maskImage.Data[i * 4 + 2] = v; maskImage.Data[i * 4 + 3] = 255;
+    }
+    File.WriteAllBytes(Path.Combine(args[2], "regions-mask.png"), Png.Encode(maskImage.Resize(1024, 1024 * source.Height / source.Width)));
+    var masked = new SkinRecipe { Plating = 0, RegionMask = true, Regions = regions };
+    var repainted = SkinRenderer.Render(masked, source.Width, source.Height, source, 2);
+    Console.WriteLine($"mask and repaint at {source.Width} x {source.Height}: {clock.ElapsedMilliseconds} ms");
+    File.WriteAllBytes(Path.Combine(args[2], "regions-repaint.png"), Png.Encode(repainted.Resize(1024, 1024 * source.Height / source.Width)));
+    File.WriteAllBytes(Path.Combine(args[2], "regions-source.png"), Png.Encode(source.Resize(1024, 1024 * source.Height / source.Width)));
+    return;
+}
+
+if (args.Length is 3 or 4 && args[0] == "glb")
 {
     // Loads a binary glTF model and renders it with its own textures and with a generated skin on one texture.
     var watch = System.Diagnostics.Stopwatch.StartNew();
@@ -31,6 +57,13 @@ if (args.Length == 3 && args[0] == "glb")
     Directory.CreateDirectory(args[2]);
     var plain = new SkinRecipe();
     var skin = SkinRenderer.Render(new SkinRecipe { Pattern = PatternKind.Dazzle, Scale = 0.6 }, 2048, 2048, null, 2);
+    if (args.Length == 4)
+    {
+        // Optional source texture: paint the pattern on its hull paint only, as the app does after an import.
+        var original = Dds.Decode(File.ReadAllBytes(args[3])).Resize(2048, 2048);
+        var masked = new SkinRecipe { Pattern = PatternKind.Dazzle, Scale = 0.6, Plating = 0, RegionMask = true, Regions = PaintRegions.Detect(original) };
+        skin = SkinRenderer.Render(masked, 2048, 2048, original, 2);
+    }
     File.WriteAllBytes(Path.Combine(args[2], "glb-own.png"), Png.Encode(Rasterize(ship, skin, plain, 1800, 800, 35, 18)));
     File.WriteAllBytes(Path.Combine(args[2], "glb-skin.png"), Png.Encode(Rasterize(ship, skin, plain, 1800, 800, 35, 18, keys[0])));
     File.WriteAllBytes(Path.Combine(args[2], "glb-skin-side.png"), Png.Encode(Rasterize(ship, skin, plain, 1800, 520, 90, 2, keys[0])));

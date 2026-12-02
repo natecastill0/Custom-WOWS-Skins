@@ -171,7 +171,7 @@
 
         <!-- Inspector -->
         <Border Grid.Column="1" BorderThickness="1,0,0,0" BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}">
-            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ScrollViewer x:Name="OptionsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel Margin="16,16,16,24">
 
                     <Expander Header="Pattern" IsExpanded="True" Margin="0,0,0,8">
@@ -274,7 +274,7 @@
                         </StackPanel>
                     </Expander>
 
-                    <Expander Header="Source files" Margin="0,0,0,8">
+                    <Expander Header="Source files" IsExpanded="{Binding SourceExpanded, Mode=TwoWay}" Margin="0,0,0,8">
                         <StackPanel>
                             <TextBlock Style="{StaticResource WosBodyStrong}" Text="Texture" />
                             <TextBlock Style="{StaticResource WosCaption}" Text="{Binding BaseTextureLabel}" Margin="0,2,0,8" />
@@ -287,6 +287,29 @@
                                 <ComboBox ItemsSource="{Binding Blends}" SelectedItem="{Binding Recipe.Blend}" HorizontalAlignment="Stretch"
                                           Margin="0,0,0,10" AutomationProperties.Name="Blend mode" />
                                 <c:ParamSlider Label="Pattern opacity" Value="{Binding Recipe.Opacity}" />
+                            </StackPanel>
+                            <StackPanel Visibility="{Binding HasRegions, Converter={StaticResource BoolToVis}}" Margin="0,6,0,0">
+                                <CheckBox Content="Paint only the selected colors" IsChecked="{Binding Recipe.RegionMask}" />
+                                <TextBlock Style="{StaticResource WosCaption}" Margin="0,2,0,8"
+                                           Text="Colors found in the texture, largest area first. The pattern covers the selected ones. The rest of the texture stays as it is." />
+                                <ItemsControl ItemsSource="{Binding RegionItems}" IsEnabled="{Binding Recipe.RegionMask}" Focusable="False">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <WrapPanel />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <ToggleButton IsChecked="{Binding Paint}" Width="54" Height="44" Padding="0" Margin="0,0,6,6"
+                                                          HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                                          ToolTip="{Binding Label}" AutomationProperties.Name="{Binding Label}">
+                                                <Border Width="34" Height="24" CornerRadius="3" BorderThickness="1"
+                                                        BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                                        Background="{Binding Color, Converter={StaticResource RgbToBrush}}" />
+                                            </ToggleButton>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
                             </StackPanel>
 
                             <Border Height="1" Background="{DynamicResource DividerStrokeColorDefaultBrush}" Margin="0,4,0,14" />

@@ -80,6 +80,12 @@ public static class SkinRenderer
         double fade = recipe.Fade, rust = recipe.Rust, grime = recipe.Grime, plating = recipe.Plating;
         double opacity = recipe.Opacity;
         var blend = baseTex is null ? BlendMode.Replace : recipe.Blend;
+        // With a region mask the pattern goes on the selected colour areas only and takes its detail from the
+        // surroundings of each pixel, so decks, the waterline band, and markings keep the source pixels.
+        float[]? mask = baseTex is not null && recipe.RegionMask && recipe.Regions.Length > 0
+            ? PaintRegions.Mask(baseTex, recipe.Regions, ct)
+            : null;
+        float[]? localDetail = mask is not null && blend == BlendMode.Tint ? PaintRegions.Detail(baseTex!, mask, ct) : null;
         const double plateW = 0.11, plateH = 0.03;
         double lineWidth = Math.Max(1.3 / unit, 0.0009);
 
@@ -139,7 +145,9 @@ public static class SkinRenderer
                     switch (blend)
                     {
                         case BlendMode.Tint:
-                            double detail = Math.Min(2.4, (0.2126 * br + 0.7152 * bg + 0.0722 * bb) / 255.0 / meanLuma);
+                            double detail = localDetail is not null
+                                ? localDetail[y * width + x]
+                                : Math.Min(2.4, (0.2126 * br + 0.7152 * bg + 0.0722 * bb) / 255.0 / meanLuma);
                             r *= detail; g *= detail; b *= detail;
                             break;
                         case BlendMode.Multiply:
@@ -149,7 +157,8 @@ public static class SkinRenderer
                             r = Overlay(br, r); g = Overlay(bg, g); b = Overlay(bb, b);
                             break;
                     }
-                    r = br + (r - br) * opacity; g = bg + (g - bg) * opacity; b = bb + (b - bb) * opacity;
+                    double amount = mask is null ? opacity : opacity * mask[y * width + x];
+                    r = br + (r - br) * amount; g = bg + (g - bg) * amount; b = bb + (b - bb) * amount;
                 }
 
                 dst[di] = ToByte(b); dst[di + 1] = ToByte(g); dst[di + 2] = ToByte(r); dst[di + 3] = alpha;
