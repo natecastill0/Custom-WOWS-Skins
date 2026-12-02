@@ -2,9 +2,9 @@
 
 Windows desktop app that generates camouflage skins for World of Warships, previews them on a 3D hull, and installs them as client-side mods.
 
-![Cruiser preview with a dazzle pattern](docs/preview-cruiser.png)
+![Studio page with the 3D preview](docs/studio.png)
 
-The images in `docs/` are produced by `tools/RenderPreview`, not captured from the app window.
+The screenshot is captured by the smoke test on a build machine without a graphics adapter.
 
 ## Features
 
