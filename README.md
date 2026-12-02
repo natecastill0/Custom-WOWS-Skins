@@ -65,7 +65,7 @@ The app project sets `EnableWindowsTargeting`, so the build and publish commands
 
 1. Extract the ship's albedo texture (`_a`) from the game files with an unpacker. Keep the `.dd0`, `.dd1`, `.dd2`, and `.dds` files together in one folder.
 2. In **Source files**, select **Import texture** and choose any file of the group. The largest one is loaded.
-3. Optional: select **Import model** to load the ship's model for the 3D preview. [WoWS Toolkit](https://github.com/landaire/wows-toolkit) exports ships as GLB files with their textures. In **Apply skin to**, choose the material that shows the skin; the material that uses the imported texture is selected when the names match.
+3. Optional: select **Import model** to load the ship's model for the 3D preview. [WoWS Toolkit](https://github.com/landaire/wows-toolkit) exports ships as GLB files with their textures. In **Apply skin to**, choose the texture that shows the skin; the one that matches the imported texture file is selected (`ISB007_Lepanto_1945_a.dds` matches `ISB007_Lepanto_1945`).
 4. Select **Install to game**. The texture path is filled in when the imported file sits under a `content` folder.
 
 ### Install location
@@ -83,7 +83,9 @@ The client streams a color texture from a group of files and loads the highest r
 
 When the imported texture has its group files next to it, each installed file copies the 128-byte header of its original and matches its size, format, and mip count. The client crashes on headers written by image converters.
 
-Without originals, the files are written with the same layout and header values. **Write streaming files** controls whether `.dd0`–`.dd2` are written.
+Without originals, the files are written with the same layout and header values. The same happens when the files next to the texture are not an original group, for example one file copied under several extensions.
+
+The texture path is taken from the folder of the imported file when it sits under `content`. Otherwise it is guessed from the file name (`ISB` is an Italian battleship, `IGM` an Italian main gun). Check the guess against the game's folder layout. **Write streaming files** controls whether `.dd0`–`.dd2` are written.
 
 Do not import textures from `res_mods`. Those files may already be modified.
 
@@ -118,10 +120,12 @@ Pushing a tag named `v<version>` runs the workflow, then publishes the built exe
 - BC7 textures cannot be imported. Convert them to PNG or DXT5 first.
 - The built-in hulls are generic shapes. They do not match the UV layout of game textures; import the ship's model for that.
 - The preview does not use the game's engine. Lighting, water, and sky are separate implementations and differ from the client.
-- GLB import is covered by unit tests with generated files. It has not been run against a WoWS Toolkit export yet. Normal maps are read with the glTF convention (+Y up).
+- GLB import was checked with one WoWS Toolkit export (a battleship: 355,069 triangles, 83 materials) through the loader and the development rasterizer in `tools/RenderPreview`. The Direct3D preview has only been run with the built-in hulls. Normal maps are read with the glTF convention (+Y up).
+- Patterns are generated in texture space. On a ship model they break at the borders of the texture's UV islands.
+- The scale of game model exports is estimated at 13.5 metres per unit.
 - Embedded model textures are reduced to 2048 pixels on the longer side.
 - Game models are not read from the game files.
-- The file layout was taken from the hull textures of one ship. Other texture types can differ; import the originals so their headers are copied.
+- The file layout was checked against the colour, ambient occlusion, and metal-gloss textures of one ship and its guns. Normal maps use BC7 and cannot be read or written.
 - Installed files have not been loaded in the game client yet.
 
 ## License

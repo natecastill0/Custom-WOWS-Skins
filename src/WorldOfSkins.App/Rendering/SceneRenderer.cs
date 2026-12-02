@@ -63,7 +63,8 @@ public sealed unsafe class SceneRenderer : IDisposable
     private readonly uint _waterIndexCount;
     private readonly ID3D11SamplerState _wrapSampler, _shadowSampler;
     private readonly ID3D11RasterizerState _raster, _shadowRaster;
-    private readonly ID3D11DepthStencilState _depthOn, _depthOff;
+    private readonly ID3D11DepthStencilState _depthOn, _depthOff, _depthRead;
+    private readonly ID3D11BlendState _alphaBlend;
     private readonly ID3D11Texture2D _shadowTexture, _waveTexture, _neutralTexture;
     private readonly ID3D11DepthStencilView _shadowDsv;
     private readonly ID3D11ShaderResourceView _shadowSrv, _waveSrv, _neutralSrv;
@@ -138,6 +139,8 @@ public sealed unsafe class SceneRenderer : IDisposable
         _shadowRaster = _device.CreateRasterizerState(shadowRaster);
         _depthOn = _device.CreateDepthStencilState(DepthStencilDescription.Default);
         _depthOff = _device.CreateDepthStencilState(DepthStencilDescription.None);
+        _depthRead = _device.CreateDepthStencilState(DepthStencilDescription.DepthRead);
+        _alphaBlend = _device.CreateBlendState(BlendDescription.NonPremultiplied);
 
         var shadowDesc = new Texture2DDescription(Format.R32_Typeless, ShadowSize, ShadowSize, 1, 1,
             BindFlags.DepthStencil | BindFlags.ShaderResource);
@@ -165,7 +168,7 @@ public sealed unsafe class SceneRenderer : IDisposable
 
     public Rgb DeckColor { get; set; } = new(0x7A, 0x62, 0x48);
 
-    /// <summary>Name of the imported material that shows the live skin texture instead of its own base colour.</summary>
+    /// <summary>Texture key of the imported materials that show the live skin instead of their own base colour.</summary>
     public string? SkinTarget { get; set; }
 
     private static string ReadShaderSource()
@@ -242,8 +245,12 @@ public sealed unsafe class SceneRenderer : IDisposable
 
         float sizeX = model.Max.X - model.Min.X, sizeY = model.Max.Y - model.Min.Y, sizeZ = model.Max.Z - model.Min.Z;
         float longest = Math.Max(1e-4f, Math.Max(sizeX, sizeZ));
-        // Game models are authored in metres. Anything else is scaled to a typical cruiser length.
-        float scale = model.HasAuthoredUvs && longest is >= 50 and <= 400 ? 1f : ReferenceLength / longest;
+        // Models already in metres keep their size. Ship exports from the game use a larger unit, estimated here
+        // from one battleship at 13.5 metres. Anything else is scaled to a typical cruiser length.
+        float scale = !model.HasAuthoredUvs ? ReferenceLength / longest
+            : longest is >= 50 and <= 400 ? 1f
+            : longest is >= 4 and <= 30 ? 13.5f
+            : ReferenceLength / longest;
         // The built-in hulls and game models float at y = 0. Other models sit with a fifth of their height submerged.
         float waterline = model.Min.Y < 0 && model.Max.Y > 0 ? 0f : model.Min.Y + sizeY * 0.2f;
         _world = Matrix4x4.CreateTranslation(-(model.Min.X + model.Max.X) / 2, -waterline, -(model.Min.Z + model.Max.Z) / 2)
@@ -350,6 +357,7 @@ public sealed unsafe class SceneRenderer : IDisposable
         _context.UpdateSubresource(in shadowObject, _objectBuffer);
         foreach (var part in _parts)
         {
+            if (part.Material is { Blend: true }) continue;
             _context.IASetVertexBuffer(0, part.Vertices, MeshBaker.Stride * sizeof(float));
             _context.Draw(part.VertexCount, 0);
         }
@@ -373,14 +381,23 @@ public sealed unsafe class SceneRenderer : IDisposable
         _context.IASetInputLayout(_shipLayout);
         _context.VSSetShader(_shipVs);
         _context.PSSetShader(_shipPs);
-        foreach (var part in _parts)
+        foreach (bool blended in (ReadOnlySpan<bool>)[false, true])
         {
+            // Glass and other see-through parts go last, blended over what is behind them.
+            if (blended)
+            {
+                _context.OMSetBlendState(_alphaBlend);
+                _context.OMSetDepthStencilState(_depthRead);
+            }
+            foreach (var part in _parts)
+            {
+            if ((part.Material?.Blend ?? false) != blended) continue;
             var constants = Material(part.Kind);
             var albedo = _albedoSrv!;
             ID3D11ShaderResourceView normalMap = _neutralSrv, metalRoughMap = _neutralSrv;
             if (part.Material is { } material && _materials.TryGetValue(material, out var gpu))
             {
-                bool skinned = string.Equals(material.Name, SkinTarget, StringComparison.Ordinal);
+                bool skinned = string.Equals(material.TextureKey, SkinTarget, StringComparison.Ordinal);
                 bool textured = skinned || gpu.Base is not null;
                 if (!skinned && gpu.Base is not null) albedo = gpu.Base;
                 normalMap = gpu.Normal ?? _neutralSrv;
@@ -393,7 +410,7 @@ public sealed unsafe class SceneRenderer : IDisposable
                     Finish = gpu.MetalRough is null && material.Metallic >= 1 && material.Roughness >= 1
                         ? new Vector4(0.52f, 0, 0, 0)
                         : new Vector4(material.Roughness, material.Metallic, 0, 0),
-                    Flags = new Vector4(gpu.Normal is null ? 0 : 1, gpu.MetalRough is null ? 0 : 1, skinned ? 0 : material.AlphaCutoff, 0),
+                    Flags = new Vector4(gpu.Normal is null ? 0 : 1, gpu.MetalRough is null ? 0 : 1, skinned ? 0 : material.AlphaCutoff, blended ? 1 : 0),
                 };
             }
             _context.PSSetShaderResource(0, albedo);
@@ -403,7 +420,10 @@ public sealed unsafe class SceneRenderer : IDisposable
             _context.UpdateSubresource(in constants, _objectBuffer);
             _context.IASetVertexBuffer(0, part.Vertices, MeshBaker.Stride * sizeof(float));
             _context.Draw(part.VertexCount, 0);
+            }
         }
+        _context.OMSetBlendState(null!);
+        _context.OMSetDepthStencilState(_depthOn);
 
         _context.IASetInputLayout(_waterLayout);
         _context.IASetVertexBuffer(0, _waterVertices, 3 * sizeof(float));
@@ -525,7 +545,7 @@ public sealed unsafe class SceneRenderer : IDisposable
         _materials.Clear();
         foreach (IDisposable resource in new IDisposable[]
                  {
-                     _waveSrv, _waveTexture, _neutralSrv, _neutralTexture, _shadowSrv, _shadowDsv, _shadowTexture, _depthOn, _depthOff, _raster, _shadowRaster,
+                     _waveSrv, _waveTexture, _neutralSrv, _neutralTexture, _shadowSrv, _shadowDsv, _shadowTexture, _depthOn, _depthOff, _depthRead, _alphaBlend, _raster, _shadowRaster,
                      _wrapSampler, _shadowSampler, _waterVertices, _waterIndices, _frameBuffer, _objectBuffer, _shipLayout,
                      _waterLayout, _screenVs, _shipVs, _shadowVs, _waterVs, _skyPs, _tonePs, _shipPs, _shadowPs, _waterPs,
                  })

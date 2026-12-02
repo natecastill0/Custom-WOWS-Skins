@@ -72,6 +72,32 @@ public sealed class ModInstaller(string manifestPath)
     /// Writes the files next to each other, replacing only the extension of <paramref name="relativeDdsPath"/>.
     /// </summary>
     /// <param name="filesByExtension">File contents keyed by extension, for example ".dds" or ".dd0".</param>
+    private static readonly Dictionary<char, string> Nations = new()
+    {
+        ['A'] = "usa", ['J'] = "japan", ['G'] = "germany", ['B'] = "uk", ['R'] = "ussr", ['F'] = "france", ['I'] = "italy",
+    };
+
+    /// <summary>
+    /// Guesses the texture path from the client's file naming: nation letter, S for ship or G for gun, then the class.
+    /// For example ISB007_Lepanto_1945_a is an Italian ship, battleship. Returns null when the name does not fit.
+    /// </summary>
+    public static string? GuessRelativePath(string fileName)
+    {
+        string stem = Path.GetFileNameWithoutExtension(fileName);
+        if (stem.Length < 6 || !char.IsAsciiDigit(stem[3]) || !Nations.TryGetValue(char.ToUpperInvariant(stem[0]), out string? nation)) return null;
+        string? folder = (char.ToUpperInvariant(stem[1]), char.ToUpperInvariant(stem[2])) switch
+        {
+            ('S', 'B') => "ship/battleship",
+            ('S', 'C') => "ship/cruiser",
+            ('S', 'D') => "ship/destroyer",
+            ('S', 'A') => "ship/aircarrier",
+            ('G', 'M') => "gun/main",
+            ('G', 'S') => "gun/secondary",
+            _ => null,
+        };
+        return folder is null ? null : $"content/gameplay/{nation}/{folder}/textures/{stem}.dds";
+    }
+
     public InstalledSkin Install(GameInstall game, string name, string relativeDdsPath,
         IReadOnlyDictionary<string, byte[]> filesByExtension)
     {

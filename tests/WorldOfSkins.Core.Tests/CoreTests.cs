@@ -595,3 +595,45 @@ public class GltfLoaderTests
         Assert.Throws<InvalidDataException>(() => GltfLoader.Parse(BuildGlb(badIndex, TriangleBin()), _ => null));
     }
 }
+
+public class RealFileRuleTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "wos-rules-" + Guid.NewGuid().ToString("N"));
+
+    public RealFileRuleTests() => Directory.CreateDirectory(_root);
+
+    public void Dispose() => Directory.Delete(_root, recursive: true);
+
+    [Fact]
+    public void PngDecode_RoundTripsEncoderOutput()
+    {
+        var image = new PixelBuffer(37, 19);
+        new Random(11).NextBytes(image.Data);
+        var decoded = Png.Decode(Png.Encode(image));
+        Assert.Equal(image.Width, decoded.Width);
+        Assert.Equal(image.Data, decoded.Data);
+        Assert.Throws<InvalidDataException>(() => Png.Decode(new byte[64]));
+    }
+
+    [Fact]
+    public void IsConsistent_RejectsCopiesOfOneFile()
+    {
+        var image = new PixelBuffer(1024, 1024);
+        var group = GameTextureSet.BuildSynthetic(image, DdsFormat.Bc1);
+        foreach (var (ext, bytes) in group) File.WriteAllBytes(Path.Combine(_root, "Good_a" + ext), bytes);
+        Assert.True(GameTextureSet.IsConsistent(GameTextureSet.FindSiblings(Path.Combine(_root, "Good_a.dds"))));
+
+        // The same single-level file saved under every extension, as found in a hand-assembled pack.
+        foreach (string ext in new[] { ".dd0", ".dd1", ".dds" }) File.WriteAllBytes(Path.Combine(_root, "Bad_a" + ext), group[".dd0"]);
+        Assert.False(GameTextureSet.IsConsistent(GameTextureSet.FindSiblings(Path.Combine(_root, "Bad_a.dds"))));
+    }
+
+    [Theory]
+    [InlineData("ISB007_Lepanto_1945_a.dd0", "content/gameplay/italy/ship/battleship/textures/ISB007_Lepanto_1945_a.dds")]
+    [InlineData("IGM068_381mm_50_quad_OTTO_a.dds", "content/gameplay/italy/gun/main/textures/IGM068_381mm_50_quad_OTTO_a.dds")]
+    [InlineData("IGS034_90mm50_barrels_2_M1939_a.dds", "content/gameplay/italy/gun/secondary/textures/IGS034_90mm50_barrels_2_M1939_a.dds")]
+    [InlineData("camo.dds", null)]
+    [InlineData("XSB001_Unknown_a.dds", null)]
+    public void GuessRelativePath_FollowsClientNaming(string file, string? expected) =>
+        Assert.Equal(expected, ModInstaller.GuessRelativePath(file));
+}

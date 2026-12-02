@@ -17,7 +17,7 @@ cbuffer Object : register(b1)
     float4x4 World;
     float4 BaseColor;   // rgb linear colour, a 1 to use the albedo map
     float4 Finish;      // x roughness, y metallic
-    float4 Flags;       // x 1 with a normal map, y 1 with a metallic-roughness map, z alpha cutoff
+    float4 Flags;       // x 1 with a normal map, y 1 with a metallic-roughness map, z alpha cutoff, w 1 when blended
 };
 
 Texture2D AlbedoMap : register(t0);
@@ -289,7 +289,8 @@ float4 ShipPixel(ShipVS i) : SV_Target
     float horizonFade = saturate(1.0 + dot(r, face));
     color += (diffuse * ambient + environment * EnvironmentBrdf(f0, roughness, nov) * horizonFade) * occlusion;
 
-    return float4(Fog(color, v, dist), 1.0);
+    float alpha = Flags.w > 0.5 ? lerp(1.0, texel.a, BaseColor.a) : 1.0;
+    return float4(Fog(color, v, dist), alpha);
 }
 
 // ---------------------------------------------------------------- ocean

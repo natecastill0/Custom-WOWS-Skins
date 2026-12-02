@@ -157,7 +157,7 @@
                             <TextBox Text="{Binding Recipe.TargetPath, UpdateSourceTrigger=PropertyChanged}"
                                      AutomationProperties.Name="Texture path inside res_mods" />
                             <TextBlock Style="{StaticResource WosCaption}" Margin="0,6,0,0"
-                                       Text="Use the folder and file name of the texture being replaced, starting at content/. The path is filled in when a texture is imported from unpacked game files." />
+                                       Text="Use the folder and file name of the texture being replaced, starting at content/. The path is filled in from the folder of an unpacked game file, or guessed from the file name. Check it against the game's folder layout." />
                             <TextBlock Style="{StaticResource WosCaption}" Margin="0,10,0,0" Text="{Binding InstallNote}" />
                             <CheckBox Content="Write streaming files (.dd0, .dd1, .dd2)" IsChecked="{Binding InstallMipSet}" Margin="0,10,0,0"
                                       Visibility="{Binding HasOriginalFiles, Converter={StaticResource BoolToVis}, ConverterParameter=invert}" />
@@ -300,9 +300,9 @@
                             <StackPanel Visibility="{Binding HasSkinTargets, Converter={StaticResource BoolToVis}}" Margin="0,12,0,0">
                                 <TextBlock Text="Apply skin to" Margin="0,0,0,4" />
                                 <ComboBox ItemsSource="{Binding SkinTargets}" SelectedItem="{Binding SkinTarget}" HorizontalAlignment="Stretch"
-                                          AutomationProperties.Name="Material that shows the skin" />
+                                          AutomationProperties.Name="Texture that shows the skin" />
                                 <TextBlock Style="{StaticResource WosCaption}" Margin="0,6,0,0"
-                                           Text="The other materials keep the textures stored in the model." />
+                                           Text="The other textures keep the images stored in the model." />
                             </StackPanel>
                             <CheckBox Content="Flip texture V coordinate (OBJ)" IsChecked="{Binding Recipe.FlipModelV}" Margin="0,10,0,0"
                                       Click="OnFlipChanged" />

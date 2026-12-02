@@ -19,6 +19,27 @@ public static class GameTextureSet
         return Extensions.Select(ext => Path.ChangeExtension(texturePath, ext)).Where(File.Exists).ToList();
     }
 
+    /// <summary>
+    /// True when the files form a group as the client ships it: each file smaller than the one before,
+    /// and a mip chain in the .dds file. Copies of one file under several extensions fail this check.
+    /// </summary>
+    public static bool IsConsistent(IReadOnlyList<string> files)
+    {
+        int previous = int.MaxValue;
+        Span<byte> header = stackalloc byte[32];
+        foreach (string file in files)
+        {
+            using var stream = File.OpenRead(file);
+            if (stream.Read(header) < 32 || header[0] != 'D' || header[1] != 'D' || header[2] != 'S' || header[3] != ' ') return false;
+            int width = BitConverter.ToInt32(header[16..]), mips = BitConverter.ToInt32(header[28..]);
+            if (width <= 0 || width >= previous) return false;
+            bool last = Path.GetExtension(file).Equals(".dds", StringComparison.OrdinalIgnoreCase);
+            if (last && files.Count > 1 && mips <= 1) return false;
+            previous = width;
+        }
+        return files.Count > 0;
+    }
+
     /// <summary>Returns the largest file of the group next to the given file, or the file itself.</summary>
     public static string LargestSibling(string texturePath)
     {

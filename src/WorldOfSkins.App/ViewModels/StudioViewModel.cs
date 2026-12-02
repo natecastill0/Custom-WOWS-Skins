@@ -26,7 +26,6 @@ public sealed class StudioViewModel : ObservableObject
     private CancellationTokenSource? _renderCts;
     private CancellationTokenSource? _thumbCts;
     private PixelBuffer? _baseTexture;
-    private List<(string Name, string? BaseColorImage)> _materials = [];
     private string? _skinTarget;
     private PixelBuffer? _basePreview;
     private PixelBuffer? _baseDraft;
@@ -106,8 +105,7 @@ public sealed class StudioViewModel : ObservableObject
         private set
         {
             if (!Set(ref _model, value)) return;
-            _materials = value.Materials.Select(m => (m.Name, m.BaseColorImage)).ToList();
-            SkinTargets = _materials.Select(m => m.Name).Distinct().ToList();
+            SkinTargets = value.Materials.Where(m => !m.Blend).Select(m => m.TextureKey).Distinct().ToList();
             Raise(nameof(SkinTargets));
             Raise(nameof(HasSkinTargets));
             SkinTarget = PickSkinTarget();
@@ -115,33 +113,30 @@ public sealed class StudioViewModel : ObservableObject
         }
     }
 
-    /// <summary>Materials of an imported model. The selected one shows the skin; the rest keep their own textures.</summary>
+    /// <summary>
+    /// Textures of an imported model, named after their base colour image. The selected one shows the skin;
+    /// the rest keep the images stored in the model.
+    /// </summary>
     public IReadOnlyList<string> SkinTargets { get; private set; } = [];
     public bool HasSkinTargets => SkinTargets.Count > 0;
     public string? SkinTarget { get => _skinTarget; set => Set(ref _skinTarget, value); }
 
     private string? PickSkinTarget()
     {
-        if (_materials.Count == 0) return null;
-        // Prefer the material whose base colour image is the imported source texture, then the hull.
+        if (SkinTargets.Count == 0) return null;
+        // Game files end in _a for the colour texture; model exports name the same image without the suffix.
         string? stem = Recipe.BaseTexturePath is { } source ? Path.GetFileNameWithoutExtension(source) : null;
         if (!string.IsNullOrEmpty(stem))
         {
-            foreach (var (name, image) in _materials)
+            string bare = stem.EndsWith("_a", StringComparison.OrdinalIgnoreCase) ? stem[..^2] : stem;
+            foreach (string key in SkinTargets)
             {
-                string imageStem = Path.GetFileNameWithoutExtension(image ?? "");
-                if (imageStem.Equals(stem, StringComparison.OrdinalIgnoreCase) || name.Equals(stem, StringComparison.OrdinalIgnoreCase)) return name;
-            }
-            foreach (var (name, image) in _materials)
-            {
-                if ((image ?? "").Contains(stem, StringComparison.OrdinalIgnoreCase) || name.Contains(stem, StringComparison.OrdinalIgnoreCase)) return name;
+                string name = Path.GetFileNameWithoutExtension(key);
+                if (name.Equals(stem, StringComparison.OrdinalIgnoreCase) || name.Equals(bare, StringComparison.OrdinalIgnoreCase)) return key;
             }
         }
-        foreach (var (name, image) in _materials)
-        {
-            if (name.Contains("hull", StringComparison.OrdinalIgnoreCase) || (image ?? "").Contains("hull", StringComparison.OrdinalIgnoreCase)) return name;
-        }
-        return _materials[0].Name;
+        // The hull comes first in ship exports.
+        return SkinTargets[0];
     }
     public bool IsBusy { get => _isBusy; private set { if (Set(ref _isBusy, value)) CommandManager.InvalidateRequerySuggested(); } }
     public bool AutoRotate { get => _autoRotate; set => Set(ref _autoRotate, value); }
@@ -209,9 +204,20 @@ public sealed class StudioViewModel : ObservableObject
     {
         get
         {
-            var originals = OriginalFiles();
-            return originals.Count > 0
-                ? $"Writes {string.Join(", ", originals.Select(Path.GetExtension))} with the headers and sizes of the files next to the source texture."
+            IReadOnlyList<string> siblings, originals;
+            try
+            {
+                siblings = SiblingFiles();
+                originals = OriginalFiles();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return "The files next to the source texture could not be read.";
+            }
+            if (originals.Count > 0)
+                return $"Writes {string.Join(", ", originals.Select(Path.GetExtension))} with the headers and sizes of the files next to the source texture.";
+            return siblings.Count > 0
+                ? "The files next to the source texture are not an original group (same size under several extensions, or no mip chain in the .dds file). The standard layout is written instead."
                 : "No game files next to the source texture. Import the unpacked .dds file of the ship so the installed files match the originals.";
         }
     }
@@ -414,7 +420,7 @@ public sealed class StudioViewModel : ObservableObject
             {
                 _loading = true;
                 Recipe.Plating = 0;
-                Recipe.TargetPath = ModInstaller.DeriveRelativePath(path) ?? Recipe.TargetPath;
+                Recipe.TargetPath = ModInstaller.DeriveRelativePath(path) ?? ModInstaller.GuessRelativePath(path) ?? Recipe.TargetPath;
                 _loading = false;
                 if (format is DdsFormat.Bc1) ExportFormat = ExportFormat.Bc1;
                 else if (format is DdsFormat.Bc3) ExportFormat = ExportFormat.Bc3;
@@ -529,9 +535,22 @@ public sealed class StudioViewModel : ObservableObject
     /// <summary>Game files next to the source texture. Their headers and sizes are reused on install.</summary>
     private IReadOnlyList<string> OriginalFiles()
     {
+        var siblings = SiblingFiles();
+        return siblings.Count > 0 && GameTextureSet.IsConsistent(siblings) ? siblings : [];
+    }
+
+    private IReadOnlyList<string> SiblingFiles()
+    {
         string? source = Recipe.BaseTexturePath;
         if (source is null || !GameTextureSet.Extensions.Contains(Path.GetExtension(source).ToLowerInvariant())) return [];
-        return GameTextureSet.FindSiblings(source);
+        try
+        {
+            return GameTextureSet.FindSiblings(source);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
     }
 
     private string SafeName()

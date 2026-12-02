@@ -25,6 +25,12 @@ public sealed class PartMaterial
 
     /// <summary>Alpha below this value is not drawn. Zero turns the test off.</summary>
     public float AlphaCutoff { get; init; }
+
+    /// <summary>True for see-through materials such as glass.</summary>
+    public bool Blend { get; init; }
+
+    /// <summary>Identifies the texture a skin replaces: the base colour image, or the material name without one.</summary>
+    public string TextureKey => BaseColorImage is { Length: > 0 } image ? image : Name;
 }
 
 /// <summary>Indexed triangle mesh with one UV set.</summary>

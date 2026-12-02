@@ -264,6 +264,7 @@ public static class GltfLoader
                     Metallic = Float(pbr, "metallicFactor", 1),
                     Roughness = Float(pbr, "roughnessFactor", 1),
                     AlphaCutoff = Get(m, "alphaMode")?.GetString() == "MASK" ? Float(m, "alphaCutoff", 0.5f) : 0,
+                    Blend = Get(m, "alphaMode")?.GetString() == "BLEND",
                 };
             }
             return _materials[index] = material;

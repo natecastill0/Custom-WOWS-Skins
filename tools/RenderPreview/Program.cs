@@ -7,6 +7,37 @@ if (args.Length == 2 && args[0] == "icon")
     return;
 }
 
+if (args.Length == 3 && args[0] == "glb")
+{
+    // Loads a binary glTF model and renders it with its own textures and with a generated skin on one texture.
+    var watch = System.Diagnostics.Stopwatch.StartNew();
+    var ship = GltfLoader.Load(args[1], bytes =>
+    {
+        try
+        {
+            var decoded = Png.Decode(bytes);
+            int longest = Math.Max(decoded.Width, decoded.Height);
+            return longest <= 1024 ? decoded : decoded.Resize(decoded.Width * 1024 / longest, decoded.Height * 1024 / longest);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or NotSupportedException) { return null; }
+    });
+    Console.WriteLine($"loaded in {watch.ElapsedMilliseconds} ms: {ship.Parts.Count} parts, {ship.TriangleCount} triangles, bounds {ship.Min} .. {ship.Max}");
+    var materials = ship.Materials;
+    Console.WriteLine($"{materials.Count} materials, {materials.Count(m => m.BaseColor is not null)} with base colour, {materials.Count(m => m.Normal is not null)} with normal map, " +
+                      $"{materials.Count(m => m.MetallicRoughness is not null)} with metallic-roughness, {materials.Count(m => m.Blend)} blended");
+    var keys = materials.Select(m => m.TextureKey).Distinct().ToList();
+    Console.WriteLine($"{keys.Count} texture keys: {string.Join(", ", keys.Take(8))} ...");
+    Console.WriteLine($"parts without normals: {ship.Parts.Count(p => p.Normals.Count == 0)}");
+    Directory.CreateDirectory(args[2]);
+    var plain = new SkinRecipe();
+    var skin = SkinRenderer.Render(new SkinRecipe { Pattern = PatternKind.Dazzle, Scale = 0.6 }, 2048, 2048, null, 2);
+    File.WriteAllBytes(Path.Combine(args[2], "glb-own.png"), Png.Encode(Rasterize(ship, skin, plain, 1800, 800, 35, 18)));
+    File.WriteAllBytes(Path.Combine(args[2], "glb-skin.png"), Png.Encode(Rasterize(ship, skin, plain, 1800, 800, 35, 18, keys[0])));
+    File.WriteAllBytes(Path.Combine(args[2], "glb-skin-side.png"), Png.Encode(Rasterize(ship, skin, plain, 1800, 520, 90, 2, keys[0])));
+    Console.WriteLine($"rendered in {watch.ElapsedMilliseconds} ms total");
+    return;
+}
+
 string outDir = args.Length > 0 ? args[0] : "preview-out";
 Directory.CreateDirectory(outDir);
 
@@ -34,15 +65,18 @@ foreach (var hull in Enum.GetValues<HullClass>())
     index++;
 }
 
-static PixelBuffer Rasterize(ShipModel model, PixelBuffer texture, SkinRecipe recipe, int width, int height, double yawDeg, double pitchDeg)
+static PixelBuffer Rasterize(ShipModel model, PixelBuffer camo, SkinRecipe recipe, int width, int height, double yawDeg, double pitchDeg,
+    string? skinKey = null)
 {
     var image = new PixelBuffer(width, height);
     for (int i = 0; i < image.Data.Length; i += 4) { image.Data[i] = 58; image.Data[i + 1] = 44; image.Data[i + 2] = 34; image.Data[i + 3] = 255; }
     var depth = new double[width * height];
     Array.Fill(depth, double.MinValue);
+    // Models whose long axis is Z are turned so the same camera angles apply.
+    if (model.Max.Z - model.Min.Z > model.Max.X - model.Min.X) yawDeg -= 90;
     double yaw = yawDeg * Math.PI / 180, pitch = pitchDeg * Math.PI / 180;
     double cxm = (model.Min.X + model.Max.X) / 2, cym = (model.Min.Y + model.Max.Y) / 2, czm = (model.Min.Z + model.Max.Z) / 2;
-    double extent = model.Max.X - model.Min.X;
+    double extent = Math.Max(model.Max.X - model.Min.X, model.Max.Z - model.Min.Z);
     double scale = width * 0.92 / extent;
 
     (double X, double Y, double Z) Transform(float x, float y, float z)
@@ -57,6 +91,8 @@ static PixelBuffer Rasterize(ShipModel model, PixelBuffer texture, SkinRecipe re
 
     foreach (var part in model.Parts)
     {
+        if (part.Material is { Blend: true }) continue;
+        var own = part.Kind == SurfaceKind.Textured ? (part.Material!.TextureKey == skinKey ? camo : part.Material.BaseColor) : null;
         for (int t = 0; t < part.Indices.Count; t += 3)
         {
             int ia = part.Indices[t], ib = part.Indices[t + 1], ic = part.Indices[t + 2];
@@ -87,14 +123,16 @@ static PixelBuffer Rasterize(ShipModel model, PixelBuffer texture, SkinRecipe re
                     if (d <= depth[di]) continue;
                     depth[di] = d;
                     double r, g, bl;
-                    if (part.Kind == SurfaceKind.Camo)
+                    if (part.Kind == SurfaceKind.Camo || own is not null)
                     {
+                        var texture = own ?? camo;
                         double u = w0 * part.Uvs[ia * 2] + w1 * part.Uvs[ib * 2] + w2 * part.Uvs[ic * 2];
                         double v = w0 * part.Uvs[ia * 2 + 1] + w1 * part.Uvs[ib * 2 + 1] + w2 * part.Uvs[ic * 2 + 1];
                         int tx = (int)((u - Math.Floor(u)) * texture.Width) % texture.Width, ty = (int)((v - Math.Floor(v)) * texture.Height) % texture.Height;
                         int ti = (ty * texture.Width + tx) * 4;
                         bl = texture.Data[ti]; g = texture.Data[ti + 1]; r = texture.Data[ti + 2];
                     }
+                    else if (part.Kind == SurfaceKind.Textured) { r = g = bl = 128; }
                     else if (part.Kind == SurfaceKind.Deck) { r = recipe.DeckColor.R; g = recipe.DeckColor.G; bl = recipe.DeckColor.B; }
                     else if (part.Kind == SurfaceKind.Antifoul) { r = 120; g = 40; bl = 36; }
                     else { r = 52; g = 56; bl = 60; }
