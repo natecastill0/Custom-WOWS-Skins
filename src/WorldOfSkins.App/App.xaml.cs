@@ -96,17 +96,20 @@ public partial class App : Application
         return sheet;
     }
 
-    /// <summary>Stand-in for a pattern image: navy and cream diagonal bands that repeat at the edges.</summary>
+    /// <summary>
+    /// Stand-in for a pattern image: navy and orange diagonal bands that repeat at the edges. Pattern images are
+    /// sized for 4096-pixel textures, so the bands are wide.
+    /// </summary>
     private static PixelBuffer SmokePattern()
     {
-        const int size = 96;
+        const int size = 1024;
         var tile = new PixelBuffer(size, size);
         for (int y = 0; y < size; y++)
         {
             for (int x = 0; x < size; x++)
             {
-                bool band = (x + y) % 48 < 24;
-                (byte r, byte g, byte b) = band ? ((byte)28, (byte)52, (byte)96) : ((byte)236, (byte)226, (byte)200);
+                bool band = (x + y) % 512 < 256;
+                (byte r, byte g, byte b) = band ? ((byte)24, (byte)48, (byte)110) : ((byte)232, (byte)150, (byte)40);
                 int o = (y * size + x) * 4;
                 tile.Data[o] = b; tile.Data[o + 1] = g; tile.Data[o + 2] = r; tile.Data[o + 3] = 255;
             }
@@ -386,8 +389,10 @@ public partial class App : Application
                     + $"stamps {studio.StampItems.Count}.");
                 return;
             }
+            // On the deck, where the stamp shows from above.
+            studio.MoveActiveStamp(0.75, 0.67);
             studio.Step = StudioStep.Files;
-            await Task.Delay(1500);
+            await Task.Delay(3000);
             Capture(window, Path.Combine(folder, "Studio-files.png"));
             studio.Step = StudioStep.Look;
             await Task.Delay(1500);
@@ -441,6 +446,8 @@ public partial class App : Application
             }
             await Task.Delay(1500);
             Capture(window, Path.Combine(folder, "Studio-build.png"));
+            int builtFiles = studio.BuildFiles.Count;
+            string buildLog = studio.BuildLog;
 
             // A copy of a stamp and its removal, the skin opened again from its saved form, and a texture removed.
             studio.StampItems[0].DuplicateCommand.Execute(null);
@@ -490,7 +497,7 @@ public partial class App : Application
             }
             WriteSmokeResult(folder, "OK\n" + Controls.ShipViewport.Status + $"\nregions {regionCount}, painted {painted}"
                 + $"\nmodels {studio.ModelFiles.Count}, hull parts {hullParts}, deckhouse parts {houseParts}"
-                + $"\nbuilt {studio.BuildFiles.Count} files\n" + studio.BuildLog);
+                + $"\nbuilt {builtFiles} files\n" + buildLog);
             Shutdown(0);
         }
         catch (Exception ex)

@@ -71,7 +71,7 @@ public sealed class TextureOverlay : FrameworkElement
         int sourceWidth = SourceWidth > 0 ? SourceWidth : (int)width, sourceHeight = SourceHeight > 0 ? SourceHeight : (int)height;
         double longest = Math.Max(width, height);
         // The view scales the overlay with the image, so sizes are fractions of the image.
-        double thin = longest / 1400, fontSize = longest / 72;
+        double thin = longest / 1400, fontSize = longest / 56;
         double dip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
 
         // Eight cells along the longer side: 512 pixels on a 4096-pixel texture.
@@ -80,10 +80,10 @@ public sealed class TextureOverlay : FrameworkElement
         var dark = Line(Frozen(Color.FromArgb(0x66, 0, 0, 0)), thin * 2.4);
         var light = Line(Frozen(Color.FromArgb(0x99, 0xFF, 0xFF, 0xFF)), thin);
 
-        void Label(string text, double x, double y, Brush brush)
+        void Label(string text, double x, double y, Brush brush, double scale = 1)
         {
-            var formatted = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, LabelFace, fontSize, brush, dip);
-            double pad = fontSize * 0.25;
+            var formatted = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, LabelFace, fontSize * scale, brush, dip);
+            double pad = fontSize * scale * 0.25;
             dc.DrawRectangle(Shade, null, new Rect(x, y, formatted.Width + pad * 2, formatted.Height + pad));
             dc.DrawText(formatted, new Point(x + pad, y + pad / 2));
         }
@@ -114,7 +114,7 @@ public sealed class TextureOverlay : FrameworkElement
             dc.DrawRectangle(null, Line(Frozen(Color.FromArgb(0x99, 0, 0, 0)), thin * 4), box);
             dc.DrawRectangle(null, Line(brush, thin * 2), box);
             dc.Pop();
-            Label(stamp.Number.ToString(CultureInfo.InvariantCulture), centre.X - fontSize * 0.5, centre.Y - fontSize * 0.7, brush);
+            Label(stamp.Number.ToString(CultureInfo.InvariantCulture), centre.X - fontSize * 0.8, centre.Y - fontSize * 1.1, brush, 1.6);
         }
     }
 }

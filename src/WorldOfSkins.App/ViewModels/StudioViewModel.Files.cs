@@ -30,13 +30,13 @@ public sealed partial class StudioViewModel
     public bool HasSeveralSheets => _sheetItems.Count > 1;
 
     /// <summary>The texture being edited. Setting it switches to another texture of the skin.</summary>
-    public SheetItem? SelectedSheet
+    public int SelectedSheetIndex
     {
-        get => _sheetItems.FirstOrDefault(item => item.IsActive);
+        get => ActiveIndex;
         set
         {
-            // The list control reports null while its items are replaced.
-            if (value is not null) SelectSheet(value.Index);
+            // The list control reports -1 while its items are replaced.
+            if (value >= 0) SelectSheet(value);
         }
     }
 
@@ -98,7 +98,7 @@ public sealed partial class StudioViewModel
         Raise(nameof(SheetItems));
         Raise(nameof(TextureItems));
         Raise(nameof(HasSeveralSheets));
-        Raise(nameof(SelectedSheet));
+        Raise(nameof(SelectedSheetIndex));
         Raise(nameof(AreasTitle));
         Raise(nameof(HasTextures));
     }

@@ -153,10 +153,13 @@ public sealed partial class StudioViewModel : ObservableObject
         {
             if (!Set(ref _step, value)) return;
             Raise(nameof(NextStepLabel));
+            Raise(nameof(HasNextStep));
             Raise(nameof(PickOnModel));
             CommandManager.InvalidateRequerySuggested();
         }
     }
+
+    public bool HasNextStep => Step != StudioStep.Build;
 
     public string NextStepLabel => Step switch
     {
