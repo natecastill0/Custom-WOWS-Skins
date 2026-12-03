@@ -190,7 +190,19 @@ public static class ThemeService
             window.ClearValue(Control.ForegroundProperty);
         }
 
-        if (frame != hadFrame)
+        bool frameChanges = frame != hadFrame;
+        if (frameChanges && !frame)
+        {
+            // Taking the frame off reads the first visual child of the window. After a change of the theme the
+            // window may not have built its new template yet: build it, or come back when it is there.
+            window.ApplyTemplate();
+            if (VisualTreeHelper.GetChildrenCount(window) == 0)
+            {
+                frameChanges = false;
+                window.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () => ApplyTo(window));
+            }
+        }
+        if (frameChanges)
         {
             WindowChrome.SetWindowChrome(window, frame ? OwnFrame() : null);
             SetAppFrame(window, frame);
@@ -208,7 +220,7 @@ public static class ThemeService
         }
         try
         {
-            if (hadFrame && !frame) RestoreSystemFrame(window, handle);
+            if (frameChanges && !frame) RestoreSystemFrame(window, handle);
             // Results are not checked: the colour attributes are not known before Windows 11, and the title bar
             // then keeps the system colours.
             if (custom)

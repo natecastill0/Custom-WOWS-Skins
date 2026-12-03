@@ -369,6 +369,10 @@ public partial class App : Application
             // The frame of the window. The World of Skins look has a title bar in the content of the window and
             // none of the system; the Windows looks have the one of the system. The pictures of the screen show
             // the frame as the desktop draws it.
+            // The window goes to the corner of the screen, so that the pictures of the screen show its top edge.
+            window.Left = 0;
+            window.Top = 0;
+            await Task.Delay(600);
             string ownBar = OwnTitleBarFault(window);
             ScreenShot.Save(Path.Combine(folder, "Screen-frame.png"));
             SettingsViewModel.ApplyTheme(ThemeService.WindowsLight);
