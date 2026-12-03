@@ -68,6 +68,21 @@ public sealed class AppSettings
     /// <summary>Folder that holds ship models (.glb). Null for the default folder.</summary>
     public string? ModelsFolder { get; set; }
 
+    /// <summary>True to show the ship at sea in the 3D preview. False to show it in open space.</summary>
+    public bool PreviewWater { get; set; }
+
+    /// <summary>True to draw the shadow of the ship and a grid below it in the preview without the sea.</summary>
+    public bool PreviewFloor { get; set; } = true;
+
+    /// <summary>Direction of the light in the 3D preview, in degrees around the ship.</summary>
+    public double PreviewLight { get; set; }
+
+    /// <summary>
+    /// Meshes hidden in the mesh list, per model file: the full path in upper case, and the keys of its hidden
+    /// meshes. A model without an entry shows every mesh except its armour model.
+    /// </summary>
+    public Dictionary<string, string[]> HiddenMeshes { get; set; } = [];
+
     public static AppSettings Load()
     {
         try

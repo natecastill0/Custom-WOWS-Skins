@@ -167,6 +167,47 @@ if (args.Length is 3 or 4 && args[0] == "glb")
     return;
 }
 
+if (args.Length == 3 && args[0] == "meshes")
+{
+    // Lists the flags of the mesh list for a binary glTF model, writes the model without the hidden parts
+    // (the armour model), the untextured parts, and the duplicates, and loads the written file again.
+    static PixelBuffer? Tiny(byte[] bytes) => new(2, 2);
+    byte[] file = File.ReadAllBytes(args[1]);
+    var ship = GltfLoader.Parse(file, Tiny);
+    var watch = System.Diagnostics.Stopwatch.StartNew();
+    var meshes = MeshCleanup.Describe(ship);
+    Console.WriteLine($"{meshes.Count} parts described in {watch.ElapsedMilliseconds} ms, {ship.Parts.Count(p => p.Hidden)} hidden at load");
+    var lower = MeshCleanup.LowerLods(meshes);
+    var duplicates = MeshCleanup.Duplicates(meshes);
+    var untextured = MeshCleanup.Untextured(meshes);
+    Console.WriteLine($"armour {meshes.Count(m => m.Armor)}, with a level of detail {meshes.Count(m => m.Lod is not null)}, lower levels {lower.Count}, "
+        + $"duplicates {duplicates.Count}, overlapping {meshes.Count(m => m.Overlaps)}, untextured {untextured.Count}");
+    foreach (var mesh in meshes.Where(m => MeshCleanup.Flags(m).Count > 0).Take(16))
+        Console.WriteLine($"  {mesh.NodePath} | {mesh.Material} | {mesh.Triangles} triangles | {string.Join(", ", MeshCleanup.Flags(mesh))}");
+
+    var hide = duplicates.Concat(untextured).Concat(meshes.Where(m => ship.Parts[m.Index].Hidden).Select(m => m.Index)).ToHashSet();
+    watch.Restart();
+    var cleaned = MeshCleanup.RemoveFromGlb(file, hide.Select(i => ship.Parts[i].Source!.Value));
+    Console.WriteLine($"removed {cleaned.PrimitivesRemoved} primitives in {watch.ElapsedMilliseconds} ms, compacted {cleaned.Compacted}: "
+        + $"{file.Length / 1048576.0:0.0} MB -> {cleaned.File.Length / 1048576.0:0.0} MB");
+    Directory.CreateDirectory(args[2]);
+    File.WriteAllBytes(Path.Combine(args[2], "cleaned.glb"), cleaned.File);
+    File.WriteAllText(Path.Combine(args[2], "cleaned.removed.txt"),
+        MeshCleanup.RemovedList(Path.GetFileName(args[1]), meshes.Where(m => hide.Contains(m.Index))));
+
+    var again = GltfLoader.Parse(cleaned.File, Tiny);
+    var kept = ship.Parts.Where((_, i) => !hide.Contains(i)).ToList();
+    bool same = again.Parts.Count == kept.Count && again.TriangleCount == kept.Sum(p => p.TriangleCount)
+        && again.Parts.Zip(kept).All(pair =>
+            pair.First.NodePath == pair.Second.NodePath
+            && pair.First.Positions.SequenceEqual(pair.Second.Positions) && pair.First.Uvs.SequenceEqual(pair.Second.Uvs)
+            && pair.First.Indices.SequenceEqual(pair.Second.Indices) && pair.First.Material?.Name == pair.Second.Material?.Name
+            && pair.First.Material?.BaseColorImage == pair.Second.Material?.BaseColorImage);
+    Console.WriteLine($"loaded again: {again.Parts.Count} parts, {again.TriangleCount} triangles, {again.Materials.Count} materials; "
+        + $"same geometry and materials as the kept parts: {same}");
+    return;
+}
+
 if (args.Length is 3 or 4 && args[0] == "ship")
 {
     // Whole-ship check: every colour texture of a folder that a built-in profile knows becomes a sheet, filled with
@@ -336,7 +377,7 @@ static PixelBuffer Rasterize(ShipModel model, PixelBuffer camo, SkinRecipe recip
 
     foreach (var part in model.Parts)
     {
-        if (part.Material is { Blend: true }) continue;
+        if (part.Hidden || part.Material is { Blend: true }) continue;
         var own = part.Kind != SurfaceKind.Textured ? null
             : skins is not null && skins.TryGetValue(part.Material!.TextureKey, out var sheet) ? sheet
             : part.Material!.TextureKey == skinKey ? camo : part.Material.BaseColor;

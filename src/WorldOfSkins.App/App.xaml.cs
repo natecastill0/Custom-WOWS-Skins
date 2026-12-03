@@ -184,7 +184,7 @@ public partial class App : Application
         Box(new(-0.7f, 0.7f, -3f), new(0.7f, 1.7f, 2f), walls, walls, roof, roof);
         int houseIndices = indices.Count - hullIndices;
         // Ship exports carry an armour model: a see-through shell without a texture that lies on the hull.
-        // It is left out when the model is loaded; drawn, it would cover the skin of the hull.
+        // It is hidden when the model is loaded; drawn, it would cover the skin of the hull.
         Box(new(-1.25f, -0.55f, -9.05f), new(1.25f, 0.75f, 9.05f), walls, walls, walls, walls);
         int armourIndices = indices.Count - hullIndices - houseIndices;
 
@@ -382,7 +382,32 @@ public partial class App : Application
                 Fail("The generated stamp image did not load.");
                 return;
             }
-            studio.MoveActiveStamp(0.3, 0.3);
+            // A press beside the stamp clears the selection and moves nothing. A press on the stamp selects it,
+            // and the drag keeps its distance to the pointer. Undo and redo step over the drag as a whole.
+            var placed = studio.StampItems[^1];
+            bool beside = studio.GrabStamp(0.9, 0.9);
+            studio.DragStamp(0.7, 0.7);
+            studio.EndStampDrag();
+            bool stayed = !beside && !studio.HasActiveStamp && Math.Abs(placed.X - 0.5) < 1e-6 && Math.Abs(placed.Y - 0.5) < 1e-6;
+            bool grabbed = studio.GrabStamp(0.51, 0.5);
+            studio.DragStamp(0.41, 0.4);
+            studio.DragStamp(0.31, 0.3);
+            studio.EndStampDrag();
+            bool moved = grabbed && placed.IsActive && Math.Abs(placed.X - 0.3) < 1e-6 && Math.Abs(placed.Y - 0.3) < 1e-6;
+            bool undone = studio.UndoStamps() && Math.Abs(studio.StampItems[^1].X - 0.5) < 1e-6;
+            bool redone = studio.RedoStamps() && Math.Abs(studio.StampItems[^1].X - 0.3) < 1e-6;
+            placed = studio.StampItems[^1];
+            placed.Locked = true;
+            bool locked = !studio.GrabStamp(0.3, 0.3);
+            placed.Locked = false;
+            if (!stayed || !moved || !undone || !redone || !locked)
+            {
+                Fail($"Stamp editing in the Texture view failed. Press beside the stamp left it alone: {stayed}. Drag moved it: {moved}. "
+                    + $"Undo: {undone}. Redo: {redone}. A locked stamp is passed over: {locked}.");
+                return;
+            }
+            studio.GrabStamp(0.3, 0.3);
+            studio.EndStampDrag();
             studio.Recipe.Saturation = 1.3;
             studio.Recipe.Gamma = 0.8;
             studio.Step = StudioStep.Placement;
@@ -424,9 +449,11 @@ public partial class App : Application
                 return;
             }
             // The model file holds a third box around the hull, with the material of an armour model.
-            if (studio.Model.TriangleCount != 24 || studio.Model.Materials.Any(GltfLoader.IsArmor))
+            if (studio.Model.VisibleTriangleCount != 24 || studio.Model.TriangleCount != 36
+                || studio.Model.Parts.Any(part => part.Hidden != (part.Material is { } material && GltfLoader.IsArmor(material))))
             {
-                Fail($"The armour box of the generated model was not left out: {studio.Model.TriangleCount} triangles loaded, 24 expected.");
+                Fail($"The armour box of the generated model was not hidden: {studio.Model.VisibleTriangleCount} of "
+                    + $"{studio.Model.TriangleCount} triangles shown, 24 of 36 expected.");
                 return;
             }
             var picker = FindByName<ComboBox>(window, "SheetPicker");
@@ -440,9 +467,57 @@ public partial class App : Application
             studio.Step = StudioStep.Files;
             await Task.Delay(3000);
             Capture(window, Path.Combine(folder, "Studio-files.png"));
+
+            // The mesh list of the model: hull, deckhouse, and the hidden armour box. A click in the middle of the
+            // preview meets a shown mesh. With the deckhouse hidden too, the cleaned model file holds the hull alone.
+            var meshList = FindByName<ListBox>(window, "MeshList");
+            var viewport = FindByName<Controls.ShipViewport>(window, "Viewport");
+            var meshes = studio.MeshItems;
+            bool listed = meshes.Count == 3 && meshes.Select(m => m.Shown).SequenceEqual([true, true, false]) && meshes[2].Info.Armor
+                && meshes.All(m => m.Info.DuplicateOf is null) && meshList is { IsVisible: true };
+            int clicked = viewport is null ? -2 : viewport.PartAt(new Point(viewport.ActualWidth / 2, viewport.ActualHeight / 2));
+            studio.SelectMeshOfPart(1);
+            bool selected = listed && ReferenceEquals(studio.SelectedMesh, meshes[1]) && ReferenceEquals(studio.HighlightedPart, studio.Model.Parts[1]);
+            meshList?.BringIntoView();
+            await Task.Delay(1500);
+            Capture(window, Path.Combine(folder, "Studio-meshes.png"));
+            if (listed) meshes[1].Shown = false;
+            string cleanedPath = Path.Combine(work, "SmokeShip_cleaned.glb");
+            bool cleanedSaved = listed && studio.Model.VisibleTriangleCount == 12 && await studio.SaveCleanedModelAsync(cleanedPath);
+            var cleanedModel = cleanedSaved ? GltfLoader.Load(cleanedPath, ImageIO.DecodeModelImage) : null;
+            bool cleaned = cleanedModel is { Parts.Count: 1, TriangleCount: 12 } && cleanedModel.Materials.Single().Name == "Hull"
+                && File.Exists(Path.Combine(work, "SmokeShip_cleaned.removed.txt"))
+                && new FileInfo(cleanedPath).Length < new FileInfo(Path.Combine(models, "SmokeShip.glb")).Length;
+            await Task.Delay(1200);
+            Capture(window, Path.Combine(folder, "Studio-meshes-hidden.png"));
+            if (listed) meshes[1].Shown = true;
+            studio.SelectedMesh = null;
+            if (!listed || clicked is not (0 or 1) || !selected || !cleanedSaved || !cleaned)
+            {
+                Fail($"The mesh list failed. Three meshes listed with the armour box hidden: {listed} ({meshes.Count} listed). "
+                    + $"Part under the middle of the preview: {clicked}. Selected and highlighted: {selected}. "
+                    + $"Cleaned model saved: {cleanedSaved}. It holds the hull alone and is smaller: {cleaned}.");
+                return;
+            }
             studio.Step = StudioStep.Look;
             await Task.Delay(1500);
             Capture(window, Path.Combine(folder, "Studio-model.png"));
+
+            // The fixed camera positions of the preview without the sea, then the same ship at sea.
+            foreach (var preset in new[] { Controls.ViewPreset.Side, Controls.ViewPreset.Top, Controls.ViewPreset.Bow })
+            {
+                studio.RequestView(preset);
+                await Task.Delay(1500);
+                Capture(window, Path.Combine(folder, $"Studio-view-{preset}.png"));
+            }
+            bool water = studio.ShowWater;
+            studio.ShowWater = true;
+            studio.RequestView(Controls.ViewPreset.Quarter);
+            await Task.Delay(2500);
+            Capture(window, Path.Combine(folder, "Studio-sea.png"));
+            studio.ShowWater = water;
+            studio.RequestView(Controls.ViewPreset.Quarter);
+            await Task.Delay(800);
 
             // With the skin hidden, no texture of the skin is on the model, and it shows the images stored in it.
             studio.ShowSkin = false;

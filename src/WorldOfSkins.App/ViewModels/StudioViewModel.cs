@@ -159,6 +159,7 @@ public sealed partial class StudioViewModel : ObservableObject
             Raise(nameof(NextStepLabel));
             Raise(nameof(HasNextStep));
             Raise(nameof(PickOnModel));
+            Raise(nameof(HighlightedPart));
             CommandManager.InvalidateRequerySuggested();
         }
     }
@@ -193,6 +194,7 @@ public sealed partial class StudioViewModel : ObservableObject
             AssignTargets(reset: true);
             SyncSelectedModelFile();
             RebuildSheetItems();
+            RebuildMeshItems();
             RaiseSourceState();
         }
     }
@@ -420,6 +422,71 @@ public sealed partial class StudioViewModel : ObservableObject
 
     public bool AutoRotate { get => _autoRotate; set => Set(ref _autoRotate, value); }
 
+    /// <summary>True to show the ship at sea in the 3D preview. False to show it in open space, down to the keel.</summary>
+    public bool ShowWater
+    {
+        get => _main.Settings.PreviewWater;
+        set
+        {
+            if (value == _main.Settings.PreviewWater) return;
+            _main.Settings.PreviewWater = value;
+            _main.Settings.Save();
+            Raise();
+            Raise(nameof(NoWater));
+        }
+    }
+
+    public bool NoWater => !ShowWater;
+
+    /// <summary>True to draw the shadow of the ship and a grid below it in the preview without the sea.</summary>
+    public bool ShowFloor
+    {
+        get => _main.Settings.PreviewFloor;
+        set
+        {
+            if (value == _main.Settings.PreviewFloor) return;
+            _main.Settings.PreviewFloor = value;
+            _main.Settings.Save();
+            Raise();
+        }
+    }
+
+    /// <summary>Direction of the light in the 3D preview, in degrees around the ship.</summary>
+    public double LightAngle
+    {
+        get => _main.Settings.PreviewLight;
+        set
+        {
+            if (Math.Abs(value - _main.Settings.PreviewLight) < 1e-9) return;
+            _main.Settings.PreviewLight = value;
+            Raise();
+            _lightSave?.Cancel();
+            var cts = _lightSave = new CancellationTokenSource();
+            // The slider reports many values during a drag: write the settings file once it rests.
+            _ = Task.Delay(600, cts.Token).ContinueWith(_ => _main.Settings.Save(), cts.Token,
+                TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.FromCurrentSynchronizationContext());
+        }
+    }
+
+    private CancellationTokenSource? _lightSave;
+
+    /// <summary>Raised when the preview camera should move to a fixed position.</summary>
+    public event Action<Controls.ViewPreset>? ViewRequested;
+
+    public ICommand ViewCommand => _viewCommand ??= new RelayCommand(parameter =>
+    {
+        if (parameter is Controls.ViewPreset preset) RequestView(preset);
+        else if (parameter is string name && Enum.TryParse(name, out Controls.ViewPreset parsed)) RequestView(parsed);
+    });
+    private ICommand? _viewCommand;
+
+    /// <summary>Moves the camera of the 3D preview to a fixed position and shows the 3D preview.</summary>
+    public void RequestView(Controls.ViewPreset preset)
+    {
+        Show3D = true;
+        ViewRequested?.Invoke(preset);
+    }
+
     /// <summary>
     /// False to preview the ship without the skin. The Texture view shows the source texture, or a plain grey
     /// without one. The 3D view shows the images stored in an imported model, and the same texture as the
@@ -468,7 +535,7 @@ public sealed partial class StudioViewModel : ObservableObject
     public bool ShowUvHint => HasBaseTexture && !HasCustomModel;
 
     public string ModelLabel => HasCustomModel
-        ? $"{Path.GetFileName(Recipe.ModelPath)} · {_model.TriangleCount:N0} triangles"
+        ? $"{Path.GetFileName(Recipe.ModelPath)} · {_model.VisibleTriangleCount:N0} triangles"
         : "Built-in hull";
 
     public string ExportSizeLabel => Active.Base is { } b ? $"Matches the source texture: {b.Width} × {b.Height}" : "";
@@ -737,6 +804,8 @@ public sealed partial class StudioViewModel : ObservableObject
         foreach (var state in _states) state.IslandsCts?.Cancel();
         _states.Clear();
         for (int i = 0; i < Recipe.SheetCount; i++) _states.Add(new SheetState());
+        ClearStampHistory();
+        _activeStampIndex = -1;
         // A new or opened skin is shown.
         if (!_showSkin)
         {
@@ -881,6 +950,7 @@ public sealed partial class StudioViewModel : ObservableObject
             bool flip = Recipe.FlipModelV;
             bool gltf = Path.GetExtension(path).Equals(".glb", StringComparison.OrdinalIgnoreCase);
             var model = await Task.Run(() => gltf ? GltfLoader.Load(path, ImageIO.DecodeModelImage) : ObjLoader.Load(path, flip));
+            ApplyRememberedMeshes(model, path);
             _loading = true;
             Recipe.ModelPath = path;
             _loading = false;

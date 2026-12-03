@@ -15,8 +15,9 @@ namespace WorldOfSkins.App.Rendering;
 public readonly record struct SceneCamera(Vector3 Position, Vector3 Target, float HorizontalFov);
 
 /// <summary>
-/// Direct3D 11 renderer for the ship preview: physically based ship shading, sun shadows, an animated ocean
-/// that reflects the ship, a procedural sky, ambient occlusion, bloom, and filmic tone mapping.
+/// Direct3D 11 renderer for the ship preview: physically based ship shading, sun shadows, ambient occlusion,
+/// bloom, and filmic tone mapping. The ship is shown in open space over a floor with its shadow, or at sea with
+/// an animated ocean that reflects it under a procedural sky.
 /// Frames are rendered off screen and copied to a caller's buffer.
 /// </summary>
 public sealed unsafe class SceneRenderer : IDisposable
@@ -25,13 +26,13 @@ public sealed unsafe class SceneRenderer : IDisposable
     private const Format HdrFormat = Format.R16G16B16A16_Float;
     private const float ReferenceLength = 180f;
 
-    private static readonly Vector3 SunDirection = Vector3.Normalize(new Vector3(-0.30f, 0.62f, 0.72f));
+    private static readonly Vector3 DefaultSun = Vector3.Normalize(new Vector3(-0.30f, 0.62f, 0.72f));
 
     [StructLayout(LayoutKind.Sequential)]
     private struct FrameConstants
     {
         public Matrix4x4 ViewProj, InvViewProj, LightViewProj;
-        public Vector4 CameraPos, SunDir, SunColor, Hull;
+        public Vector4 CameraPos, SunDir, SunColor, Hull, Scene;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -41,7 +42,7 @@ public sealed unsafe class SceneRenderer : IDisposable
         public Vector4 BaseColor, Finish, Flags;
     }
 
-    private sealed record ShipPart(ID3D11Buffer Vertices, uint VertexCount, SurfaceKind Kind, PartMaterial? Material);
+    private sealed record ShipPart(ID3D11Buffer Vertices, uint VertexCount, SurfaceKind Kind, PartMaterial? Material, MeshPart Source);
 
     private sealed class GpuMaterial : IDisposable
     {
@@ -84,8 +85,8 @@ public sealed unsafe class SceneRenderer : IDisposable
 
     private readonly ID3D11Device _device;
     private readonly ID3D11DeviceContext _context;
-    private readonly ID3D11VertexShader _screenVs, _shipVs, _shadowVs, _waterVs, _reflectVs;
-    private readonly ID3D11PixelShader _skyPs, _tonePs, _shipPs, _shadowPs, _waterPs, _reflectPs, _brightPs, _blurPs, _occlusionPs, _occlusionBlurPs;
+    private readonly ID3D11VertexShader _screenVs, _shipVs, _shadowVs, _waterVs, _reflectVs, _floorVs;
+    private readonly ID3D11PixelShader _skyPs, _tonePs, _shipPs, _shadowPs, _waterPs, _reflectPs, _brightPs, _blurPs, _occlusionPs, _occlusionBlurPs, _floorPs;
     private readonly ID3D11InputLayout _shipLayout, _waterLayout;
     private readonly ID3D11Buffer _frameBuffer, _objectBuffer, _waterVertices, _waterIndices;
     private readonly uint _waterIndexCount;
@@ -165,6 +166,8 @@ public sealed unsafe class SceneRenderer : IDisposable
         _waterPs = _device.CreatePixelShader(Compile(source, "WaterPixel", "ps_5_0"));
         _reflectVs = _device.CreateVertexShader(Compile(source, "ReflectVertex", "vs_5_0"));
         _reflectPs = _device.CreatePixelShader(Compile(source, "ReflectPixel", "ps_5_0"));
+        _floorVs = _device.CreateVertexShader(Compile(source, "FloorVertex", "vs_5_0"));
+        _floorPs = _device.CreatePixelShader(Compile(source, "FloorPixel", "ps_5_0"));
         _brightPs = _device.CreatePixelShader(Compile(source, "BrightPixel", "ps_5_0"));
         _blurPs = _device.CreatePixelShader(Compile(source, "BlurPixel", "ps_5_0"));
         _occlusionPs = _device.CreatePixelShader(Compile(source, "OcclusionPixel", "ps_5_0"));
@@ -220,6 +223,33 @@ public sealed unsafe class SceneRenderer : IDisposable
 
     /// <summary>Height of the ship above the waterline, in metres.</summary>
     public float ShipHeight { get; private set; } = 30;
+
+    /// <summary>Depth of the keel below the waterline, in metres.</summary>
+    public float ShipDraft { get; private set; } = 8;
+
+    /// <summary>
+    /// True when the length of the model runs along Z, as in ship exports from the game: bow toward negative Z,
+    /// starboard toward positive X. False when it runs along X: bow toward positive X, starboard toward positive Z.
+    /// </summary>
+    public bool LengthAlongZ { get; private set; }
+
+    /// <summary>
+    /// True to show the ship in open space: no sea and no sky, a plain backdrop, even light, and the whole hull
+    /// down to the keel. False to show it at sea.
+    /// </summary>
+    public bool Studio { get; set; } = true;
+
+    /// <summary>True to draw the shadow of the ship on a floor below the keel in the studio view.</summary>
+    public bool ShowFloor { get; set; } = true;
+
+    /// <summary>True to draw a grid of 10 and 50 metre cells on the floor of the studio view.</summary>
+    public bool ShowGrid { get; set; } = true;
+
+    /// <summary>Turns the light around the ship, in degrees. Zero is the default direction.</summary>
+    public float LightAngle { get; set; }
+
+    /// <summary>Part of the model that is drawn with a blue tint, or null. Hidden parts are not drawn.</summary>
+    public MeshPart? Highlight { get; set; }
 
     public Rgb DeckColor { get; set; } = new(0x7A, 0x62, 0x48);
 
@@ -322,7 +352,7 @@ public sealed unsafe class SceneRenderer : IDisposable
             if (part.Indices.Count == 0) continue;
             float[] vertices = MeshBaker.Bake(part);
             _parts.Add(new ShipPart(_device.CreateBuffer(vertices, BindFlags.VertexBuffer), (uint)(vertices.Length / MeshBaker.Stride),
-                part.Kind, part.Material));
+                part.Kind, part.Material, part));
             if (part.Material is { } source && !_materials.ContainsKey(source)) _materials[source] = Upload(source);
         }
 
@@ -340,6 +370,8 @@ public sealed unsafe class SceneRenderer : IDisposable
                  * Matrix4x4.CreateScale(scale);
         ShipLength = longest * scale;
         ShipHeight = Math.Max(1f, (model.Max.Y - waterline) * scale);
+        ShipDraft = Math.Max(0f, (waterline - model.Min.Y) * scale);
+        LengthAlongZ = sizeZ > sizeX;
         _hullHalf = sizeX >= sizeZ
             ? new Vector2(sizeX * scale / 2, Math.Max(0.5f, sizeZ * scale / 2))
             : new Vector2(Math.Max(0.5f, sizeX * scale / 2), sizeZ * scale / 2);
@@ -414,13 +446,19 @@ public sealed unsafe class SceneRenderer : IDisposable
         float fovY = Math.Clamp(2f * MathF.Atan(MathF.Tan(camera.HorizontalFov / 2) / aspect), 0.05f, 1.6f);
         float distance = Vector3.Distance(camera.Position, camera.Target);
         var view = Matrix4x4.CreateLookAt(camera.Position, camera.Target, Vector3.UnitY);
-        var projection = Matrix4x4.CreatePerspectiveFieldOfView(fovY, aspect, Math.Max(0.5f, distance * 0.02f), 40000f);
+        bool studio = Studio;
+        // The sea runs to the horizon. In the studio view the far plane follows the size of the ship.
+        float far = studio ? distance + camera.Target.Length() + ShipLength * 4f + 200f : 40000f;
+        var projection = Matrix4x4.CreatePerspectiveFieldOfView(fovY, aspect, Math.Max(0.5f, distance * 0.02f), far);
         var viewProj = view * projection;
         Matrix4x4.Invert(viewProj, out var invViewProj);
 
-        float radius = Math.Max(ShipLength * 0.62f, ShipHeight * 1.2f);
+        var sun = Vector3.Transform(DefaultSun, Matrix4x4.CreateRotationY(LightAngle * MathF.PI / 180f));
+        // The floor lies a little below the keel.
+        float floorHeight = -ShipDraft - Math.Max(0.3f, ShipLength * 0.004f);
+        float radius = Math.Max(ShipLength * 0.62f, (ShipHeight + ShipDraft) * 1.2f);
         var lightTarget = new Vector3(0, ShipHeight * 0.3f, 0);
-        var lightView = Matrix4x4.CreateLookAt(lightTarget + SunDirection * (radius + 10), lightTarget, Vector3.UnitY);
+        var lightView = Matrix4x4.CreateLookAt(lightTarget + sun * (radius + 10), lightTarget, Vector3.UnitY);
         var lightViewProj = lightView * Matrix4x4.CreateOrthographic(radius * 2, radius * 2, 1f, radius * 2 + 20);
 
         var frame = new FrameConstants
@@ -429,9 +467,11 @@ public sealed unsafe class SceneRenderer : IDisposable
             InvViewProj = invViewProj,
             LightViewProj = lightViewProj,
             CameraPos = new Vector4(camera.Position, time),
-            SunDir = new Vector4(SunDirection, 0.72f),
-            SunColor = new Vector4(3.4f, 3.2f, 2.9f, 0),
+            SunDir = new Vector4(sun, 0.72f),
+            // Less sun and more fill light in the studio view, so no side of the ship goes dark.
+            SunColor = studio ? new Vector4(2.3f, 2.25f, 2.15f, 0) : new Vector4(3.4f, 3.2f, 2.9f, 0),
             Hull = new Vector4(_hullHalf.X, _hullHalf.Y, 1f / ShadowSize, 0),
+            Scene = new Vector4(studio ? 1 : 0, floorHeight, ShowGrid ? 1 : 0, ShipLength),
         };
         _context.UpdateSubresource(in frame, _frameBuffer);
 
@@ -459,23 +499,26 @@ public sealed unsafe class SceneRenderer : IDisposable
         _context.UpdateSubresource(in shadowObject, _objectBuffer);
         foreach (var part in _parts)
         {
-            if (part.Material is { Blend: true }) continue;
+            if (part.Source.Hidden || part.Material is { Blend: true }) continue;
             _context.IASetVertexBuffer(0, part.Vertices, MeshBaker.Stride * sizeof(float));
             _context.Draw(part.VertexCount, 0);
         }
 
-        // The ship mirrored in the sea plane, at half size, for the water to reflect.
         // The shadow map can be read only once it is no longer the depth output.
         _context.OMSetRenderTargets(_reflect!.View, _reflectDsv);
         _context.RSSetState(_raster);
         _context.PSSetShaderResource(1, _shadowSrv);
         _context.PSSetShaderResource(2, _waveSrv);
-        _context.ClearRenderTargetView(_reflect.View, new Color4(0f, 0f, 0f, 0f));
-        _context.ClearDepthStencilView(_reflectDsv!, DepthStencilClearFlags.Depth, 1f, 0);
-        _context.RSSetViewport(new Viewport(_reflect.Width, _reflect.Height));
-        _context.VSSetShader(_reflectVs);
-        _context.PSSetShader(_reflectPs);
-        DrawParts(false);
+        if (!studio)
+        {
+            // The ship mirrored in the sea plane, at half size, for the water to reflect.
+            _context.ClearRenderTargetView(_reflect.View, new Color4(0f, 0f, 0f, 0f));
+            _context.ClearDepthStencilView(_reflectDsv!, DepthStencilClearFlags.Depth, 1f, 0);
+            _context.RSSetViewport(new Viewport(_reflect.Width, _reflect.Height));
+            _context.VSSetShader(_reflectVs);
+            _context.PSSetShader(_reflectPs);
+            DrawParts(false);
+        }
 
         // Scene in linear high dynamic range.
         _context.OMSetRenderTargets(_hdrRtv!, _depthDsv);
@@ -493,6 +536,21 @@ public sealed unsafe class SceneRenderer : IDisposable
         _context.VSSetShader(_shipVs);
         _context.PSSetShader(_shipPs);
         DrawParts(false);
+        if (studio && ShowFloor && camera.Position.Y > floorHeight + 0.5f)
+        {
+            // The floor holds only the shadow and the grid, blended over the backdrop. It is left out from below.
+            _context.OMSetBlendState(_alphaBlend);
+            _context.OMSetDepthStencilState(_depthRead);
+            _context.IASetInputLayout(_waterLayout);
+            _context.IASetVertexBuffer(0, _waterVertices, 3 * sizeof(float));
+            _context.IASetIndexBuffer(_waterIndices, Format.R32_UInt, 0);
+            _context.VSSetShader(_floorVs);
+            _context.PSSetShader(_floorPs);
+            _context.DrawIndexed(_waterIndexCount, 0, 0);
+            _context.IASetInputLayout(_shipLayout);
+            _context.VSSetShader(_shipVs);
+            _context.PSSetShader(_shipPs);
+        }
         // Glass and other see-through parts go last, blended over what is behind them.
         _context.OMSetBlendState(_alphaBlend);
         _context.OMSetDepthStencilState(_depthRead);
@@ -500,13 +558,16 @@ public sealed unsafe class SceneRenderer : IDisposable
         _context.OMSetBlendState(null!);
         _context.OMSetDepthStencilState(_depthOn);
 
-        _context.PSSetShaderResource(6, _reflect.Resource);
-        _context.IASetInputLayout(_waterLayout);
-        _context.IASetVertexBuffer(0, _waterVertices, 3 * sizeof(float));
-        _context.IASetIndexBuffer(_waterIndices, Format.R32_UInt, 0);
-        _context.VSSetShader(_waterVs);
-        _context.PSSetShader(_waterPs);
-        _context.DrawIndexed(_waterIndexCount, 0, 0);
+        if (!studio)
+        {
+            _context.PSSetShaderResource(6, _reflect.Resource);
+            _context.IASetInputLayout(_waterLayout);
+            _context.IASetVertexBuffer(0, _waterVertices, 3 * sizeof(float));
+            _context.IASetIndexBuffer(_waterIndices, Format.R32_UInt, 0);
+            _context.VSSetShader(_waterVs);
+            _context.PSSetShader(_waterPs);
+            _context.DrawIndexed(_waterIndexCount, 0, 0);
+        }
 
         if (_samples > 1) _context.ResolveSubresource(_hdrResolved!, 0, _hdr!, 0, HdrFormat);
         else _context.CopyResource(_hdrResolved!, _hdr!);
@@ -578,7 +639,7 @@ public sealed unsafe class SceneRenderer : IDisposable
     {
         foreach (var part in _parts)
         {
-            if ((part.Material?.Blend ?? false) != blended) continue;
+            if (part.Source.Hidden || (part.Material?.Blend ?? false) != blended) continue;
             var constants = Material(part.Kind);
             var albedo = _albedoSrv!;
             ID3D11ShaderResourceView normalMap = _neutralSrv, metalRoughMap = _neutralSrv;
@@ -607,6 +668,7 @@ public sealed unsafe class SceneRenderer : IDisposable
             _context.PSSetShaderResource(4, normalMap);
             _context.PSSetShaderResource(5, metalRoughMap);
             constants.World = _world;
+            if (ReferenceEquals(part.Source, Highlight)) constants.Finish.Z = 1;
             _context.UpdateSubresource(in constants, _objectBuffer);
             _context.IASetVertexBuffer(0, part.Vertices, MeshBaker.Stride * sizeof(float));
             _context.Draw(part.VertexCount, 0);
@@ -709,8 +771,8 @@ public sealed unsafe class SceneRenderer : IDisposable
                  {
                      _waveSrv, _waveTexture, _neutralSrv, _neutralTexture, _shadowSrv, _shadowDsv, _shadowTexture, _depthOn, _depthOff, _depthRead, _alphaBlend, _raster, _shadowRaster,
                      _wrapSampler, _shadowSampler, _clampSampler, _waterVertices, _waterIndices, _frameBuffer, _objectBuffer, _shipLayout,
-                     _waterLayout, _screenVs, _shipVs, _shadowVs, _waterVs, _reflectVs, _skyPs, _tonePs, _shipPs, _shadowPs, _waterPs,
-                     _reflectPs, _brightPs, _blurPs, _occlusionPs, _occlusionBlurPs,
+                     _waterLayout, _screenVs, _shipVs, _shadowVs, _waterVs, _reflectVs, _floorVs, _skyPs, _tonePs, _shipPs, _shadowPs,
+                     _waterPs, _reflectPs, _floorPs, _brightPs, _blurPs, _occlusionPs, _occlusionBlurPs,
                  })
         {
             resource.Dispose();

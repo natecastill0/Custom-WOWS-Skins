@@ -12,8 +12,14 @@ namespace WorldOfSkins.Core;
 /// False to keep the stamp on the part of the ship under its centre. True to let it run over neighbouring parts.
 /// </param>
 /// <param name="Name">Label shown for the stamp, or null to show the file name.</param>
+/// <param name="Locked">True to keep the pointer from selecting, moving, sizing, or turning the stamp.</param>
+/// <param name="Hidden">True to leave the stamp out of the texture. Its placement is kept.</param>
 public readonly record struct SkinStamp(string ImagePath, double X = 0.5, double Y = 0.5, double Size = 0.12,
-    double Rotation = 0, bool Flip = false, bool RemoveBackground = true, bool AcrossParts = false, string? Name = null);
+    double Rotation = 0, bool Flip = false, bool RemoveBackground = true, bool AcrossParts = false, string? Name = null,
+    bool Locked = false, bool Hidden = false);
+
+/// <summary>Part of the selected stamp under the pointer.</summary>
+public enum StampHandle { None, Body, Corner, Rotate }
 
 /// <summary>Prepares stamp images and draws them on a texture.</summary>
 public static class Stamps
@@ -113,6 +119,110 @@ public static class Stamps
             }
         }
         return cut;
+    }
+
+    /// <summary>
+    /// True when a point of the texture, given as fractions of its width and height, lies inside the rotated
+    /// rectangle of a stamp.
+    /// </summary>
+    /// <param name="aspect">Width of the stamp image divided by its height.</param>
+    /// <param name="width">Width of the texture in pixels.</param>
+    /// <param name="height">Height of the texture in pixels.</param>
+    public static bool Contains(SkinStamp stamp, double aspect, double x, double y, int width, int height)
+    {
+        if (width < 1 || height < 1) return false;
+        double stampHeight = Math.Clamp(stamp.Size, 0.005, 4) * height;
+        double stampWidth = stampHeight * Math.Clamp(aspect, 0.05, 20);
+        double angle = stamp.Rotation * Math.PI / 180.0;
+        double cos = Math.Cos(angle), sin = Math.Sin(angle);
+        // The point in the stamp's own frame, as in Draw.
+        double dx = (x - stamp.X) * width, dy = (y - stamp.Y) * height;
+        double u = dx * cos + dy * sin, v = -dx * sin + dy * cos;
+        return Math.Abs(u) <= stampWidth / 2 && Math.Abs(v) <= stampHeight / 2;
+    }
+
+    /// <summary>
+    /// Returns the index of the stamp under a point of the texture, or -1 when there is none. Locked and hidden
+    /// stamps are passed over. Where stamps overlap, the preferred one wins, then the one drawn last.
+    /// </summary>
+    /// <param name="aspect">Returns the width of a stamp's image divided by its height.</param>
+    /// <param name="preferred">Index of the stamp that wins an overlap, or -1 for none.</param>
+    public static int HitTest(IReadOnlyList<SkinStamp> stamps, Func<SkinStamp, double> aspect, double x, double y,
+        int width, int height, int preferred = -1)
+    {
+        bool Hit(int i) => !stamps[i].Locked && !stamps[i].Hidden && Contains(stamps[i], aspect(stamps[i]), x, y, width, height);
+        if (preferred >= 0 && preferred < stamps.Count && Hit(preferred)) return preferred;
+        for (int i = stamps.Count - 1; i >= 0; i--)
+        {
+            if (Hit(i)) return i;
+        }
+        return -1;
+    }
+
+    /// <summary>Reach of a handle around its centre, as a fraction of the longer side of the texture.</summary>
+    public const double HandleReach = 1 / 70.0;
+
+    /// <summary>Distance of the rotation handle from the top edge of a stamp, as a fraction of the longer side of the texture.</summary>
+    public const double RotateOffset = 1 / 26.0;
+
+    /// <summary>
+    /// Centres of the handles of a stamp in pixels of the texture: the four corners, clockwise from the top left
+    /// of the unrotated stamp, then the rotation handle above its top edge.
+    /// </summary>
+    public static (double X, double Y)[] Handles(SkinStamp stamp, double aspect, int width, int height)
+    {
+        double stampHeight = Math.Clamp(stamp.Size, 0.005, 4) * height;
+        double stampWidth = stampHeight * Math.Clamp(aspect, 0.05, 20);
+        double angle = stamp.Rotation * Math.PI / 180.0;
+        double cos = Math.Cos(angle), sin = Math.Sin(angle);
+        double cx = stamp.X * width, cy = stamp.Y * height;
+        // A point of the stamp's own frame, in pixels of the texture.
+        (double, double) At(double u, double v) => (cx + u * cos - v * sin, cy + u * sin + v * cos);
+        double hw = stampWidth / 2, hh = stampHeight / 2;
+        return [At(-hw, -hh), At(hw, -hh), At(hw, hh), At(-hw, hh), At(0, -hh - RotateOffset * Math.Max(width, height))];
+    }
+
+    /// <summary>
+    /// Says which part of a stamp lies under a point of the texture, given as fractions of its width and height:
+    /// the rotation handle, a corner handle, the body, or none of them.
+    /// </summary>
+    public static StampHandle HandleAt(SkinStamp stamp, double aspect, double x, double y, int width, int height)
+    {
+        if (width < 1 || height < 1) return StampHandle.None;
+        double reach = HandleReach * Math.Max(width, height);
+        var handles = Handles(stamp, aspect, width, height);
+        double px = x * width, py = y * height;
+        bool Near((double X, double Y) handle) => Math.Abs(handle.X - px) <= reach && Math.Abs(handle.Y - py) <= reach;
+        if (Near(handles[4])) return StampHandle.Rotate;
+        for (int i = 0; i < 4; i++)
+        {
+            if (Near(handles[i])) return StampHandle.Corner;
+        }
+        return Contains(stamp, aspect, x, y, width, height) ? StampHandle.Body : StampHandle.None;
+    }
+
+    /// <summary>
+    /// Size of a stamp, as a fraction of the texture height, that puts a corner of it at the distance of a point
+    /// from its centre. The point is given as fractions of the texture width and height.
+    /// </summary>
+    public static double SizeToward(SkinStamp stamp, double aspect, double x, double y, int width, int height)
+    {
+        if (width < 1 || height < 1) return stamp.Size;
+        double dx = (x - stamp.X) * width, dy = (y - stamp.Y) * height;
+        double a = Math.Clamp(aspect, 0.05, 20);
+        double stampHeight = 2 * Math.Sqrt(dx * dx + dy * dy) / Math.Sqrt(a * a + 1);
+        return Math.Clamp(stampHeight / height, 0.005, 4);
+    }
+
+    /// <summary>
+    /// Clockwise rotation in degrees, from -180 to 180, that points the top of a stamp at a point of the texture,
+    /// given as fractions of its width and height.
+    /// </summary>
+    public static double RotationToward(SkinStamp stamp, double x, double y, int width, int height)
+    {
+        double dx = (x - stamp.X) * width, dy = (y - stamp.Y) * height;
+        if (dx * dx + dy * dy < 1e-12) return stamp.Rotation;
+        return Math.Atan2(dx, -dy) * 180.0 / Math.PI;
     }
 
     /// <summary>Draws a prepared image on the target at the stamp's position, size, and rotation.</summary>

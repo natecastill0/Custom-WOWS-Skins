@@ -15,17 +15,21 @@ The screenshot is captured by the smoke test on a build machine without a graphi
 - Skins of several textures: the hull, the superstructure, and the guns of a ship each keep their own areas, stamps, and path in the game. The generated pattern and the colour grade are shared.
 - Fill by colour area: each area of a source texture takes the generated pattern, a pattern image, a single colour, or stays as it is. Panel lines and weathering of the texture show through a fill.
 - Pattern images: images that repeat over an area, each with a size and a mix toward a colour.
-- Stamps: images such as an emblem or a character, placed with position, size, rotation, and mirror controls, by pixel values, by dragging in the Texture view, or by dragging on the ship in 3D. A white background is cut away. Stamps have names and can be duplicated. With a ship model loaded, a stamp is cut off at the border of the part of the ship under its centre.
-- Texture view with a pixel grid and a numbered outline for each stamp
+- Stamps: images such as an emblem or a character, in any number. Each image can be placed any number of times, on any texture of the skin. A stamp has position, size, rotation, and mirror controls, by pixel values, by dragging in the Texture view, or by dragging on the ship in 3D. A white background is cut away. With a ship model loaded, a stamp is cut off at the border of the part of the ship under its centre.
+- Stamp editing: a click selects the stamp under the pointer, and only the selected stamp moves. Corner handles size it and a round handle turns it. Stamps can be locked, hidden, named, duplicated, moved in the drawing order, and moved to another texture. Undo and redo cover every change to the stamps.
+- Texture view with a pixel grid, a numbered outline for each stamp, and handles on the selected stamp
 - Colour grade of every finished texture: saturation, gamma, contrast
 - Files by drag and drop: textures, a model, pattern images, stamp images, folders, and ZIP archives are sorted by their file names
 - Checks on added files: a coloured test grid in place of a game texture, and textures taken from `res_mods`, are reported
 - Ship profile for the Italian battleship Lepanto: named areas, deck outlines, a cover for the red and white marking stripes, preset stamp placements, and a default colour grade
-- 3D preview at sea with orbit, zoom, pan, and turntable, rendered with Direct3D 11: physically based shading, sun shadows, animated ocean with ship reflections, procedural sky, ambient occlusion, bloom, filmic tone mapping. Every texture of the skin shows on its part of the model.
+- 3D preview with orbit, zoom, pan, and turntable, rendered with Direct3D 11: physically based shading, sun shadows, ambient occlusion, bloom, filmic tone mapping. Every texture of the skin shows on its part of the model.
+- Two scenes for the 3D preview: open space with a plain backdrop, even light, and the whole hull down to the keel, or the sea with an animated ocean, ship reflections, and a procedural sky
+- Camera positions for the 3D preview (side, top, bow, stern), a shadow and a grid of 10 and 50 metre cells below the ship, and a slider for the direction of the light
 - **Show skin** switch above the preview: turn it off to see the ship without the skin
 - Four built-in hulls (destroyer, cruiser, battleship, carrier)
 - Import of ship textures (DDS, PNG, JPEG, BMP, TIFF)
-- Import of a ship model (binary glTF `.glb` or Wavefront OBJ) to preview the skin on the ship's own geometry and UV layout. GLB files keep their base colour, normal, and metallic-roughness textures. The armour model of a ship export is left out.
+- Import of a ship model (binary glTF `.glb` or Wavefront OBJ) to preview the skin on the ship's own geometry and UV layout. GLB files keep their base colour, normal, and metallic-roughness textures. The armour model of a ship export starts hidden.
+- Mesh list for GLB models: every mesh with its name, node path, triangle count, material, and texture size; flags for the armour model, meshes without a texture, levels of detail, duplicates, and overlapping meshes; show and hide per mesh or in bulk; select in the list or by a click on the ship; a copy of the model file without the hidden meshes
 - Models folder: every `.glb` file in the folder is listed in Studio. The model whose file name fits an added texture is loaded with it.
 - Build to the game's `res_mods` folder, to a ZIP file, or to a folder, with a log and a list of the files written
 - Export of one texture to DDS (BC1, BC3, uncompressed BGRA, with mipmaps) or PNG
@@ -91,7 +95,7 @@ Studio has four steps: **Files**, **Look**, **Placement**, and **Build**. **Next
    | `.wosskin` | Opened as a saved skin |
 
 3. **Look**: pick the texture to edit in the list above the preview. Each colour area of the texture has a fill: **Keep the original**, **Generated pattern**, **Single color**, or one of the pattern images. Sizes and colour mixes of the pattern images are under **Pattern images**. **Color grade** applies to every texture.
-4. **Placement**: select **Add stamp image**. Move a stamp with the sliders or the pixel boxes, or switch the preview to **Texture** and click or drag where it belongs. In 3D, hold Shift and drag on the ship, or turn on **Move the selected stamp by dragging on the ship in 3D**. Clear **Keep on one part of the ship** to let a stamp run over neighbouring parts.
+4. **Placement**: select **Add stamp images**, then **Place** under an image to put a stamp of it on the texture being edited. Switch the preview to **Texture** and click a stamp to select it; drag it to move it, drag a corner to size it, drag the round handle above it to turn it. A click beside the stamps, or Escape, clears the selection, and nothing moves until a stamp is selected again. In 3D, hold Shift and drag a stamp on the ship, or turn on **Move stamps by dragging them on the ship in 3D**. The sliders and pixel boxes of each stamp do the same by numbers. Clear **Keep on one part of the ship** to let a stamp run over neighbouring parts.
 5. **Build**: check the path of each texture, then select **Install to game**, **Save as ZIP**, or **Save to folder**. The ZIP and the folder hold a `res_mods` folder. Copy it into the game's build folder (`bin\<build number>\`) and merge when asked.
 
 A model is optional. [WoWS Toolkit](https://github.com/landaire/wows-toolkit) exports ships as GLB files with their textures. Each texture of the skin shows on the texture of the model with the same name (`ISB007_Lepanto_1945_a.dds` on `ISB007_Lepanto_1945`); **Show the texture being edited on** in **Files** changes the choice.
@@ -109,11 +113,61 @@ The folder holds ship models as binary glTF (`.glb`) files, in any number. Subfo
 
 When textures are added and no model is loaded, the model whose file name fits the texture name is loaded: `Lepanto.glb` fits `ISB007_Lepanto_1945_a.dds`. Letters and digits are compared, and the longest fitting name wins.
 
+### Mesh list
+
+With a GLB model loaded, **Meshes of the model** in the Files step lists every mesh of the file.
+
+| Action | How |
+|---|---|
+| Hide or show a mesh | The checkbox of the mesh. The preview follows at once. |
+| Select | Click the mesh in the list, or on the ship in the 3D preview while the Files step is open. The selected mesh is tinted blue, and the list scrolls to it. |
+| Filter | Type part of a name, node path, material, or flag, such as `armour` or `no texture`. Several words must all fit. |
+| **Show all**, **Hide all**, **Invert** | Act on the meshes that the list shows with the current filter |
+| **Solo** | Shows the selected mesh alone |
+| **Keep highest LOD** | Hides meshes that show an object at a lower level of detail than another mesh. Levels are read from names such as `Hull_LOD1`; 0 is the most detailed. |
+| **Hide duplicates** | Hides meshes with the same triangles in the same place as an earlier mesh |
+| **Hide untextured** | Hides meshes whose material has no base colour image |
+| **Save cleaned model** | Writes a copy of the model file without the hidden meshes, and `<name>.removed.txt` with one line per removed mesh. Materials, textures, and vertex data that only the removed meshes used are left out of the copy. The loaded file is not changed. |
+
+Flags: `armour` (the armour model of a ship export, hidden after loading), `no texture`, `LOD n`, `duplicate`, and `overlaps` (another mesh has nearly the same bounding box).
+
+The hidden meshes are remembered per model file, for the 200 files used last. A model that is back in its state after loading has no entry.
+
+Hiding a mesh changes the preview and the cleaned copy only. A built skin is the same, and stamps are still cut off at the borders of hidden parts.
+
+### Editing stamps
+
+| Action | How |
+|---|---|
+| Select | Click the stamp in the Texture view, on the ship (with Shift or the 3D option), or in the list. Where stamps overlap, the selected one is taken, then the one drawn last. |
+| Deselect | Click beside the stamps, press Escape, or select **Deselect** |
+| Move, size, turn | Drag the stamp, a corner handle, or the round handle. The handles show in the Texture view. |
+| Lock | The lock button of a stamp. The pointer passes over a locked stamp and its placement controls are turned off. |
+| Hide | The eye button of a stamp. A hidden stamp is left out of the texture and of a build; its placement is kept. |
+| Drawing order | The up and down buttons of a stamp. Later stamps are drawn over earlier ones. |
+| Another texture | **Texture** in the stamp's entry, when the skin has several textures. The stamp keeps its relative position. |
+| Undo, redo | **Undo** and **Redo**, or Ctrl+Z and Ctrl+Y, in the Placement step. One drag is one step. Moving a stamp to another texture clears the steps. |
+
+The starboard strips of a hull texture can be mirrored in the texture. Turn on **Mirror** for a stamp there.
+
 ### Stamps and ship parts
 
 With an imported model, a stamp is cut off at the border of the part of the ship under its centre, so an emblem on the hull side does not spill onto the deck or the superstructure. The parts come from the model's texture layout: triangles that share a corner or use the same texels form one part.
 
 Without a model, and with the built-in hulls, stamps are drawn whole. The colours of a texture do not show where a part ends: a striped deck is one part in several colours.
+
+### 3D preview
+
+The panel in the upper right corner of the 3D preview sets the camera and the scene. The settings are kept between sessions.
+
+| Control | Effect |
+|---|---|
+| **Side**, **Top**, **Bow**, **Stern** | Move the camera to the starboard side, above the ship (bow to the right), ahead, or astern, at a distance that shows the whole ship |
+| **Water** | Off (default): the ship in open space, in even light, with the hull visible down to the keel and from below. On: the ship at sea. |
+| **Shadow and grid** | Draw the shadow of the ship and a grid of 10 and 50 metre cells on a floor below the keel. Without the sea only. |
+| **Light direction** | Turn the light around the ship |
+
+Above the preview, the turntable button rotates the ship and the reset button returns to the three-quarter view. Drag to orbit, scroll to zoom, right-drag to pan. The far clipping plane follows the size of the ship in open space.
 
 ### Preview without the skin
 
@@ -175,11 +229,11 @@ Do not attach textures or models unpacked from the game. Name the ship and the t
 | `src/WorldOfSkins.Core` | Pattern rendering, DDS and PNG codecs, game detection, mod installer, hull meshes. No Windows dependencies. |
 | `src/WorldOfSkins.App` | WPF app: views, view models, controls |
 | `tests/WorldOfSkins.Core.Tests` | xUnit tests for the core library |
-| `tools/RenderPreview` | Console tool that renders pattern sheets, hull previews, and the app icon |
+| `tools/RenderPreview` | Console tool that renders pattern sheets, hull previews, and the app icon, and checks the mesh list and the cleaned copy of a model file (`meshes <file.glb> <folder>`) |
 
 ## Smoke test
 
-`WorldOfSkins.exe --smoke-test <folder>` opens each page and walks through the Studio steps with generated files: two textures of a made-up ship in an unpacked folder, a model of two boxes with an armour box around the hull, a pattern image, and a stamp image. It builds the skin to a folder and to a ZIP file, compares the files with the originals by name and size, hides and shows the skin on a built-in hull and on the model, opens the skin again from its saved form, saves screenshots to the folder, writes `result.txt`, and exits with code 0 on success. The GitHub Actions workflow runs it on a Windows runner.
+`WorldOfSkins.exe --smoke-test <folder>` opens each page and walks through the Studio steps with generated files: two textures of a made-up ship in an unpacked folder, a model of two boxes with an armour box around the hull, a pattern image, and a stamp image. It moves, undoes, and locks a stamp, moves the preview camera to fixed positions with and without the sea, hides a mesh in the mesh list, and saves and reloads a cleaned model. It builds the skin to a folder and to a ZIP file, compares the files with the originals by name and size, hides and shows the skin on a built-in hull and on the model, opens the skin again from its saved form, saves screenshots to the folder, writes `result.txt`, and exits with code 0 on success. The GitHub Actions workflow runs it on a Windows runner.
 
 ## Releases
 
@@ -191,6 +245,7 @@ Pushing a tag named `v<version>` runs the workflow, then publishes the built exe
 - The built-in hulls are generic shapes. They do not match the UV layout of game textures; import the ship's model for that.
 - The preview does not use the game's engine. Lighting, water, and sky are separate implementations and differ from the client.
 - Ship reflections, ambient occlusion, and bloom were checked on the Windows software rasterizer with the built-in hulls. They have not been run on a graphics adapter yet.
+- The camera positions look along one axis with a perspective camera. There is no orthographic view, and the top view is tilted by one degree.
 - GLB import was checked with one WoWS Toolkit export (a battleship: 355,069 triangles, 83 materials) through the loader and the development rasterizer in `tools/RenderPreview`. The Direct3D preview has been run with the built-in hulls and with a generated model of two boxes with two textures, not with a ship export. Normal maps are read with the glTF convention (+Y up).
 - Colour areas are found by colour alone. Parts of a texture that share the colour of the hull paint are painted with it. The detection was checked with the hull and deckhouse textures of one ship.
 - Stamps are drawn in texture space. Parts of a model that use the same texels, such as mirrored port and starboard sides, all show a stamp placed on one of them.
@@ -198,13 +253,16 @@ Pushing a tag named `v<version>` runs the workflow, then publishes the built exe
 - The models folder lists `.glb` files only, at most 2,000. A model is matched to a texture by file name alone.
 - The colour grade applies to every texture of the skin as a whole, including areas that keep the original and the gun textures.
 - The ship profile covers one ship. Areas of other ships are found by colour and have no names, outlines, or preset placements.
-- Drag and drop, and dragging a stamp on the ship in 3D, are not part of the smoke test. The smoke test calls the code behind them with file paths and texture positions.
+- Drag and drop, pointer input in the Texture view, the keys of the Placement step, and dragging a stamp on the ship in 3D are not part of the smoke test. The smoke test calls the code behind them with file paths and texture positions.
+- The stamp handles are hit-tested in the Texture view only. On the ship in 3D a stamp can be selected and moved, not sized or turned.
 - A stamp dragged on the ship follows the texture position under the pointer. Where two parts of the model use the same texels, the stamp shows on both.
 - Patterns are generated in texture space. On a ship model they break at the borders of the texture's UV islands.
 - The scale of game model exports is estimated at 13.5 metres per unit.
 - Embedded model textures are reduced to 2048 pixels on the longer side.
 - Game models are not read from the game files.
-- The armour model of a ship export is recognised by its materials: see-through, without a texture, and named `armor_…`. This was checked with one WoWS Toolkit export (12 armour meshes, 6,616 triangles). An armour model with other material names is drawn as an opaque shell over the ship.
+- The armour model of a ship export is recognised by its materials: see-through, without a texture, and named `armor_…`. This was checked with one WoWS Toolkit export (12 armour meshes, 6,616 triangles). An armour model with other material names is drawn as an opaque shell over the ship until its meshes are hidden in the mesh list.
+- The mesh list and the cleaned copy were checked with generated models, and with one WoWS Toolkit export through `tools/RenderPreview meshes` (498 meshes; the copy without the 12 armour meshes loads with the same geometry and materials as the kept meshes). That export has no levels of detail, duplicates, or untextured meshes besides the armour model, so those three actions have run on generated models only. The cleaned copy has not been opened in another glTF program.
+- The mesh list is for GLB files. An OBJ model is one mesh. A GLB file that uses an extension other than material extensions and the texture transform keeps the data of removed meshes in the cleaned copy.
 - The file layout was checked against the colour, ambient occlusion, and metal-gloss textures of one ship and its guns. Generated headers equal the headers of that ship's eight colour texture files byte for byte; other ships were not compared. Normal maps use BC7 and cannot be read or written.
 - Installed files have not been loaded in the game client yet.
 

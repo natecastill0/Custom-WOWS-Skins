@@ -7,7 +7,8 @@ namespace WorldOfSkins.Core;
 /// <summary>
 /// Reads binary glTF 2.0 files (.glb): triangle meshes with positions, normals, and the first texture
 /// coordinate set, the node hierarchy, and metallic-roughness materials with embedded images.
-/// The armour model of a ship export is left out (see <see cref="IsArmor"/>).
+/// Every part keeps the name of its mesh, its node path, and its place in the file.
+/// The armour model of a ship export is loaded hidden (see <see cref="IsArmor"/>).
 /// </summary>
 public static class GltfLoader
 {
@@ -86,26 +87,32 @@ public static class GltfLoader
                 : null;
             if (nodes is { ValueKind: JsonValueKind.Array } list)
             {
-                foreach (var node in list.EnumerateArray()) Visit(node.GetInt32(), Matrix4x4.Identity);
+                foreach (var node in list.EnumerateArray()) Visit(node.GetInt32(), Matrix4x4.Identity, "");
             }
             else if (Get(root, "nodes") is { ValueKind: JsonValueKind.Array } all)
             {
-                for (int i = 0; i < all.GetArrayLength(); i++) Visit(i, Matrix4x4.Identity);
+                for (int i = 0; i < all.GetArrayLength(); i++) Visit(i, Matrix4x4.Identity, "");
             }
             if (_model.TriangleCount == 0) throw new InvalidDataException("The model contains no triangles.");
             _model.ComputeBounds();
             return _model;
         }
 
-        private void Visit(int index, Matrix4x4 parent)
+        private void Visit(int index, Matrix4x4 parent, string parentPath)
         {
             if (++_depth > 64) throw new InvalidDataException("The node hierarchy is too deep.");
             var node = Item(Get(root, "nodes"), index, "node");
             var world = Local(node) * parent;
-            if (Get(node, "mesh") is { } mesh) AddMesh(Item(Get(root, "meshes"), mesh.GetInt32(), "mesh"), world);
+            string name = Get(node, "name")?.GetString() is { Length: > 0 } given ? given : $"Node {index + 1}";
+            string path = parentPath.Length == 0 ? name : parentPath + "/" + name;
+            if (Get(node, "mesh") is { } mesh)
+            {
+                int meshIndex = mesh.GetInt32();
+                AddMesh(Item(Get(root, "meshes"), meshIndex, "mesh"), world, index, meshIndex, name, path);
+            }
             if (Get(node, "children") is { ValueKind: JsonValueKind.Array } children)
             {
-                foreach (var child in children.EnumerateArray()) Visit(child.GetInt32(), world);
+                foreach (var child in children.EnumerateArray()) Visit(child.GetInt32(), world, path);
             }
             _depth--;
         }
@@ -128,15 +135,18 @@ public static class GltfLoader
                    * Matrix4x4.CreateTranslation(t[0], t[1], t[2]);
         }
 
-        private void AddMesh(JsonElement mesh, Matrix4x4 world)
+        private void AddMesh(JsonElement mesh, Matrix4x4 world, int nodeIndex, int meshIndex, string nodeName, string path)
         {
             if (Get(mesh, "primitives") is not { ValueKind: JsonValueKind.Array } primitives) return;
+            string meshName = Get(mesh, "name")?.GetString() is { Length: > 0 } given ? given : nodeName;
+            int primitiveIndex = -1;
             foreach (var primitive in primitives.EnumerateArray())
             {
+                primitiveIndex++;
                 if (Int(primitive, "mode", 4) != 4) continue;
                 if (Get(primitive, "attributes") is not { } attributes || Get(attributes, "POSITION") is not { } positionAccessor) continue;
                 var material = Material(Int(primitive, "material", -1));
-                if (IsArmor(material)) continue;
+                var source = new MeshSource(nodeIndex, meshIndex, primitiveIndex);
 
                 float[] positions = ReadFloats(positionAccessor.GetInt32(), 3);
                 float[]? normals = Get(attributes, "NORMAL") is { } n ? ReadFloats(n.GetInt32(), 3) : null;
@@ -145,7 +155,10 @@ public static class GltfLoader
                 if (normals is not null && normals.Length != positions.Length) normals = null;
                 if (uvs is not null && uvs.Length != count * 2) uvs = null;
 
-                var part = new MeshPart(SurfaceKind.Textured) { Material = material };
+                var part = new MeshPart(SurfaceKind.Textured)
+                {
+                    Material = material, Name = meshName, NodePath = path, Source = source, Hidden = IsArmor(material),
+                };
                 for (int i = 0; i < count; i++)
                 {
                     var p = Vector3.Transform(new Vector3(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]), world);
