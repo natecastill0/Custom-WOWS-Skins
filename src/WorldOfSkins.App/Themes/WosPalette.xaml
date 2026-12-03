@@ -17,10 +17,13 @@
 
     <!--
         Text. The fonts are Roboto for text and Roboto Condensed for titles and buttons, the pair of the World of
-        Warships website. ThemeService adds them to this dictionary under the keys WosFont and WosHeadingFont, from
-        the files in Assets/Fonts. The files hold the weights Regular, Medium, and Bold, so the strong weights of
-        this look are two of those.
+        Warships website. ThemeService adds them to this dictionary under the key WosFont, from the files in
+        Assets/Fonts. WPF takes the six files as one family, Roboto, in two widths: the condensed files are chosen by
+        the width Condensed, not by a family name. A family name "Roboto Condensed" selects one file and ignores the
+        weight. The files hold the weights Regular, Medium, and Bold, so the strong weights of this look are two of
+        those.
     -->
+    <FontStretch x:Key="WosHeadingStretch">Condensed</FontStretch>
     <FontWeight x:Key="WosStrongWeight">Medium</FontWeight>
     <FontWeight x:Key="WosHeadingWeight">Bold</FontWeight>
 

@@ -36,12 +36,17 @@ public static class ThemeService
     /// </summary>
     public const string FontKey = "WosFont";
 
-    /// <summary>Key of the font of titles and buttons: the font of Windows, or Roboto Condensed.</summary>
-    public const string HeadingFontKey = "WosHeadingFont";
+    /// <summary>
+    /// Key of the width of the letters of titles and buttons: normal in the Windows looks, condensed in the World
+    /// of Skins look, which draws them with the Roboto Condensed files.
+    /// </summary>
+    public const string HeadingStretchKey = "WosHeadingStretch";
 
-    /// <summary>Family names of the font files in Assets/Fonts, as their name tables give them.</summary>
+    /// <summary>
+    /// Family of the font files in Assets/Fonts. WPF puts the Roboto and the Roboto Condensed files into this one
+    /// family, as two widths of it.
+    /// </summary>
     public const string BundledFont = "Roboto";
-    public const string BundledHeadingFont = "Roboto Condensed";
 
     /// <summary>Key of the brush for the thin line Windows 11 draws around a window.</summary>
     private const string WindowEdgeKey = "CardStrokeColorDefaultBrush";
@@ -177,9 +182,8 @@ public static class ThemeService
         {
             Source = new Uri($"/{assembly};component/{source}", UriKind.Relative),
         })];
-        // The fonts of this look replace the entries of Themes/Styles.xaml, which name the font of Windows.
+        // The font of this look replaces the entry of Themes/Styles.xaml, which names the font of Windows.
         custom[0][FontKey] = Bundled(BundledFont);
-        custom[0][HeadingFontKey] = Bundled(BundledHeadingFont);
         return custom;
     }
 

@@ -1115,43 +1115,53 @@ public partial class App : Application
     }
 
     /// <summary>
-    /// Says what is wrong with the fonts of the World of Skins look, or nothing. Both families have to come from
-    /// the font files of the app with the three weights the files hold, the window has to hand the text font down
-    /// to its content, and the name in the title bar has to take the heading font.
+    /// Says what is wrong with the fonts of the World of Skins look, or nothing. The weights Regular, Medium, and
+    /// Bold have to come from the font files of the app, at the normal width from the Roboto files and at the
+    /// condensed width from the Roboto Condensed files. The window has to hand the font down to its content, and
+    /// the name in the title bar has to be condensed and bold.
     /// </summary>
     private static string BundledFontFault(Window window)
     {
-        foreach (var (key, name) in new[] { (ThemeService.FontKey, ThemeService.BundledFont), (ThemeService.HeadingFontKey, ThemeService.BundledHeadingFont) })
+        if (window.TryFindResource(ThemeService.FontKey) is not FontFamily family) return $"the look has no font under the key {ThemeService.FontKey}";
+        foreach (var (stretch, name) in new[] { (FontStretches.Normal, ThemeService.BundledFont), (FontStretches.Condensed, $"{ThemeService.BundledFont} Condensed") })
         {
-            if (window.TryFindResource(key) is not FontFamily family) return $"the look has no font under the key {key}";
             foreach (var weight in new[] { FontWeights.Normal, FontWeights.Medium, FontWeights.Bold })
             {
-                var face = new Typeface(family, FontStyles.Normal, weight, FontStretches.Normal);
-                if (!face.TryGetGlyphTypeface(out var glyphs)) return $"{key} has no font file for the weight {weight}";
-                // The Medium file carries the weight in its family name, as fonts for Windows do.
+                string wanted = $"the width {stretch} and the weight {weight}";
+                var face = new Typeface(family, FontStyles.Normal, weight, stretch);
+                if (!face.TryGetGlyphTypeface(out var glyphs)) return $"no font file for {wanted}";
+                // The Medium files carry the weight in their family name, as fonts for Windows do.
                 var found = glyphs.FamilyNames.Values;
-                if (!found.Any(n => n == name || n == $"{name} Medium")) return $"{key} draws the weight {weight} with the font {string.Join(" / ", found)}, not {name}";
-                if (glyphs.Weight != weight) return $"{key} draws the weight {weight} with a font file of the weight {glyphs.Weight}";
-                if (glyphs.StyleSimulations != StyleSimulations.None) return $"{key} draws the weight {weight} with a simulated style";
+                if (!found.Any(n => n == name || n == $"{name} Medium")) return $"{wanted} are drawn with the font {string.Join(" / ", found)}, not {name}";
+                if (glyphs.Weight != weight || glyphs.Stretch != stretch) return $"{wanted} are drawn with a font file of the width {glyphs.Stretch} and the weight {glyphs.Weight}";
+                if (glyphs.StyleSimulations != StyleSimulations.None) return $"{wanted} are drawn with a simulated style";
             }
         }
-        if (!ReferenceEquals(window.FontFamily, window.TryFindResource(ThemeService.FontKey))) return $"the window has the font {window.FontFamily.Source}";
+        if (!ReferenceEquals(window.FontFamily, family)) return $"the window has the font {window.FontFamily.Source}";
         if (FindByName<TextBlock>(window, "TitleVersion") is not { } version) return "the title bar has no version text";
-        if (!ReferenceEquals(version.FontFamily, window.FontFamily)) return $"the text of the window has the font {version.FontFamily.Source}";
+        if (!ReferenceEquals(version.FontFamily, family) || version.FontStretch != FontStretches.Normal)
+        {
+            return $"the text of the window has the font {version.FontFamily.Source} at the width {version.FontStretch}";
+        }
         if (FindByName<TextBlock>(window, "TitleName") is not { } title) return "the title bar has no name";
-        if (!ReferenceEquals(title.FontFamily, window.TryFindResource(ThemeService.HeadingFontKey))) return $"the name in the title bar has the font {title.FontFamily.Source}";
-        return title.FontWeight == FontWeights.Bold ? "" : $"the name in the title bar has the weight {title.FontWeight}";
+        return ReferenceEquals(title.FontFamily, family) && title.FontStretch == FontStretches.Condensed && title.FontWeight == FontWeights.Bold
+            ? ""
+            : $"the name in the title bar has the font {title.FontFamily.Source} at the width {title.FontStretch} and the weight {title.FontWeight}";
     }
 
-    /// <summary>Says what is wrong with the fonts in a Windows look, or nothing: every text has the font of Windows.</summary>
+    /// <summary>
+    /// Says what is wrong with the fonts in a Windows look, or nothing: every text has the font of Windows at its
+    /// normal width.
+    /// </summary>
     private static string SystemFontFault(Window window)
     {
         string system = SystemFonts.MessageFontFamily.Source;
         if (window.ReadLocalValue(Control.FontFamilyProperty) != DependencyProperty.UnsetValue) return "the window still sets a font of its own";
-        foreach (string key in new[] { ThemeService.FontKey, ThemeService.HeadingFontKey })
+        if (window.TryFindResource(ThemeService.FontKey) is not FontFamily family) return $"no font under the key {ThemeService.FontKey}";
+        if (family.Source != system) return $"the key {ThemeService.FontKey} gives the font {family.Source}, and the font of Windows is {system}";
+        if (window.TryFindResource(ThemeService.HeadingStretchKey) is not FontStretch stretch || stretch != FontStretches.Normal)
         {
-            if (window.TryFindResource(key) is not FontFamily family) return $"no font under the key {key}";
-            if (family.Source != system) return $"the key {key} gives the font {family.Source}, and the font of Windows is {system}";
+            return $"the key {ThemeService.HeadingStretchKey} does not give the normal width";
         }
         if (window.FontFamily.Source != system) return $"the window has the font {window.FontFamily.Source}, and the font of Windows is {system}";
         if (FindByName<TextBlock>(window, "TitleVersion") is { } version && version.FontFamily.Source != system) return $"the text of the window has the font {version.FontFamily.Source}";

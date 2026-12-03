@@ -11,12 +11,13 @@
     <FontFamily x:Key="WosIconFont">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
 
     <!--
-        Font of the text, font of titles and buttons, and their strong weights. These entries are the ones of the
-        Windows looks: the font of Windows. The World of Skins look replaces the fonts with the Roboto files of the
-        app (ThemeService) and the weights with weights those files hold (Themes/WosPalette.xaml).
+        Font of the text, width of the letters of titles and buttons, and the strong weights. These entries are the
+        ones of the Windows looks: the font of Windows at its normal width. The World of Skins look replaces the font
+        with the Roboto files of the app (ThemeService), and the width and the weights with ones those files hold
+        (Themes/WosPalette.xaml).
     -->
     <x:Static x:Key="WosFont" Member="SystemFonts.MessageFontFamily" />
-    <x:Static x:Key="WosHeadingFont" Member="SystemFonts.MessageFontFamily" />
+    <FontStretch x:Key="WosHeadingStretch">Normal</FontStretch>
     <FontWeight x:Key="WosStrongWeight">SemiBold</FontWeight>
     <FontWeight x:Key="WosHeadingWeight">SemiBold</FontWeight>
 
@@ -28,8 +29,9 @@
     <Style x:Key="WosIcon" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource WosIconFont}" />
         <Setter Property="FontSize" Value="16" />
-        <!-- The icon font has one weight. An icon inside a button would take the weight of the button text. -->
+        <!-- The icon font has one weight and one width. An icon inside a button would take the ones of the button text. -->
         <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="FontStretch" Value="Normal" />
         <Setter Property="VerticalAlignment" Value="Center" />
         <Setter Property="HorizontalAlignment" Value="Center" />
     </Style>
@@ -46,13 +48,13 @@
     </Style>
 
     <Style x:Key="WosSubtitle" TargetType="TextBlock">
-        <Setter Property="FontFamily" Value="{DynamicResource WosHeadingFont}" />
+        <Setter Property="FontStretch" Value="{DynamicResource WosHeadingStretch}" />
         <Setter Property="FontSize" Value="20" />
         <Setter Property="FontWeight" Value="{DynamicResource WosHeadingWeight}" />
     </Style>
 
     <Style x:Key="WosTitle" TargetType="TextBlock">
-        <Setter Property="FontFamily" Value="{DynamicResource WosHeadingFont}" />
+        <Setter Property="FontStretch" Value="{DynamicResource WosHeadingStretch}" />
         <Setter Property="FontSize" Value="28" />
         <Setter Property="FontWeight" Value="{DynamicResource WosHeadingWeight}" />
     </Style>

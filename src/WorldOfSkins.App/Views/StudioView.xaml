@@ -1091,7 +1091,7 @@
                 BorderBrush="{DynamicResource AccentFillColorDefaultBrush}" BorderThickness="2" CornerRadius="8" Margin="8">
             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                 <TextBlock Style="{StaticResource WosIcon}" Text="&#xE896;" FontSize="34" Foreground="White" />
-                <TextBlock Text="Drop to add to the skin" Foreground="White" FontFamily="{DynamicResource WosHeadingFont}" FontSize="20"
+                <TextBlock Text="Drop to add to the skin" Foreground="White" FontStretch="{DynamicResource WosHeadingStretch}" FontSize="20"
                            FontWeight="{DynamicResource WosHeadingWeight}" Margin="0,12,0,0" HorizontalAlignment="Center" />
                 <TextBlock Text="Textures, a model, pattern and stamp images, a ZIP, or a folder" Foreground="#CCFFFFFF" Margin="0,6,0,0"
                            HorizontalAlignment="Center" />
