@@ -506,6 +506,8 @@ public partial class App : Application
                     Fail($"A coloured test grid was taken as a texture: {studio.Recipe.BaseTexturePath}, {studio.Recipe.SheetCount} textures.");
                     return;
                 }
+                // The message about the refused file stays open until it is closed.
+                main.NoticeOpen = false;
             }
 
             // A stamp with a white background, and a colour grade, on the same texture.
