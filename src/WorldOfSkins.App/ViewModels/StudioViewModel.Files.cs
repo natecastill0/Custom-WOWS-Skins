@@ -91,7 +91,7 @@ public sealed partial class StudioViewModel
                 : sheet.BaseTexturePath is null ? "No source texture. The pattern is generated on its own."
                 : $"{file} · file not found";
             string model = !HasCustomModel || sheet.BaseTexturePath is null ? ""
-                : state.Target is { } key ? $"Shown on the model as {key}"
+                : state.Target is { } key ? $"Shown on the model as {key}" + (state.TargetByPicture ? ", matched by its picture" : "")
                 : "The loaded model has no texture of this name.";
             items.Add(new SheetItem(i, SheetTitle(i), label, state.Warning, model, SheetNote(sheet, state), sheet.TargetPath,
                 i == ActiveIndex, item => SelectSheet(item.Index), ReplaceSheet, RemoveSheet, OnSheetTargetChanged));
