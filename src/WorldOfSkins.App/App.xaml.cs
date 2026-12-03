@@ -660,6 +660,7 @@ public partial class App : Application
             Capture(window, Path.Combine(folder, "Studio-model-plain.png"));
             await studio.AddFilesAsync([Path.Combine(models, "SmokeShip.glb")]);
             await Task.Delay(2500);
+            main.NoticeOpen = false;
             var namedLabels = studio.SheetItems.Select(item => item.ModelLabel).ToList();
             bool byName = namedLabels.SequenceEqual([$"Shown on the model as {ship}", $"Shown on the model as {ship}_DeckHouse"])
                 && studio.ExtraSkins.Count == 1 && studio.SelectedModelFile?.Name == "SmokeShip";
