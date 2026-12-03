@@ -60,6 +60,7 @@ public static class GltfLoader
     {
         private readonly Dictionary<int, PartMaterial> _materials = [];
         private readonly Dictionary<int, PixelBuffer?> _images = [];
+        private Dictionary<int, string>? _unnamedImages;
         private readonly ShipModel _model = new() { HasAuthoredUvs = true };
         private int _depth;
 
@@ -279,8 +280,8 @@ public static class GltfLoader
                 int baseImage = ImageIndex(Get(pbr, "baseColorTexture"));
                 material = new PartMaterial
                 {
-                    Name = Get(m, "name")?.GetString() is { Length: > 0 } name ? name : $"Material {index + 1}",
-                    BaseColorImage = ImageName(baseImage),
+                    Name = MaterialName(m, index),
+                    BaseColorImage = ImageName(baseImage) ?? UnnamedImageKey(baseImage),
                     BaseColor = Image(baseImage),
                     Normal = Image(ImageIndex(Get(m, "normalTexture"))),
                     MetallicRoughness = Image(ImageIndex(Get(pbr, "metallicRoughnessTexture"))),
@@ -299,6 +300,44 @@ public static class GltfLoader
             if (textureInfo is not { } info || Get(info, "index") is not { } textureIndex) return -1;
             var texture = Item(Get(root, "textures"), textureIndex.GetInt32(), "texture");
             return Int(texture, "source", -1);
+        }
+
+        private static string MaterialName(JsonElement material, int index) =>
+            Get(material, "name")?.GetString() is { Length: > 0 } name ? name : $"Material {index + 1}";
+
+        /// <summary>
+        /// Key for a base colour image without a name, as in a ship export saved by a tool that drops image names:
+        /// the name of the first material that shows the image, so the materials that share an image share a key.
+        /// A material name that comes first for several images gets the image number added, so each image keeps
+        /// its own key.
+        /// </summary>
+        private string? UnnamedImageKey(int image)
+        {
+            if (image < 0) return null;
+            if (_unnamedImages is null)
+            {
+                var owners = new Dictionary<int, string>();
+                if (Get(root, "materials") is { ValueKind: JsonValueKind.Array } materials)
+                {
+                    int index = 0;
+                    foreach (var material in materials.EnumerateArray())
+                    {
+                        int at = index++;
+                        try
+                        {
+                            int shown = ImageIndex(Get(Get(material, "pbrMetallicRoughness") ?? default, "baseColorTexture"));
+                            if (shown >= 0 && ImageName(shown) is null) owners.TryAdd(shown, MaterialName(material, at));
+                        }
+                        catch (InvalidDataException)
+                        {
+                            // A material that no mesh uses may refer to a missing texture.
+                        }
+                    }
+                }
+                var shared = owners.Values.GroupBy(name => name, StringComparer.Ordinal).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
+                _unnamedImages = owners.ToDictionary(o => o.Key, o => shared.Contains(o.Value) ? $"{o.Value} · image {o.Key + 1}" : o.Value);
+            }
+            return _unnamedImages.GetValueOrDefault(image);
         }
 
         private string? ImageName(int index)

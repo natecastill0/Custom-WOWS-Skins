@@ -8,7 +8,10 @@ public sealed class PartMaterial
 {
     public string Name { get; init; } = "";
 
-    /// <summary>Name of the base colour image inside the model file, when it has one.</summary>
+    /// <summary>
+    /// Name of the base colour image inside the model file. An image without a name takes the name of the first
+    /// material that shows it. Null without a base colour image.
+    /// </summary>
     public string? BaseColorImage { get; init; }
 
     public PixelBuffer? BaseColor { get; set; }

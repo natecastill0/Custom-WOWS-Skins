@@ -2478,3 +2478,142 @@ public class MeshCleanupTests
             + "Hull_LOD1\tShip/Hull_LOD1\t1\tHull\tLOD 1, duplicate\n", text);
     }
 }
+
+public class TextureMatchTests
+{
+    /// <summary>Blocks of colour with fine noise, the same for a seed at any size.</summary>
+    private static PixelBuffer Picture(int size, int seed)
+    {
+        var image = new PixelBuffer(size, size);
+        for (int y = 0; y < size; y++)
+        {
+            for (int x = 0; x < size; x++)
+            {
+                int block = (y * 8 / size) * 8 + x * 8 / size;
+                uint colour = (uint)((block + 1) * 2654435761u * (uint)(seed + 7));
+                int noise = (int)((uint)(x * 73856093 ^ y * 19349663) % 13) - 6;
+                int o = (y * size + x) * 4;
+                image.Data[o] = (byte)Math.Clamp((int)(colour & 255) + noise, 0, 255);
+                image.Data[o + 1] = (byte)Math.Clamp((int)((colour >> 8) & 255) + noise, 0, 255);
+                image.Data[o + 2] = (byte)Math.Clamp((int)((colour >> 16) & 255) + noise, 0, 255);
+                image.Data[o + 3] = 255;
+            }
+        }
+        return image;
+    }
+
+    [Fact]
+    public void Print_SharesItsCellsWithOnePictureAtAnotherSize_AndNotWithAnother()
+    {
+        var print = TextureMatch.Print(Picture(256, 1));
+        Assert.Equal(TextureMatch.Side * TextureMatch.Side * 3, print.Length);
+        Assert.True(TextureMatch.Share(print, TextureMatch.Print(Picture(256, 1).Resize(96, 96))) > 0.9);
+        // Above 512 pixels the image is read every few pixels.
+        Assert.True(TextureMatch.Share(print, TextureMatch.Print(Picture(1100, 1))) > 0.7);
+        Assert.True(TextureMatch.Share(print, TextureMatch.Print(Picture(256, 2))) < 0.1);
+        Assert.Equal(0, TextureMatch.Share(print, []));
+    }
+
+    [Fact]
+    public void Find_ReturnsTheKeyOfTheSamePicture()
+    {
+        var prints = new Dictionary<string, byte[]>
+        {
+            ["Hull"] = TextureMatch.Print(Picture(128, 1)),
+            ["DeckHouse"] = TextureMatch.Print(Picture(128, 2)),
+            ["Gun"] = TextureMatch.Print(Picture(64, 3)),
+        };
+        Assert.Equal("DeckHouse", TextureMatch.Find(TextureMatch.Print(Picture(512, 2)), prints));
+        Assert.Equal("Gun", TextureMatch.Find(TextureMatch.Print(Picture(200, 3)), prints));
+        Assert.Null(TextureMatch.Find(TextureMatch.Print(Picture(512, 4)), prints));
+        Assert.Null(TextureMatch.Find(TextureMatch.Print(Picture(512, 2)), prints.Where(p => p.Key != "DeckHouse")));
+    }
+
+    [Fact]
+    public void Find_TakesAPictureWithABlankedHalf_AndRefusesTwoEqualPictures()
+    {
+        // Ship exports fill a part of the gun images with one colour.
+        var blanked = Picture(256, 3);
+        for (int y = 0; y < 256; y++)
+        {
+            for (int x = 256 - y; x < 256; x++)
+            {
+                int o = (y * 256 + x) * 4;
+                blanked.Data[o] = 64; blanked.Data[o + 1] = 60; blanked.Data[o + 2] = 56;
+            }
+        }
+        var prints = new Dictionary<string, byte[]>
+        {
+            ["Hull"] = TextureMatch.Print(Picture(128, 1)),
+            ["Gun"] = TextureMatch.Print(blanked),
+        };
+        Assert.Equal("Gun", TextureMatch.Find(TextureMatch.Print(Picture(256, 3)), prints));
+
+        prints["Gun again"] = TextureMatch.Print(blanked);
+        Assert.Null(TextureMatch.Find(TextureMatch.Print(Picture(256, 3)), prints));
+    }
+
+    [Fact]
+    public void Find_RefusesAPlainTexture()
+    {
+        var plain = new PixelBuffer(32, 32);
+        Array.Fill(plain.Data, (byte)128);
+        var prints = new Dictionary<string, byte[]> { ["Plain"] = TextureMatch.Print(plain) };
+        Assert.Null(TextureMatch.Find(TextureMatch.Print(plain), prints));
+    }
+
+    // Five meshes. Two materials share the name "Gun" and show different images, and "Rail" shows the image of
+    // "Hull". The images have no names, as after a save by a tool that drops them.
+    private const string UnnamedJson = """
+        {
+          "asset": { "version": "2.0" },
+          "scene": 0,
+          "scenes": [ { "nodes": [0] } ],
+          "nodes": [ { "mesh": 0 } ],
+          "meshes": [ { "primitives": [
+            { "attributes": { "POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2 }, "indices": 3, "material": 0 },
+            { "attributes": { "POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2 }, "indices": 3, "material": 1 },
+            { "attributes": { "POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2 }, "indices": 3, "material": 2 },
+            { "attributes": { "POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2 }, "indices": 3, "material": 3 },
+            { "attributes": { "POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2 }, "indices": 3, "material": 4 } ] } ],
+          "materials": [
+            { "name": "Hull", "pbrMetallicRoughness": { "baseColorTexture": { "index": 0 } } },
+            { "name": "Gun", "pbrMetallicRoughness": { "baseColorTexture": { "index": 1 } } },
+            { "name": "Gun", "pbrMetallicRoughness": { "baseColorTexture": { "index": 2 } } },
+            { "name": "Glass", "alphaMode": "BLEND", "pbrMetallicRoughness": { "baseColorTexture": { "index": 3 } } },
+            { "name": "Rail", "pbrMetallicRoughness": { "baseColorTexture": { "index": 0 } } } ],
+          "textures": [ { "source": 0 }, { "source": 1 }, { "source": 2 }, { "source": 3 } ],
+          "images": [
+            { "bufferView": 4, "mimeType": "image/png" }, { "bufferView": 4, "mimeType": "image/png" },
+            { "bufferView": 4, "mimeType": "image/png" }, { "name": "Glass_a", "bufferView": 4, "mimeType": "image/png" } ],
+          "buffers": [ { "byteLength": 106 } ],
+          "bufferViews": [
+            { "buffer": 0, "byteOffset": 0, "byteLength": 36 }, { "buffer": 0, "byteOffset": 36, "byteLength": 36 },
+            { "buffer": 0, "byteOffset": 72, "byteLength": 24 }, { "buffer": 0, "byteOffset": 96, "byteLength": 6 },
+            { "buffer": 0, "byteOffset": 102, "byteLength": 4 } ],
+          "accessors": [
+            { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" },
+            { "bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3" },
+            { "bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC2" },
+            { "bufferView": 3, "componentType": 5123, "count": 3, "type": "SCALAR" } ]
+        }
+        """;
+
+    [Fact]
+    public void Model_WithoutImageNames_KeepsOneKeyPerImage_AndIsMatchedByPicture()
+    {
+        int decoded = 0;
+        var model = GltfLoader.Parse(GltfLoaderTests.BuildGlb(UnnamedJson, GltfLoaderTests.TriangleBin()), _ => Picture(64, ++decoded));
+
+        // A material name that stands for one image is its key, also for another material that shows the image.
+        // A name that stands for several images gets the image number.
+        Assert.Equal(["Hull", "Gun · image 2", "Gun · image 3", "Glass_a", "Hull"], model.Materials.Select(m => m.TextureKey));
+
+        var prints = TextureMatch.Prints(model);
+        Assert.Equal(["Hull", "Gun · image 2", "Gun · image 3"], prints.Keys);
+        Assert.Equal("Hull", TextureMatch.Find(TextureMatch.Print(Picture(256, 1)), prints));
+        Assert.Equal("Gun · image 3", TextureMatch.Find(TextureMatch.Print(Picture(256, 3)), prints));
+        // No file name of the game fits these keys, which is why the picture decides.
+        Assert.Null(ModelCatalog.TextureKey(prints.Keys, "IGM068_381mm_50_quad_OTTO_a.dd0"));
+    }
+}

@@ -390,7 +390,7 @@
                                 <ComboBox ItemsSource="{Binding SkinTargets}" SelectedItem="{Binding SkinTarget}" HorizontalAlignment="Stretch"
                                           AutomationProperties.Name="Texture of the model that shows the texture being edited" />
                                 <TextBlock Style="{StaticResource WosCaption}" Margin="0,6,0,0"
-                                           Text="Picked by file name. Textures of the model that the skin does not cover keep the images stored in the model." />
+                                           Text="Picked by file name, or by its picture when no name of the model fits. Textures of the model that the skin does not cover keep the images stored in the model." />
                             </StackPanel>
                             <CheckBox Content="Flip texture V coordinate (OBJ)" IsChecked="{Binding Recipe.FlipModelV}" Margin="0,10,0,0"
                                       Click="OnFlipChanged" />

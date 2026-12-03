@@ -33,6 +33,9 @@ public sealed partial class StudioViewModel : ObservableObject
         /// <summary>True when the target was picked by hand.</summary>
         public bool TargetChosen;
 
+        /// <summary>True when the target was found by comparing pictures, because no name of the model fits the file.</summary>
+        public bool TargetByPicture;
+
         /// <summary>The preview rendered last.</summary>
         public BitmapSource? Image;
 
@@ -217,6 +220,7 @@ public sealed partial class StudioViewModel : ObservableObject
             if (value is null || value == Active.Target) return;
             Active.Target = value;
             Active.TargetChosen = true;
+            Active.TargetByPicture = false;
             Raise();
             Raise(nameof(PreviewSkinTarget));
             RebuildIslands(Active);
@@ -234,18 +238,43 @@ public sealed partial class StudioViewModel : ObservableObject
     /// </summary>
     public int IslandCount => Active.Islands?.Count ?? 0;
 
-    /// <summary>Picks, for each texture of the skin, the texture of the model with the same name.</summary>
+    /// <summary>
+    /// Picks, for each texture of the skin, the texture of the model with the same name. A texture whose name fits
+    /// none goes on the texture of the model that shows the same picture: a model saved by another tool can lose
+    /// the image names of the export.
+    /// </summary>
     private void AssignTargets(bool reset = false)
     {
-        for (int i = 0; i < _states.Count && i < Recipe.SheetCount; i++)
+        int count = Math.Min(_states.Count, Recipe.SheetCount);
+        var keys = new string?[count];
+        var kept = new bool[count];
+        var byPicture = new bool[count];
+        var taken = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < count; i++)
         {
             var state = _states[i];
-            bool keep = !reset && state.TargetChosen && state.Target is { } chosen && SkinTargets.Contains(chosen);
-            if (keep) continue;
-            string? key = ModelCatalog.TextureKey(SkinTargets, Recipe.SheetAt(i).BaseTexturePath);
-            // A lone texture without a fitting name goes on the hull, which comes first in ship exports.
+            kept[i] = !reset && state.TargetChosen && state.Target is { } chosen && SkinTargets.Contains(chosen);
+            keys[i] = kept[i] ? state.Target : ModelCatalog.TextureKey(SkinTargets, Recipe.SheetAt(i).BaseTexturePath);
+            if (keys[i] is { } named) taken.Add(named);
+        }
+        for (int i = 0; i < count; i++)
+        {
+            if (kept[i] || keys[i] is not null || SkinTargets.Count == 0 || _states[i].Preview is not { } picture) continue;
+            string? shown = TextureMatch.Find(TextureMatch.Print(picture), ModelPrints().Where(print => !taken.Contains(print.Key)));
+            if (shown is null) continue;
+            keys[i] = shown;
+            byPicture[i] = true;
+            taken.Add(shown);
+        }
+        for (int i = 0; i < count; i++)
+        {
+            if (kept[i]) continue;
+            var state = _states[i];
+            string? key = keys[i];
+            // A lone texture that fits nothing goes on the hull, which comes first in ship exports.
             if (key is null && _states.Count == 1 && SkinTargets.Count > 0) key = SkinTargets[0];
             state.TargetChosen = false;
+            state.TargetByPicture = byPicture[i];
             if (key == state.Target && !reset) continue;
             state.Target = key;
             RebuildIslands(state);
@@ -254,6 +283,16 @@ public sealed partial class StudioViewModel : ObservableObject
         Raise(nameof(PreviewSkinTarget));
         PublishSkins();
     }
+
+    private ShipModel? _printsOf;
+    private IReadOnlyDictionary<string, byte[]> _prints = new Dictionary<string, byte[]>();
+
+    /// <summary>
+    /// Reduced pictures of the textures of the loaded model. They are made while the model is read: the 3D view
+    /// releases the images of a model once they are on the graphics adapter.
+    /// </summary>
+    private IReadOnlyDictionary<string, byte[]> ModelPrints() =>
+        ReferenceEquals(_printsOf, _model) ? _prints : new Dictionary<string, byte[]>();
 
     /// <summary>
     /// Maps the parts of the imported model that show a texture, so stamps can be kept on one of them.
@@ -950,7 +989,13 @@ public sealed partial class StudioViewModel : ObservableObject
         {
             bool flip = Recipe.FlipModelV;
             bool gltf = Path.GetExtension(path).Equals(".glb", StringComparison.OrdinalIgnoreCase);
-            var model = await Task.Run(() => gltf ? GltfLoader.Load(path, ImageIO.DecodeModelImage) : ObjLoader.Load(path, flip));
+            var (model, prints) = await Task.Run(() =>
+            {
+                var loaded = gltf ? GltfLoader.Load(path, ImageIO.DecodeModelImage) : ObjLoader.Load(path, flip);
+                return (loaded, TextureMatch.Prints(loaded));
+            });
+            _printsOf = model;
+            _prints = prints;
             ApplyRememberedMeshes(model, path);
             _loading = true;
             Recipe.ModelPath = path;

@@ -144,7 +144,11 @@ public partial class App : Application
     /// texture the port side, starboard side, deck, and underside each have their own area; on the deckhouse
     /// texture the walls and the roof have.
     /// </summary>
-    private static byte[] SmokeModel(byte[] hullPng, string hullName, byte[] housePng, string houseName)
+    /// <param name="named">
+    /// False writes the model as a tool that drops names would: the images have no names and both materials are
+    /// called "Ship".
+    /// </param>
+    private static byte[] SmokeModel(byte[] hullPng, string hullName, byte[] housePng, string houseName, bool named = true)
     {
         var positions = new List<float>();
         var normals = new List<float>();
@@ -229,15 +233,17 @@ public partial class App : Application
             ["meshes"] = new[] { new { primitives = new[] { Primitive(3, 0), Primitive(4, 1), Primitive(5, 2) } } },
             ["materials"] = new[]
             {
-                Material("Hull", 0), Material("DeckHouse", 1),
+                Material(named ? "Hull" : "Ship", 0), Material(named ? "DeckHouse" : "Ship", 1),
                 new { name = "armor_Armor_Hull", alphaMode = "BLEND", doubleSided = true },
             },
             ["textures"] = new[] { new { source = 0 }, new { source = 1 } },
-            ["images"] = new[]
-            {
-                new { name = hullName, bufferView = 5, mimeType = "image/png" },
-                new { name = houseName, bufferView = 6, mimeType = "image/png" },
-            },
+            ["images"] = named
+                ? new object[]
+                {
+                    new { name = hullName, bufferView = 5, mimeType = "image/png" },
+                    new { name = houseName, bufferView = 6, mimeType = "image/png" },
+                }
+                : [new { bufferView = 5, mimeType = "image/png" }, new { bufferView = 6, mimeType = "image/png" }],
             ["buffers"] = new[] { new { byteLength = bin.Length } },
             ["bufferViews"] = new[]
             {
@@ -633,6 +639,35 @@ public partial class App : Application
                 Fail($"The mesh list failed. Three meshes listed with the armour box hidden: {listed} ({meshes.Count} listed). "
                     + $"Part under the middle of the preview: {clicked}. Selected and highlighted: {selected}. "
                     + $"Cleaned model saved: {cleanedSaved}. It holds the hull alone and is smaller: {cleaned}.");
+                return;
+            }
+
+            // A model saved by another tool can lose its image names. Its textures then take the textures of the
+            // skin by their pictures, and each image keeps its own entry although the materials share a name.
+            // As in a ship export, the images of this model are the game textures themselves.
+            string plainPath = Path.Combine(work, "SmokeShip_plain.glb");
+            byte[] Exported(string name) =>
+                Png.Encode(Dds.Decode(File.ReadAllBytes(GameTextureSet.LargestSibling(Path.Combine(textures, name + ".dds")))));
+            File.WriteAllBytes(plainPath, SmokeModel(Exported(ship + "_a"), ship, Exported(ship + "_DeckHouse_a"), ship + "_DeckHouse", named: false));
+            await studio.AddFilesAsync([plainPath]);
+            await Task.Delay(2500);
+            var plainLabels = studio.SheetItems.Select(item => item.ModelLabel).ToList();
+            bool byPicture = studio.HasCustomModel && studio.SkinTargets.SequenceEqual(["Ship · image 1", "Ship · image 2"])
+                && plainLabels.SequenceEqual([
+                    "Shown on the model as Ship · image 1, matched by its picture",
+                    "Shown on the model as Ship · image 2, matched by its picture"])
+                && studio.ExtraSkins.Count == 1;
+            Capture(window, Path.Combine(folder, "Studio-model-plain.png"));
+            await studio.AddFilesAsync([Path.Combine(models, "SmokeShip.glb")]);
+            await Task.Delay(2500);
+            var namedLabels = studio.SheetItems.Select(item => item.ModelLabel).ToList();
+            bool byName = namedLabels.SequenceEqual([$"Shown on the model as {ship}", $"Shown on the model as {ship}_DeckHouse"])
+                && studio.ExtraSkins.Count == 1 && studio.SelectedModelFile?.Name == "SmokeShip";
+            if (!byPicture || !byName)
+            {
+                Fail($"A model without image names did not take the textures by their pictures: {byPicture} "
+                    + $"(entries: {string.Join(", ", studio.SkinTargets)}; labels: {string.Join(" | ", plainLabels)}). "
+                    + $"The model with names took them by name again: {byName} ({string.Join(" | ", namedLabels)}).");
                 return;
             }
             studio.Step = StudioStep.Look;
