@@ -42,7 +42,7 @@ public sealed unsafe class SceneRenderer : IDisposable
         public Vector4 BaseColor, Finish, Flags;
     }
 
-    private sealed record ShipPart(ID3D11Buffer Vertices, uint VertexCount, SurfaceKind Kind, PartMaterial? Material, MeshPart Source);
+    private sealed record ShipPart(ID3D11Buffer Vertices, uint VertexCount, SurfaceKind Kind, PartMaterial? Material, MeshPart Source, int Index);
 
     private sealed class GpuMaterial : IDisposable
     {
@@ -91,7 +91,7 @@ public sealed unsafe class SceneRenderer : IDisposable
     private readonly ID3D11Buffer _frameBuffer, _objectBuffer, _waterVertices, _waterIndices;
     private readonly uint _waterIndexCount;
     private readonly ID3D11SamplerState _wrapSampler, _shadowSampler, _clampSampler;
-    private readonly ID3D11RasterizerState _raster, _shadowRaster;
+    private readonly ID3D11RasterizerState _raster, _shadowRaster, _wireRaster;
     private readonly ID3D11DepthStencilState _depthOn, _depthOff, _depthRead;
     private readonly ID3D11BlendState _alphaBlend;
     private readonly ID3D11Texture2D _shadowTexture, _waveTexture, _neutralTexture;
@@ -195,6 +195,10 @@ public sealed unsafe class SceneRenderer : IDisposable
         var shadowRaster = RasterizerDescription.CullNone;
         shadowRaster.SlopeScaledDepthBias = 2.5f;
         _shadowRaster = _device.CreateRasterizerState(shadowRaster);
+        var wireRaster = RasterizerDescription.Wireframe;
+        wireRaster.CullMode = CullMode.None;
+        wireRaster.MultisampleEnable = true;
+        _wireRaster = _device.CreateRasterizerState(wireRaster);
         _depthOn = _device.CreateDepthStencilState(DepthStencilDescription.Default);
         _depthOff = _device.CreateDepthStencilState(DepthStencilDescription.None);
         _depthRead = _device.CreateDepthStencilState(DepthStencilDescription.DepthRead);
@@ -250,6 +254,21 @@ public sealed unsafe class SceneRenderer : IDisposable
 
     /// <summary>Part of the model that is drawn with a blue tint, or null. Hidden parts are not drawn.</summary>
     public MeshPart? Highlight { get; set; }
+
+    /// <summary>
+    /// True to draw each part in the colour <see cref="MeshColors"/> gives its index in the model, in place of its
+    /// textures. See-through parts are drawn solid and cut-out parts whole.
+    /// </summary>
+    public bool ColorPerMesh { get; set; }
+
+    /// <summary>
+    /// True to draw the triangles of the model as lines: in the colour of the part with
+    /// <see cref="ColorPerMesh"/>, in one light colour without it. The model casts no shadow then.
+    /// </summary>
+    public bool Wireframe { get; set; }
+
+    /// <summary>Colour of the lines of the wireframe view without a colour per mesh, linear.</summary>
+    private static readonly Vector3 WireColor = new(0.78f, 0.84f, 0.90f);
 
     public Rgb DeckColor { get; set; } = new(0x7A, 0x62, 0x48);
 
@@ -347,12 +366,13 @@ public sealed unsafe class SceneRenderer : IDisposable
         _materials.Clear();
         if (model is null) return;
 
-        foreach (var part in model.Parts)
+        for (int index = 0; index < model.Parts.Count; index++)
         {
+            var part = model.Parts[index];
             if (part.Indices.Count == 0) continue;
             float[] vertices = MeshBaker.Bake(part);
             _parts.Add(new ShipPart(_device.CreateBuffer(vertices, BindFlags.VertexBuffer), (uint)(vertices.Length / MeshBaker.Stride),
-                part.Kind, part.Material, part));
+                part.Kind, part.Material, part, index));
             if (part.Material is { } source && !_materials.ContainsKey(source)) _materials[source] = Upload(source);
         }
 
@@ -447,6 +467,8 @@ public sealed unsafe class SceneRenderer : IDisposable
         float distance = Vector3.Distance(camera.Position, camera.Target);
         var view = Matrix4x4.CreateLookAt(camera.Position, camera.Target, Vector3.UnitY);
         bool studio = Studio;
+        bool wireframe = Wireframe;
+        var shipRaster = wireframe ? _wireRaster : _raster;
         // The sea runs to the horizon. In the studio view the far plane follows the size of the ship.
         float far = studio ? distance + camera.Target.Length() + ShipLength * 4f + 200f : 40000f;
         var projection = Matrix4x4.CreatePerspectiveFieldOfView(fovY, aspect, Math.Max(0.5f, distance * 0.02f), far);
@@ -499,7 +521,8 @@ public sealed unsafe class SceneRenderer : IDisposable
         _context.UpdateSubresource(in shadowObject, _objectBuffer);
         foreach (var part in _parts)
         {
-            if (part.Source.Hidden || part.Material is { Blend: true }) continue;
+            // Lines cast no shadow. In the view with a colour per mesh the see-through parts are solid.
+            if (wireframe || part.Source.Hidden || (!ColorPerMesh && part.Material is { Blend: true })) continue;
             _context.IASetVertexBuffer(0, part.Vertices, MeshBaker.Stride * sizeof(float));
             _context.Draw(part.VertexCount, 0);
         }
@@ -517,7 +540,9 @@ public sealed unsafe class SceneRenderer : IDisposable
             _context.RSSetViewport(new Viewport(_reflect.Width, _reflect.Height));
             _context.VSSetShader(_reflectVs);
             _context.PSSetShader(_reflectPs);
+            _context.RSSetState(shipRaster);
             DrawParts(false);
+            _context.RSSetState(_raster);
         }
 
         // Scene in linear high dynamic range.
@@ -535,10 +560,12 @@ public sealed unsafe class SceneRenderer : IDisposable
         _context.IASetInputLayout(_shipLayout);
         _context.VSSetShader(_shipVs);
         _context.PSSetShader(_shipPs);
+        _context.RSSetState(shipRaster);
         DrawParts(false);
         if (studio && ShowFloor && camera.Position.Y > floorHeight + 0.5f)
         {
             // The floor holds only the shadow and the grid, blended over the backdrop. It is left out from below.
+            _context.RSSetState(_raster);
             _context.OMSetBlendState(_alphaBlend);
             _context.OMSetDepthStencilState(_depthRead);
             _context.IASetInputLayout(_waterLayout);
@@ -550,11 +577,13 @@ public sealed unsafe class SceneRenderer : IDisposable
             _context.IASetInputLayout(_shipLayout);
             _context.VSSetShader(_shipVs);
             _context.PSSetShader(_shipPs);
+            _context.RSSetState(shipRaster);
         }
         // Glass and other see-through parts go last, blended over what is behind them.
         _context.OMSetBlendState(_alphaBlend);
         _context.OMSetDepthStencilState(_depthRead);
         DrawParts(true);
+        _context.RSSetState(_raster);
         _context.OMSetBlendState(null!);
         _context.OMSetDepthStencilState(_depthOn);
 
@@ -578,7 +607,8 @@ public sealed unsafe class SceneRenderer : IDisposable
 
         // Ambient occlusion from the depth buffer, then a blur that removes the sampling pattern.
         float occlusionStrength = 0f;
-        if (_depthSrv is not null)
+        // Lines are too thin to shade each other: the occlusion would only darken them.
+        if (_depthSrv is not null && !wireframe)
         {
             occlusionStrength = 0.85f;
             float pixelsPerMetre = height / (2f * MathF.Tan(fovY / 2));
@@ -598,7 +628,7 @@ public sealed unsafe class SceneRenderer : IDisposable
         _context.UpdateSubresource(in tone, _objectBuffer);
         _context.PSSetShader(_tonePs);
         _context.PSSetShaderResource(7, _bloomA.Resource);
-        if (_depthSrv is not null) _context.PSSetShaderResource(9, _occlusionB!.Resource);
+        if (occlusionStrength > 0) _context.PSSetShaderResource(9, _occlusionB!.Resource);
         _context.Draw(3, 0);
         _context.PSUnsetShaderResource(3);
         _context.PSUnsetShaderResource(7);
@@ -637,13 +667,23 @@ public sealed unsafe class SceneRenderer : IDisposable
     /// <summary>Draws the opaque or the blended ship parts with the shaders that are bound.</summary>
     private void DrawParts(bool blended)
     {
+        // The views with a colour per mesh and with lines draw every part in the pass of the opaque parts.
+        bool plain = ColorPerMesh || Wireframe;
         foreach (var part in _parts)
         {
-            if (part.Source.Hidden || (part.Material?.Blend ?? false) != blended) continue;
+            if (part.Source.Hidden || (!plain && (part.Material?.Blend ?? false)) != blended) continue;
             var constants = Material(part.Kind);
             var albedo = _albedoSrv!;
             ID3D11ShaderResourceView normalMap = _neutralSrv, metalRoughMap = _neutralSrv;
-            if (part.Material is { } material && _materials.TryGetValue(material, out var gpu))
+            if (plain)
+            {
+                constants = new ObjectConstants
+                {
+                    BaseColor = ColorPerMesh ? Linear(MeshColors.ForIndex(part.Index)) : new Vector4(WireColor, 0),
+                    Finish = new Vector4(0.8f, 0, 0, Wireframe ? 1 : 0),
+                };
+            }
+            else if (part.Material is { } material && _materials.TryGetValue(material, out var gpu))
             {
                 SkinTexture? extra = null;
                 bool skinned = string.Equals(material.TextureKey, SkinTarget, StringComparison.Ordinal)
@@ -675,13 +715,16 @@ public sealed unsafe class SceneRenderer : IDisposable
         }
     }
 
+    /// <summary>An sRGB colour as linear values, with zero in the fourth place.</summary>
+    private static Vector4 Linear(Rgb color)
+    {
+        static float Channel(byte c) { float v = c / 255f; return v <= 0.04045f ? v / 12.92f : MathF.Pow((v + 0.055f) / 1.055f, 2.4f); }
+        return new Vector4(Channel(color.R), Channel(color.G), Channel(color.B), 0);
+    }
+
     private ObjectConstants Material(SurfaceKind kind)
     {
-        static Vector4 Color(byte r, byte g, byte b)
-        {
-            static float Linear(byte c) { float v = c / 255f; return v <= 0.04045f ? v / 12.92f : MathF.Pow((v + 0.055f) / 1.055f, 2.4f); }
-            return new Vector4(Linear(r), Linear(g), Linear(b), 0);
-        }
+        static Vector4 Color(byte r, byte g, byte b) => Linear(new Rgb(r, g, b));
 
         var paint = new ObjectConstants { BaseColor = new Vector4(1, 1, 1, 1), Finish = new Vector4(0.52f, 0, 0, 0) };
         return kind switch
@@ -769,7 +812,7 @@ public sealed unsafe class SceneRenderer : IDisposable
         _materials.Clear();
         foreach (IDisposable resource in new IDisposable[]
                  {
-                     _waveSrv, _waveTexture, _neutralSrv, _neutralTexture, _shadowSrv, _shadowDsv, _shadowTexture, _depthOn, _depthOff, _depthRead, _alphaBlend, _raster, _shadowRaster,
+                     _waveSrv, _waveTexture, _neutralSrv, _neutralTexture, _shadowSrv, _shadowDsv, _shadowTexture, _depthOn, _depthOff, _depthRead, _alphaBlend, _raster, _shadowRaster, _wireRaster,
                      _wrapSampler, _shadowSampler, _clampSampler, _waterVertices, _waterIndices, _frameBuffer, _objectBuffer, _shipLayout,
                      _waterLayout, _screenVs, _shipVs, _shadowVs, _waterVs, _reflectVs, _floorVs, _skyPs, _tonePs, _shipPs, _shadowPs,
                      _waterPs, _reflectPs, _floorPs, _brightPs, _blurPs, _occlusionPs, _occlusionBlurPs,
