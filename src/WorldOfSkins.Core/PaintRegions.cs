@@ -252,7 +252,8 @@ public static class PaintRegions
     /// Weight per pixel, 0 to 1, of an outlined area: one inside the outline, with a soft edge.
     /// </summary>
     /// <param name="points">Corners as x, y pairs in fractions of the width and height.</param>
-    public static float[] PolygonMask(double[] points, int width, int height, CancellationToken ct = default)
+    /// <param name="soft">True to blend the edge over a few pixels. False gives a hard edge at the pixel centres.</param>
+    public static float[] PolygonMask(double[] points, int width, int height, CancellationToken ct = default, bool soft = true)
     {
         var mask = new float[width * height];
         int corners = points.Length / 2;
@@ -279,6 +280,7 @@ public static class PaintRegions
                 for (int x = from; x < to; x++) mask[y * width + x] = 1f;
             }
         });
+        if (!soft) return mask;
         Blur(mask, width, height, Math.Max(1, (int)Math.Round(2 * Math.Max(width, height) / 4096.0)), 1, options);
         Settle(mask);
         return mask;

@@ -15,12 +15,13 @@ The screenshot is captured by the smoke test on a build machine without a graphi
 - Skins of several textures: the hull, the superstructure, and the guns of a ship each keep their own areas, stamps, and path in the game. The generated pattern and the colour grade are shared.
 - Fill by colour area: each area of a source texture takes the generated pattern, a pattern image, a single colour, or stays as it is. Panel lines and weathering of the texture show through a fill.
 - Pattern images: images that repeat over an area, each with a size and a mix toward a colour.
+- Image on a part of a texture: an area over the whole texture, or a rectangle drawn in the Texture view, takes an image fitted to it, a repeated pattern image, or a single colour. The fill replaces the texture in the area or keeps its panel lines.
 - Stamps: images such as an emblem or a character, in any number. Each image can be placed any number of times, on any texture of the skin. A stamp has position, size, rotation, and mirror controls, by pixel values, by dragging in the Texture view, or by dragging on the ship in 3D. A white background is cut away. With a ship model loaded, a stamp is cut off at the border of the part of the ship under its centre.
 - Stamp editing: a click selects the stamp under the pointer, and only the selected stamp moves. Corner handles size it and a round handle turns it. Stamps can be locked, hidden, named, duplicated, moved in the drawing order, and moved to another texture. Undo and redo cover every change to the stamps.
 - Texture view with a pixel grid, a numbered outline for each stamp, and handles on the selected stamp
 - Colour grade of every finished texture: saturation, gamma, contrast
 - Files by drag and drop: textures, a model, pattern images, stamp images, folders, and ZIP archives are sorted by their file names
-- Checks on added files: a coloured test grid in place of a game texture, and textures taken from `res_mods`, are reported
+- Checks on added files: a coloured test grid in place of a game texture is refused, and textures taken from `res_mods` are reported
 - Ship profile for the Italian battleship Lepanto: named areas, deck outlines, a cover for the red and white marking stripes, preset stamp placements, and a default colour grade
 - 3D preview with orbit, zoom, pan, and turntable, rendered with Direct3D 11: physically based shading, sun shadows, ambient occlusion, bloom, filmic tone mapping. Every texture of the skin shows on its part of the model.
 - Two scenes for the 3D preview: open space with a plain backdrop, even light, and the whole hull down to the keel, or the sea with an animated ocean, ship reflections, and a procedural sky
@@ -95,6 +96,7 @@ Studio has four steps: **Files**, **Look**, **Placement**, and **Build**. **Next
    | `.wosskin` | Opened as a saved skin |
 
 3. **Look**: pick the texture to edit in the list above the preview. Each colour area of the texture has a fill: **Keep the original**, **Generated pattern**, **Single color**, or one of the pattern images. Sizes and colour mixes of the pattern images are under **Pattern images**. **Color grade** applies to every texture.
+   To put an image on the whole texture or on a part of it, see [Image on a part of a texture](#image-on-a-part-of-a-texture).
 4. **Placement**: select **Add stamp images**, then **Place** under an image to put a stamp of it on the texture being edited. Switch the preview to **Texture** and click a stamp to select it; drag it to move it, drag a corner to size it, drag the round handle above it to turn it. A click beside the stamps, or Escape, clears the selection, and nothing moves until a stamp is selected again. In 3D, hold Shift and drag a stamp on the ship, or turn on **Move stamps by dragging them on the ship in 3D**. The sliders and pixel boxes of each stamp do the same by numbers. Clear **Keep on one part of the ship** to let a stamp run over neighbouring parts.
 5. **Build**: check the path of each texture, then select **Install to game**, **Save as ZIP**, or **Save to folder**. The ZIP and the folder hold a `res_mods` folder. Copy it into the game's build folder (`bin\<build number>\`) and merge when asked.
 
@@ -103,6 +105,27 @@ A model is optional. [WoWS Toolkit](https://github.com/landaire/wows-toolkit) ex
 ### Lepanto
 
 The textures of the Italian battleship Lepanto are recognised by their file names. Their areas have names (hull paint, waterline band, wooden deck, and so on) and start with the fills of the Lepanto Skin Maker on the `main` branch: `hull_pattern`, `deck_pattern`, `super_pattern`, and `gun_pattern` images, a cover for the red and white marking stripes, and three outlined deck areas on the superstructure texture. `character.png` and `character2.png` take the preset stamp placements. **Match colors to the patterns** takes the single colours from the pattern images.
+
+### Image on a part of a texture
+
+**Look** has a section **Image on a part of the texture** for areas added by hand. Use it to apply an image to a texture as a whole, or to a rectangle of it.
+
+1. Select **Add whole texture**, or select **Draw a rectangle** and drag in the Texture view. Escape cancels the drawing.
+2. Select **Choose image** in the entry of the area and pick a PNG, JPEG, BMP, TIFF, or DDS file. The image joins the pattern images. The list in the entry also offers the pattern images and **Single color**.
+3. Set the options of the area:
+
+| Option | Effect |
+|---|---|
+| **Fit the image to the area** | On: the image is drawn once, stretched over the area. Transparent parts of the image leave the texture as it is. Off: the image repeats at the size set under **Pattern images**. |
+| **Keep panel lines and shading of the texture** | Off: the fill replaces the texture in the area. On: the detail of the texture shows through the fill. |
+| **Left**, **Top**, **Width**, **Height** | The rectangle in pixels of the texture file |
+| **Draw again** | Draw the rectangle of the area again in the Texture view |
+
+In the Texture view, click an area to select it, drag it to move it, and drag a corner to size it. A click beside the areas, or Escape, clears the selection. An area over the whole texture is changed in its entry only.
+
+The areas are painted in their order: over the colour areas and the generated pattern, and under the stamps. A later area covers an earlier one. An area has hard edges and does not cut off stamps.
+
+A build writes the texture with the header and the byte size of the original files, as for every other texture of the skin.
 
 ### Models folder
 
@@ -200,7 +223,7 @@ Without originals, all files are written with generated headers.
 
 The texture path is taken from the folder of the source file when it sits under `content`. Otherwise it is guessed from the file name (`ISB` is an Italian battleship, `IGM` an Italian main gun). Check the guess against the game's folder layout. **Write streaming files** controls whether `.dd0`–`.dd2` are written for a texture without game files next to it. **Build** lists the files of the last build with their sizes, and the log states which headers were copied.
 
-Do not add textures from `res_mods`. Those files may already be modified; the app reports them.
+Do not add textures from `res_mods`. Those files may already be modified; the app reports them. A coloured test grid, as installed in `res_mods` to map a texture, is not added.
 
 Each game update creates a new build folder. Install skins again after an update. **Game → Installed skins** lists and removes installed files.
 
@@ -233,7 +256,7 @@ Do not attach textures or models unpacked from the game. Name the ship and the t
 
 ## Smoke test
 
-`WorldOfSkins.exe --smoke-test <folder>` opens each page and walks through the Studio steps with generated files: two textures of a made-up ship in an unpacked folder, a model of two boxes with an armour box around the hull, a pattern image, and a stamp image. It moves, undoes, and locks a stamp, moves the preview camera to fixed positions with and without the sea, hides a mesh in the mesh list, and saves and reloads a cleaned model. It builds the skin to a folder and to a ZIP file, compares the files with the originals by name and size, hides and shows the skin on a built-in hull and on the model, opens the skin again from its saved form, saves screenshots to the folder, writes `result.txt`, and exits with code 0 on success. The GitHub Actions workflow runs it on a Windows runner.
+`WorldOfSkins.exe --smoke-test <folder>` opens each page and walks through the Studio steps with generated files: two textures of a made-up ship in an unpacked folder, a model of two boxes with an armour box around the hull, a pattern image, and a stamp image. It adds an area over the whole texture and a rectangle with a fitted image, moves and sizes the rectangle, and compares the painted texture with the image. It moves, undoes, and locks a stamp, moves the preview camera to fixed positions with and without the sea, hides a mesh in the mesh list, and saves and reloads a cleaned model. It builds the skin to a folder and to a ZIP file, compares the files with the originals by name and size, reads the image fitted to a part of a texture back from the built file, hides and shows the skin on a built-in hull and on the model, opens the skin again from its saved form, saves screenshots to the folder, writes `result.txt`, and exits with code 0 on success. The GitHub Actions workflow runs it on a Windows runner.
 
 ## Releases
 
@@ -248,6 +271,9 @@ Pushing a tag named `v<version>` runs the workflow, then publishes the built exe
 - The camera positions look along one axis with a perspective camera. There is no orthographic view, and the top view is tilted by one degree.
 - GLB import was checked with one WoWS Toolkit export (a battleship: 355,069 triangles, 83 materials) through the loader and the development rasterizer in `tools/RenderPreview`. The Direct3D preview has been run with the built-in hulls and with a generated model of two boxes with two textures, not with a ship export. Normal maps are read with the glTF convention (+Y up).
 - Colour areas are found by colour alone. Parts of a texture that share the colour of the hull paint are painted with it. The detection was checked with the hull and deckhouse textures of one ship.
+- An area added by hand is a rectangle along the edges of the texture. It cannot be turned, and it does not follow the outline of a part of the ship. An image is stretched to the rectangle without keeping its proportions.
+- The areas added by hand have no undo. Moving and sizing them with the pointer is checked through the code behind the pointer, not with a mouse.
+- A texture counts as a test grid when the difference between the strongest and the weakest colour channel of its pixels is above 80 on average, the limit of the Lepanto Skin Maker. A game texture above that limit is refused as well.
 - Stamps are drawn in texture space. Parts of a model that use the same texels, such as mirrored port and starboard sides, all show a stamp placed on one of them.
 - The parts of a model were checked with the hull and deckhouse textures of one ship export (340 and 776 parts). Without a model, stamps are not cut off at part borders.
 - The models folder lists `.glb` files only, at most 2,000. A model is matched to a texture by file name alone.

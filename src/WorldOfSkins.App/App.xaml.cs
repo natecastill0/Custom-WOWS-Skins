@@ -283,6 +283,18 @@ public partial class App : Application
         return pixel[0] == grey.B && pixel[1] == grey.G && pixel[2] == grey.R;
     }
 
+    /// <summary>The colour of an image at a position given in fractions of its width and height.</summary>
+    private static Rgb PixelAt(BitmapSource image, double u, double v)
+    {
+        var pixel = new byte[4];
+        int x = Math.Clamp((int)(u * image.PixelWidth), 0, image.PixelWidth - 1), y = Math.Clamp((int)(v * image.PixelHeight), 0, image.PixelHeight - 1);
+        new FormatConvertedBitmap(image, PixelFormats.Bgra32, null, 0).CopyPixels(new Int32Rect(x, y, 1, 1), pixel, 4, 0);
+        return new Rgb(pixel[2], pixel[1], pixel[0]);
+    }
+
+    private static bool Near(Rgb a, Rgb b, int tolerance) =>
+        Math.Abs(a.R - b.R) <= tolerance && Math.Abs(a.G - b.G) <= tolerance && Math.Abs(a.B - b.B) <= tolerance;
+
     private static T? FindByName<T>(DependencyObject root, string name) where T : FrameworkElement
     {
         int count = VisualTreeHelper.GetChildrenCount(root);
@@ -373,6 +385,98 @@ public partial class App : Application
             }
             await Task.Delay(2500);
             Capture(window, Path.Combine(folder, "Studio-pattern.png"));
+
+            // Areas added by hand. A rectangle is drawn in the Texture view and takes an image fitted to it; a drag
+            // moves it, a corner sizes it, a press beside it clears the selection. An area over the whole texture
+            // takes a single colour and lies below the rectangle.
+            {
+                bool was3D = studio.Show3D;
+                string art = Path.Combine(work, "area_art.png");
+                File.WriteAllBytes(art, Png.Encode(SmokeEmblem()));
+                studio.AddWholeAreaCommand.Execute(null);
+                int whole = studio.SelectedArea;
+                bool wholeAdded = studio.CustomAreaRows.Count == 1 && studio.CustomAreaRows[0].Title == "Whole texture";
+                if (wholeAdded)
+                {
+                    var wholeRow = studio.CustomAreaRows[0];
+                    wholeRow.Fill = wholeRow.Options[^1];
+                    wholeRow.Tint = new Rgb(30, 110, 60);
+                }
+                studio.IsDrawingArea = true;
+                bool armed = studio.IsDrawingArea && studio.ShowFlat;
+                bool drawing = studio.GrabArea(0.125, 0.125);
+                studio.DragArea(0.3, 0.2);
+                studio.DragArea(0.375, 0.375);
+                studio.EndAreaDrag();
+                int drawn = studio.SelectedArea;
+                var box = drawn >= 0 ? studio.Recipe.Areas[drawn].Bounds() : default;
+                bool drew = armed && drawing && !studio.IsDrawingArea && drawn == whole + 1 && studio.CustomAreaRows.Count == 2
+                    && Math.Abs(box.X - 0.125) < 0.003 && Math.Abs(box.Y - 0.125) < 0.003 && Math.Abs(box.Width - 0.25) < 0.003 && Math.Abs(box.Height - 0.25) < 0.003;
+                bool imageSet = drew && await studio.SetAreaImageAsync(drawn, art) && studio.ImageItems.Count == 2
+                    && studio.CustomAreaRows[1] is { IsImage: true, Fit: true, KeepDetail: false };
+                // Move by a drag inside, then size by the lower right corner.
+                bool inside = studio.GrabArea(0.2, 0.2);
+                studio.DragArea(0.45, 0.4);
+                studio.EndAreaDrag();
+                box = drawn >= 0 ? studio.Recipe.Areas[drawn].Bounds() : default;
+                bool movedArea = inside && Math.Abs(box.X - 0.375) < 0.003 && Math.Abs(box.Y - 0.325) < 0.003 && Math.Abs(box.Width - 0.25) < 0.003;
+                bool corner = studio.GrabArea(0.625, 0.575);
+                studio.DragArea(0.875, 0.825);
+                studio.EndAreaDrag();
+                box = drawn >= 0 ? studio.Recipe.Areas[drawn].Bounds() : default;
+                bool sized = corner && Math.Abs(box.X - 0.375) < 0.003 && Math.Abs(box.Width - 0.5) < 0.003 && Math.Abs(box.Height - 0.5) < 0.003;
+                // The pixel boxes of the row follow the drag, and a value typed into one sets the rectangle.
+                var areaRow = studio.CustomAreaRows.Count == 2 ? studio.CustomAreaRows[1] : null;
+                bool boxes = areaRow is not null && areaRow.PixelLeft == (int)Math.Round(0.375 * studio.SourceWidth)
+                    && areaRow.PixelWidth == (int)Math.Round(0.5 * studio.SourceWidth);
+                if (areaRow is not null) areaRow.PixelTop = (int)Math.Round(0.375 * studio.SourceHeight);
+                box = drawn >= 0 ? studio.Recipe.Areas[drawn].Bounds() : default;
+                boxes = boxes && Math.Abs(box.Y - 0.375) < 0.003 && Math.Abs(box.Height - 0.5) < 0.003;
+                bool besideArea = !studio.GrabArea(0.05, 0.95) && studio.SelectedArea == -1;
+                studio.EndAreaDrag();
+                studio.SelectArea(drawn);
+                FindByName<ItemsControl>(window, "CustomAreaList")?.BringIntoView();
+                await Task.Delay(2500);
+                Capture(window, Path.Combine(folder, "Studio-areas.png"));
+                // The image is a red disc with a dark bar on white: its centre is the centre of the rectangle, and
+                // its white corner the corner. Outside the rectangle the single colour of the whole texture shows.
+                var texture = studio.Texture;
+                var centre = texture is null ? default : PixelAt(texture, 0.625, 0.625);
+                var cornerColor = texture is null ? default : PixelAt(texture, 0.39, 0.39);
+                var outside = texture is null ? default : PixelAt(texture, 0.15, 0.15);
+                bool painted2 = Near(centre, new Rgb(24, 28, 36), 14) && Near(cornerColor, new Rgb(255, 255, 255), 6) && Near(outside, new Rgb(30, 110, 60), 3);
+                studio.RemoveArea(drawn);
+                studio.RemoveArea(whole);
+                bool removed = studio.CustomAreaRows.Count == 0 && studio.Recipe.Areas.All(a => !a.Custom);
+                studio.Show3D = was3D;
+                if (!wholeAdded || !drew || !imageSet || !movedArea || !sized || !boxes || !besideArea || !painted2 || !removed)
+                {
+                    Fail($"Areas added by hand failed. Whole texture added: {wholeAdded}. Rectangle drawn: {drew} (armed {armed}, drag started {drawing}). "
+                        + $"Image set: {imageSet}. Moved: {movedArea}. Sized by a corner: {sized}. Pixel boxes: {boxes}. Press beside clears the selection: {besideArea}. "
+                        + $"Painted: {painted2} (centre {centre}, corner {cornerColor}, outside {outside}). Removed: {removed}.");
+                    return;
+                }
+                await Task.Delay(1500);
+            }
+
+            // A coloured test grid is not a game texture: it is refused, and the texture of the skin stays.
+            {
+                var rainbow = new PixelBuffer(256, 256);
+                for (int i = 0; i < 256 * 256; i++)
+                {
+                    int cell = (i % 256 / 32 + i / 256 / 32) % 3;
+                    rainbow.Data[i * 4] = (byte)(cell == 0 ? 255 : 0); rainbow.Data[i * 4 + 1] = (byte)(cell == 1 ? 255 : 0);
+                    rainbow.Data[i * 4 + 2] = (byte)(cell == 2 ? 255 : 0); rainbow.Data[i * 4 + 3] = 255;
+                }
+                string grid = Path.Combine(work, "grid_sheet.png");
+                File.WriteAllBytes(grid, Png.Encode(rainbow));
+                string? kept = studio.Recipe.BaseTexturePath;
+                if (await studio.ImportTextureFileAsync(grid) || studio.Recipe.BaseTexturePath != kept || studio.Recipe.SheetCount != 1)
+                {
+                    Fail($"A coloured test grid was taken as a texture: {studio.Recipe.BaseTexturePath}, {studio.Recipe.SheetCount} textures.");
+                    return;
+                }
+            }
 
             // A stamp with a white background, and a colour grade, on the same texture.
             string emblem = Path.Combine(work, "emblem.png");
@@ -554,6 +658,13 @@ public partial class App : Application
                 Fail($"The generated model has 4 hull parts and 2 deckhouse parts; {hullParts} and {houseParts} were found. Skin target {studio.SkinTarget}.");
                 return;
             }
+            // An image fitted to a quarter of the deckhouse texture, to be found in the built file.
+            int houseArea = studio.AddArea(0.5, 0.5, 0.5, 0.5);
+            if (houseArea < 0 || !await studio.SetAreaImageAsync(houseArea, pattern) || studio.ImageItems.Count != 1)
+            {
+                Fail($"An area with an image was not added to the deckhouse texture: area {houseArea}, pattern images {studio.ImageItems.Count}.");
+                return;
+            }
             studio.SelectSheet(0);
             studio.Show3D = true;
 
@@ -583,6 +694,20 @@ public partial class App : Application
                     Fail($"The ZIP holds {string.Join(", ", entries.Keys)}; expected {string.Join(", ", originals.Keys)} below res_mods.");
                     return;
                 }
+            }
+            // The built file of the deckhouse texture holds the fitted image: a navy band of the pattern
+            // image at this place, and the grey paint of the texture outside the rectangle.
+            var builtHouse = Dds.Decode(File.ReadAllBytes(Path.Combine(output, "res_mods",
+                relativeFolder.Replace('/', Path.DirectorySeparatorChar), ship + "_DeckHouse_a.dds")));
+            Rgb BuiltAt(double u, double v)
+            {
+                int o = ((int)(v * builtHouse.Height) * builtHouse.Width + (int)(u * builtHouse.Width)) * 4;
+                return new Rgb(builtHouse.Data[o + 2], builtHouse.Data[o + 1], builtHouse.Data[o]);
+            }
+            if (!Near(BuiltAt(0.6465, 0.666), new Rgb(24, 48, 110), 18) || Near(BuiltAt(0.25, 0.75), new Rgb(24, 48, 110), 40))
+            {
+                Fail($"The built deckhouse texture does not hold the fitted image: {BuiltAt(0.6465, 0.666)} inside the area, {BuiltAt(0.25, 0.75)} outside.");
+                return;
             }
             await Task.Delay(1500);
             Capture(window, Path.Combine(folder, "Studio-build.png"));

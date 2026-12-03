@@ -59,6 +59,56 @@ public sealed record PaintArea
     /// </summary>
     public bool Striped { get; init; }
 
+    /// <summary>
+    /// True for an area added by hand: the whole texture or a rectangle. It has hard edges, can be changed and
+    /// removed, and does not hold a stamp inside it.
+    /// </summary>
+    public bool Custom { get; init; }
+
+    /// <summary>
+    /// True to draw the pattern image once, stretched over the bounds of the area. False repeats the image at its
+    /// own size. Transparent parts of a fitted image leave the texture as it is.
+    /// </summary>
+    public bool Fit { get; init; }
+
+    /// <summary>True to replace the texture in the area. False lets its panel lines and shading show through.</summary>
+    public bool Flat { get; init; }
+
+    /// <summary>An area added by hand that covers a rectangle, in fractions of the texture width and height.</summary>
+    public static PaintArea Rectangle(double x, double y, double width, double height, string name = "")
+    {
+        double left = Math.Clamp(Math.Min(x, x + width), 0, 1), right = Math.Clamp(Math.Max(x, x + width), 0, 1);
+        double top = Math.Clamp(Math.Min(y, y + height), 0, 1), bottom = Math.Clamp(Math.Max(y, y + height), 0, 1);
+        return new PaintArea
+        {
+            Name = name, Custom = true, Fit = true, Flat = true, Paint = false,
+            Points = [left, top, right, top, right, bottom, left, bottom],
+        };
+    }
+
+    /// <summary>An area added by hand that covers the whole texture.</summary>
+    public static PaintArea Whole(string name = "") => Rectangle(0, 0, 1, 1, name);
+
+    /// <summary>The smallest rectangle around the outline, in fractions of the texture size.</summary>
+    public (double X, double Y, double Width, double Height) Bounds()
+    {
+        if (Points.Length < 2) return (0, 0, 0, 0);
+        double left = double.MaxValue, top = double.MaxValue, right = double.MinValue, bottom = double.MinValue;
+        for (int i = 0; i + 1 < Points.Length; i += 2)
+        {
+            left = Math.Min(left, Points[i]); right = Math.Max(right, Points[i]);
+            top = Math.Min(top, Points[i + 1]); bottom = Math.Max(bottom, Points[i + 1]);
+        }
+        return (left, top, right - left, bottom - top);
+    }
+
+    /// <summary>True when the outline covers the whole texture.</summary>
+    public bool CoversAll()
+    {
+        var (x, y, width, height) = Bounds();
+        return Points.Length == 8 && x <= 0 && y <= 0 && x + width >= 1 && y + height >= 1;
+    }
+
     /// <summary>True when the point, in fractions of the texture size, lies inside the outline.</summary>
     public bool Contains(double x, double y)
     {

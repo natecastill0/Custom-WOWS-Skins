@@ -109,7 +109,9 @@
                                     <c:TextureOverlay Stamps="{Binding StampItems}" ShowGrid="{Binding ShowGrid}"
                                                       SourceWidth="{Binding SourceWidth}" SourceHeight="{Binding SourceHeight}"
                                                       Version="{Binding OverlayVersion}"
-                                                      Visibility="{Binding Step, Converter={StaticResource IsEqual}, ConverterParameter=Placement}" />
+                                                      Areas="{Binding AreaOutlines}" ShowAreas="{Binding ShowAreaOutlines}"
+                                                      ShowStamps="{Binding ShowStampOutlines}"
+                                                      Visibility="{Binding ShowTextureOverlay, Converter={StaticResource BoolToVis}}" />
                                 </Grid>
                             </Border>
                         </Viewbox>
@@ -505,6 +507,104 @@
                                                             </ItemsControl.ItemTemplate>
                                                         </ItemsControl>
                                                     </StackPanel>
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+
+                                <!-- Areas added by hand: the whole texture or a rectangle drawn in the Texture view -->
+                                <TextBlock Style="{StaticResource StudioHeading}" Text="Image on a part of the texture" Margin="0,6,0,4" />
+                                <TextBlock Style="{StaticResource WosCaption}" Margin="0,0,0,8"
+                                           Text="Add an area over the whole texture, or draw a rectangle in the Texture view, and give it an image, a pattern image, or a single color. The areas are painted in their order, over the areas above and under the stamps." />
+                                <WrapPanel>
+                                    <Button Content="Add whole texture" Command="{Binding AddWholeAreaCommand}" Margin="0,0,6,6"
+                                            ToolTip="Add an area that covers the whole texture" />
+                                    <ToggleButton x:Name="DrawAreaButton" Content="Draw a rectangle" IsChecked="{Binding IsDrawingArea}" Margin="0,0,6,6"
+                                                  ToolTip="Switch to the Texture view and drag to draw the rectangle. Escape cancels." />
+                                </WrapPanel>
+                                <TextBlock Style="{StaticResource WosCaption}" Margin="0,0,0,8"
+                                           Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
+                                           Text="Drag in the Texture view to draw the rectangle. Escape cancels."
+                                           Visibility="{Binding IsDrawingArea, Converter={StaticResource BoolToVis}}" />
+                                <CheckBox IsChecked="{Binding ShowGrid}" Margin="0,0,0,8"
+                                          Visibility="{Binding HasCustomAreas, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock Text="Show the pixel grid in the Texture view" TextWrapping="Wrap" />
+                                </CheckBox>
+                                <ItemsControl x:Name="CustomAreaList" ItemsSource="{Binding CustomAreaRows}" Focusable="False">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Style="{StaticResource StudioPickEntry}">
+                                                <Border.InputBindings>
+                                                    <MouseBinding MouseAction="LeftClick" Command="{Binding SelectCommand}" />
+                                                </Border.InputBindings>
+                                                <StackPanel>
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel VerticalAlignment="Center">
+                                                            <TextBlock Style="{StaticResource WosBodyStrong}" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock Style="{StaticResource WosCaption}" Text="{Binding Detail}" />
+                                                        </StackPanel>
+                                                        <Button Grid.Column="1" Content="Remove" Command="{Binding RemoveCommand}" VerticalAlignment="Top" Margin="8,0,0,0" />
+                                                    </Grid>
+                                                    <Grid Margin="0,8,0,0">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition />
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <ComboBox ItemsSource="{Binding Options}" SelectedItem="{Binding Fill}" DisplayMemberPath="Name"
+                                                                  HorizontalAlignment="Stretch" AutomationProperties.Name="{Binding Title}" />
+                                                        <c:ColorSwatch Grid.Column="1" Width="48" Height="32" Margin="8,0,0,0" Color="{Binding Tint}" ToolTip="Color of the area"
+                                                                       Visibility="{Binding IsColor, Converter={StaticResource BoolToVis}}" />
+                                                        <Button Grid.Column="2" Content="Choose image" Command="{Binding ChooseImageCommand}" Margin="8,0,0,0"
+                                                                ToolTip="Pick an image file (PNG, JPEG, BMP, TIFF, or DDS) for this area. It joins the pattern images." />
+                                                    </Grid>
+                                                    <CheckBox IsChecked="{Binding Fit}" Margin="0,8,0,0"
+                                                              ToolTip="Off: the image repeats at the size set under Pattern images."
+                                                              Visibility="{Binding IsImage, Converter={StaticResource BoolToVis}}">
+                                                        <TextBlock Text="Fit the image to the area" TextWrapping="Wrap" />
+                                                    </CheckBox>
+                                                    <CheckBox IsChecked="{Binding KeepDetail}" Margin="0,4,0,0"
+                                                              ToolTip="Off: the fill replaces the texture in the area."
+                                                              Visibility="{Binding IsPainted, Converter={StaticResource BoolToVis}}">
+                                                        <TextBlock Text="Keep panel lines and shading of the texture" TextWrapping="Wrap" />
+                                                    </CheckBox>
+                                                    <UniformGrid Rows="1" Columns="4" Margin="-3,10,-3,0">
+                                                        <StackPanel Margin="3,0">
+                                                            <TextBlock Text="Left" Margin="0,0,0,4" />
+                                                            <TextBox Text="{Binding PixelLeft, UpdateSourceTrigger=LostFocus}" MaxLength="5"
+                                                                     AutomationProperties.Name="Left edge in pixels" />
+                                                        </StackPanel>
+                                                        <StackPanel Margin="3,0">
+                                                            <TextBlock Text="Top" Margin="0,0,0,4" />
+                                                            <TextBox Text="{Binding PixelTop, UpdateSourceTrigger=LostFocus}" MaxLength="5"
+                                                                     AutomationProperties.Name="Top edge in pixels" />
+                                                        </StackPanel>
+                                                        <StackPanel Margin="3,0">
+                                                            <TextBlock Text="Width" Margin="0,0,0,4" />
+                                                            <TextBox Text="{Binding PixelWidth, UpdateSourceTrigger=LostFocus}" MaxLength="5"
+                                                                     AutomationProperties.Name="Width in pixels" />
+                                                        </StackPanel>
+                                                        <StackPanel Margin="3,0">
+                                                            <TextBlock Text="Height" Margin="0,0,0,4" />
+                                                            <TextBox Text="{Binding PixelHeight, UpdateSourceTrigger=LostFocus}" MaxLength="5"
+                                                                     AutomationProperties.Name="Height in pixels" />
+                                                        </StackPanel>
+                                                    </UniformGrid>
+                                                    <Grid Margin="0,8,0,0">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Style="{StaticResource WosCaption}" VerticalAlignment="Center"
+                                                                   Text="Pixels of the texture file. In the Texture view, drag the area to move it and a corner to size it." />
+                                                        <Button Grid.Column="1" Content="Draw again" Command="{Binding RedrawCommand}" Margin="8,0,0,0"
+                                                                ToolTip="Draw the rectangle of this area again in the Texture view" />
+                                                    </Grid>
                                                 </StackPanel>
                                             </Border>
                                         </DataTemplate>

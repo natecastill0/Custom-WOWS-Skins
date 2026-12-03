@@ -1755,6 +1755,184 @@ public class AreaTests
         Assert.Equal(Wood, At(SkinRenderer.Render(recipe, 200, 100, texture, 1), 100, 50));
     }
 
+    private static PixelBuffer Quarters()
+    {
+        // Four plain quarters: red, green above blue, yellow.
+        var image = new PixelBuffer(40, 40);
+        Rect(image, 0, 0, 20, 20, new Rgb(250, 0, 0));
+        Rect(image, 20, 0, 40, 20, new Rgb(0, 250, 0));
+        Rect(image, 0, 20, 20, 40, new Rgb(0, 0, 250));
+        Rect(image, 20, 20, 40, 40, new Rgb(250, 250, 0));
+        return image;
+    }
+
+    [Fact]
+    public void A_rectangle_added_by_hand_keeps_its_corners_in_order_and_inside_the_texture()
+    {
+        var area = PaintArea.Rectangle(0.75, 0.5, -0.5, 0.9);
+        Assert.Equal([0.25, 0.5, 0.75, 0.5, 0.75, 1, 0.25, 1], area.Points);
+        Assert.True(area.Custom);
+        Assert.False(area.Paint);
+        var (x, y, width, height) = area.Bounds();
+        Assert.Equal((0.25, 0.5, 0.5, 0.5), (x, y, width, height));
+        Assert.False(area.CoversAll());
+        Assert.True(PaintArea.Whole().CoversAll());
+        Assert.False(Square.CoversAll());
+        Assert.Equal((0, 0, 0, 0), new PaintArea().Bounds());
+    }
+
+    [Fact]
+    public void An_area_added_by_hand_has_hard_edges()
+    {
+        var area = PaintArea.Rectangle(0.25, 0.25, 0.5, 0.5);
+        var hard = PaintRegions.PolygonMask(area.Points, 200, 100, soft: false);
+        Assert.Equal(1f, hard[25 * 200 + 50]);
+        Assert.Equal(0f, hard[25 * 200 + 49]);
+        Assert.Equal(0f, hard[24 * 200 + 50]);
+        Assert.Equal(1f, hard[74 * 200 + 149]);
+        Assert.Equal(0f, hard[75 * 200 + 149]);
+        Assert.Equal(0f, hard[74 * 200 + 150]);
+        Assert.All(PaintRegions.PolygonMask(PaintArea.Whole().Points, 64, 32, soft: false), value => Assert.Equal(1f, value));
+    }
+
+    [Fact]
+    public void A_fitted_image_is_drawn_once_over_the_rectangle_and_replaces_the_texture()
+    {
+        var texture = Filled(200, 100, Grey);
+        Rect(texture, 90, 40, 110, 60, Wood);
+        var image = Quarters();
+        var recipe = new SkinRecipe
+        {
+            Opacity = 0, Images = [new PatternImage("art.png", 1)],
+            Areas = [PaintArea.Rectangle(0.25, 0.25, 0.5, 0.5) with { Paint = true, Fill = FillKind.Image, Image = 0 }],
+        };
+        var result = SkinRenderer.Render(recipe, 200, 100, texture, 1, fillImage: _ => image);
+        // The rectangle covers 50 to 150 across and 25 to 75 down: one quarter of the image in each quarter of it.
+        Assert.Equal(new Rgb(250, 0, 0), At(result, 60, 30));
+        Assert.Equal(new Rgb(0, 250, 0), At(result, 140, 30));
+        Assert.Equal(new Rgb(0, 0, 250), At(result, 60, 70));
+        Assert.Equal(new Rgb(250, 250, 0), At(result, 140, 70));
+        // Flat: the patch of the source does not show through. The edge is hard.
+        Assert.Equal(new Rgb(250, 0, 0), At(result, 95, 45));
+        Assert.Equal(new Rgb(250, 0, 0), At(result, 50, 25));
+        Assert.Equal(Grey, At(result, 49, 25));
+        Assert.Equal(Grey, At(result, 50, 24));
+        Assert.Equal(new Rgb(250, 250, 0), At(result, 149, 74));
+        Assert.Equal(Grey, At(result, 150, 74));
+
+        // Without the image, the area stays as it is.
+        Assert.Equal(Wood, At(SkinRenderer.Render(recipe, 200, 100, texture, 1), 100, 50));
+    }
+
+    [Fact]
+    public void A_fitted_image_over_the_whole_texture_replaces_every_pixel()
+    {
+        var texture = Filled(80, 40, Grey);
+        var image = Quarters();
+        var recipe = new SkinRecipe
+        {
+            Images = [new PatternImage("sheet.png", 1)],
+            Areas = [PaintArea.Whole() with { Paint = true, Fill = FillKind.Image, Image = 0 }],
+        };
+        var result = SkinRenderer.Render(recipe, 80, 40, texture, 1, fillImage: _ => image);
+        var expected = image.Resize(80, 40);
+        Assert.Equal(expected.Data, result.Data);
+    }
+
+    [Fact]
+    public void A_fitted_image_leaves_the_texture_where_it_is_transparent()
+    {
+        var texture = Filled(100, 100, Grey);
+        var image = new PixelBuffer(10, 10);
+        // Left half opaque blue, right half transparent white.
+        for (int y = 0; y < 10; y++)
+        {
+            for (int x = 0; x < 10; x++)
+            {
+                int o = (y * 10 + x) * 4;
+                bool left = x < 5;
+                image.Data[o] = (byte)(left ? 250 : 255); image.Data[o + 1] = (byte)(left ? 0 : 255);
+                image.Data[o + 2] = (byte)(left ? 0 : 255); image.Data[o + 3] = (byte)(left ? 255 : 0);
+            }
+        }
+        var recipe = new SkinRecipe
+        {
+            Opacity = 0, Images = [new PatternImage("mark.png", 1)],
+            Areas = [PaintArea.Whole() with { Paint = true, Fill = FillKind.Image, Image = 0 }],
+        };
+        var result = SkinRenderer.Render(recipe, 100, 100, texture, 1, fillImage: _ => image);
+        Assert.Equal(new Rgb(0, 0, 250), At(result, 20, 50));
+        Assert.Equal(Grey, At(result, 80, 50));
+        // The blended edge carries no white from the transparent half.
+        var edge = At(result, 50, 50);
+        Assert.True(edge.R <= Grey.R && edge.G <= Grey.G, $"edge {edge}");
+    }
+
+    [Fact]
+    public void An_area_added_by_hand_can_repeat_the_image_and_keep_the_panel_lines()
+    {
+        var texture = Filled(200, 100, Grey);
+        Rect(texture, 90, 40, 110, 60, new Rgb(60, 60, 60));
+        var tile = Filled(8, 8, new Rgb(20, 90, 160));
+        var area = PaintArea.Rectangle(0.25, 0.25, 0.5, 0.5) with { Paint = true, Fill = FillKind.Image, Image = 0, Fit = false, Flat = false };
+        var recipe = new SkinRecipe { Opacity = 0, Images = [new PatternImage("tile.png", 1)], Areas = [area] };
+        var result = SkinRenderer.Render(recipe, 200, 100, texture, 1, fillImage: _ => tile);
+        var plain = At(result, 60, 30);
+        var patch = At(result, 100, 50);
+        Assert.InRange(plain.B, 140, 200);
+        Assert.True(patch.B < plain.B - 20, $"patch {patch} plain {plain}");
+        Assert.Equal(Grey, At(result, 49, 30));
+
+        // Flat: the dark patch is gone.
+        recipe.Areas = [area with { Flat = true }];
+        result = SkinRenderer.Render(recipe, 200, 100, texture, 1, fillImage: _ => tile);
+        Assert.Equal(new Rgb(20, 90, 160), At(result, 100, 50));
+        Assert.Equal(new Rgb(20, 90, 160), At(result, 60, 30));
+
+        // A single colour, flat.
+        recipe.Areas = [area with { Flat = true, Fill = FillKind.Color, Tint = new Rgb(200, 30, 30) }];
+        Assert.Equal(new Rgb(200, 30, 30), At(SkinRenderer.Render(recipe, 200, 100, texture, 1), 100, 50));
+    }
+
+    [Fact]
+    public void A_later_area_is_drawn_over_an_earlier_one_and_areas_survive_saving()
+    {
+        var texture = Filled(100, 100, Grey);
+        var recipe = new SkinRecipe
+        {
+            Opacity = 0, BaseTexturePath = "hull_a.dds",
+            Areas =
+            [
+                PaintArea.Whole() with { Paint = true, Fill = FillKind.Color, Tint = new Rgb(10, 20, 30) },
+                PaintArea.Rectangle(0.5, 0, 0.5, 1) with { Paint = true, Fill = FillKind.Color, Tint = new Rgb(200, 210, 220) },
+            ],
+        };
+        var result = SkinRenderer.Render(recipe, 100, 100, texture, 1);
+        Assert.Equal(new Rgb(10, 20, 30), At(result, 25, 50));
+        Assert.Equal(new Rgb(200, 210, 220), At(result, 75, 50));
+
+        var loaded = SkinRecipe.FromJson(recipe.ToJson());
+        Assert.Equal(2, loaded.Areas.Length);
+        Assert.True(loaded.Areas[1].Custom && loaded.Areas[1].Fit && loaded.Areas[1].Flat);
+        Assert.Equal(recipe.Areas[1].Points, loaded.Areas[1].Points);
+        Assert.Equal(result.Data, SkinRenderer.Render(loaded, 100, 100, texture, 1).Data);
+    }
+
+    [Fact]
+    public void An_area_added_by_hand_does_not_hold_a_stamp_inside_it()
+    {
+        var texture = Filled(200, 100, Grey);
+        var stamp = Filled(40, 40, new Rgb(0, 0, 250));
+        var recipe = new SkinRecipe
+        {
+            Opacity = 0, Areas = [PaintArea.Rectangle(0.25, 0.25, 0.5, 0.5)],
+            Stamps = [new SkinStamp("s", 0.3, 0.5, 0.4)],
+        };
+        var result = SkinRenderer.Render(recipe, 200, 100, texture, 1, stampImage: _ => stamp);
+        Assert.Equal(new Rgb(0, 0, 250), At(result, 62, 50));
+        Assert.Equal(new Rgb(0, 0, 250), At(result, 44, 50));
+    }
+
     [Fact]
     public void A_stamp_stays_inside_the_outlined_area_without_a_model()
     {

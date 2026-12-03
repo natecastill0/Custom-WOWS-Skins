@@ -10,6 +10,7 @@ public partial class StudioView : UserControl
     private StudioViewModel? _viewModel;
     private Window? _window;
     private bool _textureDrag;
+    private bool _areaDrag;
 
     public StudioView()
     {
@@ -97,6 +98,13 @@ public partial class StudioView : UserControl
     /// </summary>
     private void OnWindowKey(object sender, System.Windows.Input.KeyEventArgs e)
     {
+        if (_viewModel is { Step: StudioStep.Look } look && IsVisible && e.Key == System.Windows.Input.Key.Escape
+            && System.Windows.Input.Keyboard.FocusedElement is not System.Windows.Controls.Primitives.TextBoxBase)
+        {
+            // Escape in the Look step stops drawing a rectangle, or clears the selected area.
+            e.Handled = look.CancelAreaEdit();
+            return;
+        }
         if (_viewModel is not { Step: StudioStep.Placement } studio || !IsVisible) return;
         if (System.Windows.Input.Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase) return;
         var modifiers = System.Windows.Input.Keyboard.Modifiers;
@@ -119,7 +127,8 @@ public partial class StudioView : UserControl
 
     /// <summary>
     /// A press in the Texture view selects the stamp under the pointer, and a drag moves it. A press on a handle
-    /// of the selected stamp sizes or turns it. A press beside the stamps clears the selection.
+    /// of the selected stamp sizes or turns it. A press beside the stamps clears the selection. In the Look step
+    /// the same goes for the areas added by hand, and a drag draws a rectangle while drawing is on.
     /// </summary>
     private void OnTexturePointer(object sender, System.Windows.Input.MouseEventArgs e)
     {
@@ -133,12 +142,16 @@ public partial class StudioView : UserControl
         double x = point.X / image.ActualWidth, y = point.Y / image.ActualHeight;
         if (e is System.Windows.Input.MouseButtonEventArgs)
         {
+            // In the Look step the pointer first draws and moves the areas added by hand; a press beside them goes
+            // to the stamps, as in the other steps.
+            _areaDrag = _viewModel is { Step: StudioStep.Look } look && look.GrabArea(x, y);
             // The pointer stays with the texture until the button is released, so a drag can leave its edge.
-            _textureDrag = _viewModel?.GrabStamp(x, y) == true && image.CaptureMouse();
+            _textureDrag = (_areaDrag || _viewModel?.GrabStamp(x, y) == true) && image.CaptureMouse();
         }
         else if (_textureDrag)
         {
-            _viewModel?.DragStamp(x, y);
+            if (_areaDrag) _viewModel?.DragArea(x, y);
+            else _viewModel?.DragStamp(x, y);
         }
     }
 
@@ -152,7 +165,8 @@ public partial class StudioView : UserControl
         if (!_textureDrag) return;
         _textureDrag = false;
         if (image.IsMouseCaptured) image.ReleaseMouseCapture();
-        _viewModel?.EndStampDrag();
+        if (_areaDrag) _viewModel?.EndAreaDrag();
+        else _viewModel?.EndStampDrag();
     }
 
     // A Border does not clip children to its rounded corners, so clip the content explicitly.

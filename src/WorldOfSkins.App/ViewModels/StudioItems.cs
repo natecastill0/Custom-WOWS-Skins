@@ -137,6 +137,7 @@ public sealed class AreaRow : ObservableObject
             Raise(nameof(Tint));
             Raise(nameof(IsColor));
             Raise(nameof(IsPainted));
+            Raise(nameof(IsImage));
             _changed(this);
         }
     }
@@ -149,8 +150,112 @@ public sealed class AreaRow : ObservableObject
 
     public bool IsPainted => _fill.Paint;
     public bool IsColor => _fill.Paint && _fill.Kind == FillKind.Color;
+    public bool IsImage => _fill.Paint && _fill.Kind == FillKind.Image;
     public bool ShowSwatches => Swatches.Count > 0;
+
+    // ---- An area added by hand: the whole texture or a rectangle ----
+
+    private bool _fit, _flat;
+    private double _left, _top, _width, _height;
+    private int _sourceWidth = 1, _sourceHeight = 1;
+
+    /// <summary>True for an area added by hand. It has a rectangle, placement options, and can be removed.</summary>
+    public bool IsCustom { get; private set; }
+
+    /// <summary>True when this is the area selected in the Texture view.</summary>
+    public bool IsActive { get; private set; }
+
+    public ICommand? SelectCommand { get; private set; }
+    public ICommand? ChooseImageCommand { get; private set; }
+    public ICommand? RedrawCommand { get; private set; }
+    public ICommand? RemoveCommand { get; private set; }
+
+    /// <summary>Turns the row into the row of an area added by hand.</summary>
+    /// <param name="sourceWidth">Width of the texture in pixels of its source file, for the pixel boxes.</param>
+    public AreaRow AsCustom(PaintArea area, int sourceWidth, int sourceHeight, bool active, Action<AreaRow> select,
+        Action<AreaRow> chooseImage, Action<AreaRow> redraw, Action<AreaRow> remove)
+    {
+        IsCustom = true;
+        IsActive = active;
+        _fit = area.Fit;
+        _flat = area.Flat;
+        (_left, _top, _width, _height) = area.Bounds();
+        _sourceWidth = Math.Max(1, sourceWidth);
+        _sourceHeight = Math.Max(1, sourceHeight);
+        SelectCommand = new RelayCommand(() => select(this));
+        ChooseImageCommand = new RelayCommand(() => chooseImage(this));
+        RedrawCommand = new RelayCommand(() => redraw(this));
+        RemoveCommand = new RelayCommand(() => remove(this));
+        return this;
+    }
+
+    /// <summary>True to draw the image once over the area. False repeats it at its own size.</summary>
+    public bool Fit
+    {
+        get => _fit;
+        set { if (Set(ref _fit, value)) _changed(this); }
+    }
+
+    /// <summary>True to let panel lines and shading of the texture show through the fill.</summary>
+    public bool KeepDetail
+    {
+        get => !_flat;
+        set
+        {
+            if (_flat == !value) return;
+            _flat = !value;
+            Raise();
+            _changed(this);
+        }
+    }
+
+    /// <summary>The rectangle of the area in fractions of the texture: left, top, width, height.</summary>
+    public (double X, double Y, double Width, double Height) Bounds => (_left, _top, _width, _height);
+
+    public int PixelLeft
+    {
+        get => (int)Math.Round(_left * _sourceWidth);
+        set => SetPixels(value, PixelTop, PixelWidth, PixelHeight);
+    }
+
+    public int PixelTop
+    {
+        get => (int)Math.Round(_top * _sourceHeight);
+        set => SetPixels(PixelLeft, value, PixelWidth, PixelHeight);
+    }
+
+    public int PixelWidth
+    {
+        get => (int)Math.Round(_width * _sourceWidth);
+        set => SetPixels(PixelLeft, PixelTop, value, PixelHeight);
+    }
+
+    public int PixelHeight
+    {
+        get => (int)Math.Round(_height * _sourceHeight);
+        set => SetPixels(PixelLeft, PixelTop, PixelWidth, value);
+    }
+
+    /// <summary>Sets the rectangle in pixels of the source texture, kept inside the texture and at least one pixel in size.</summary>
+    private void SetPixels(int left, int top, int width, int height)
+    {
+        left = Math.Clamp(left, 0, _sourceWidth - 1);
+        top = Math.Clamp(top, 0, _sourceHeight - 1);
+        width = Math.Clamp(width, 1, _sourceWidth - left);
+        height = Math.Clamp(height, 1, _sourceHeight - top);
+        bool same = left == PixelLeft && top == PixelTop && width == PixelWidth && height == PixelHeight;
+        _left = (double)left / _sourceWidth; _top = (double)top / _sourceHeight;
+        _width = (double)width / _sourceWidth; _height = (double)height / _sourceHeight;
+        // Raised also when nothing changed, so a box that held a value out of range shows the kept one.
+        foreach (string property in new[] { nameof(PixelLeft), nameof(PixelTop), nameof(PixelWidth), nameof(PixelHeight) }) Raise(property);
+        if (!same) _changed(this);
+    }
 }
+
+/// <summary>A rectangle drawn over the Texture view for an area added by hand, in fractions of the texture.</summary>
+/// <param name="Selected">True for the selected area: it is drawn in the selection colour with corner handles.</param>
+/// <param name="Band">True for the rectangle being drawn.</param>
+public sealed record AreaOutline(double X, double Y, double Width, double Height, string Label, bool Selected, bool Handles, bool Band);
 
 /// <summary>One pattern image of the skin with its size and mix controls.</summary>
 public sealed class PatternImageItem : ObservableObject

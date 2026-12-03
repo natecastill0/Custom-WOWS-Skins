@@ -135,6 +135,9 @@ public sealed partial class StudioViewModel
         Recipe.SelectSheet(index);
         _loading = false;
         _activeStampIndex = -1;
+        // The selected area and a rectangle being drawn belong to the texture that was edited.
+        _selectedArea = -1;
+        IsDrawingArea = false;
         RebuildSheetItems();
         RebuildAreaRows();
         RebuildStampItems();
@@ -293,7 +296,7 @@ public sealed partial class StudioViewModel
             int added = 0, firstAdded = -1;
             foreach (string texture in textures)
             {
-                int index = await AddTextureAsync(texture);
+                int index = await AddTextureAsync(texture, problems: problems);
                 if (index < 0) continue;
                 added++;
                 if (firstAdded < 0) firstAdded = index;
@@ -369,7 +372,8 @@ public sealed partial class StudioViewModel
     /// Reads a source texture into the skin: into the sheet given, into the sheet that already holds a texture of
     /// the same name, into the empty skin, or as a new texture. Returns the index of the sheet, or -1.
     /// </summary>
-    private async Task<int> AddTextureAsync(string path, int? replace = null)
+    /// <param name="problems">Takes the reason when the texture is refused. Without it, the reason is shown at once.</param>
+    private async Task<int> AddTextureAsync(string path, int? replace = null, List<string>? problems = null)
     {
         Begin();
         try
@@ -378,7 +382,14 @@ public sealed partial class StudioViewModel
             path = GameTextureSet.LargestSibling(path);
             DdsFormat? format = null;
             var image = await Task.Run(() => ImageIO.Load(path, out format));
-            bool testGrid = await Task.Run(() => SkinFiles.LooksLikeTestGrid(image));
+            if (await Task.Run(() => SkinFiles.LooksLikeTestGrid(image)))
+            {
+                // A test grid installed for mapping is not an original: a skin built on it carries the grid.
+                const string reason = "is a colored test grid, not a game texture. Unpack the original from the game files instead of taking it from res_mods.";
+                if (problems is not null) problems.Add($"{Path.GetFileName(path)} was not added: it {reason}");
+                else _main.Notify(NoticeKind.Error, $"{Path.GetFileName(path)} was not added", "It " + reason);
+                return -1;
+            }
             var profile = ShipProfiles.ForTexture(path);
             string stem = Stem(path);
 
@@ -449,11 +460,9 @@ public sealed partial class StudioViewModel
             var state = _states[index];
             SetBase(state, image);
             state.TargetChosen = false;
-            state.Warning = testGrid
-                ? "This looks like a colored test grid, not a game texture. Unpack the original from the game files."
-                : path.Replace('\\', '/').Contains("/res_mods/", StringComparison.OrdinalIgnoreCase)
-                    ? "This file comes from res_mods and may already be modified. Use the texture from unpacked game files."
-                    : null;
+            state.Warning = path.Replace('\\', '/').Contains("/res_mods/", StringComparison.OrdinalIgnoreCase)
+                ? "This file comes from res_mods and may already be modified. Use the texture from unpacked game files."
+                : null;
             if (state.Warning is not null) _main.Notify(NoticeKind.Warning, $"Check {Path.GetFileName(path)}", state.Warning);
 
             MarkOthersDirty();
@@ -760,11 +769,13 @@ public sealed partial class StudioViewModel
         for (int i = 0; i < Recipe.Areas.Length; i++)
         {
             var area = Recipe.Areas[i];
+            if (area.Custom) continue;
             string detail = area.Striped ? "Outlined area with marking stripes" : "Outlined area";
             rows.Add(new AreaRow(area.Name.Length > 0 ? area.Name : $"Outline {i + 1}", detail, [], [i], true,
                 outlineOptions, Pick(outlineOptions, area.Paint, area.Fill, area.Image), area.Tint, _swatches, OnAreaChanged));
         }
         AreaRows = rows;
+        RebuildCustomAreaRows();
     }
 
     private void OnAreaChanged(AreaRow row)
@@ -781,8 +792,12 @@ public sealed partial class StudioViewModel
                     Fill = row.Fill.Paint ? row.Fill.Kind : areas[i].Fill,
                     Image = row.Fill.Paint && row.Fill.Kind == FillKind.Image ? row.Fill.Image : areas[i].Image,
                 };
+                if (!row.IsCustom) continue;
+                var (x, y, width, height) = row.Bounds;
+                areas[i] = areas[i] with { Fit = row.Fit, Flat = !row.KeepDetail, Points = PaintArea.Rectangle(x, y, width, height).Points };
             }
             Recipe.Areas = areas;
+            if (row.IsCustom) RefreshAreaOutlines();
         }
         else
         {
