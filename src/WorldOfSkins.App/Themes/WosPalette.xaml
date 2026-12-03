@@ -15,6 +15,15 @@
         Sea cyan:                 4CC2FF
     -->
 
+    <!--
+        Text. The fonts are Roboto for text and Roboto Condensed for titles and buttons, the pair of the World of
+        Warships website. ThemeService adds them to this dictionary under the keys WosFont and WosHeadingFont, from
+        the files in Assets/Fonts. The files hold the weights Regular, Medium, and Bold, so the strong weights of
+        this look are two of those.
+    -->
+    <FontWeight x:Key="WosStrongWeight">Medium</FontWeight>
+    <FontWeight x:Key="WosHeadingWeight">Bold</FontWeight>
+
     <!-- Shape -->
     <CornerRadius x:Key="WosPanelRadius">8</CornerRadius>
     <CornerRadius x:Key="WosControlRadius">6</CornerRadius>

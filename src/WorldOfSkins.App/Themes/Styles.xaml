@@ -10,6 +10,16 @@
 
     <FontFamily x:Key="WosIconFont">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
 
+    <!--
+        Font of the text, font of titles and buttons, and their strong weights. These entries are the ones of the
+        Windows looks: the font of Windows. The World of Skins look replaces the fonts with the Roboto files of the
+        app (ThemeService) and the weights with weights those files hold (Themes/WosPalette.xaml).
+    -->
+    <x:Static x:Key="WosFont" Member="SystemFonts.MessageFontFamily" />
+    <x:Static x:Key="WosHeadingFont" Member="SystemFonts.MessageFontFamily" />
+    <FontWeight x:Key="WosStrongWeight">SemiBold</FontWeight>
+    <FontWeight x:Key="WosHeadingWeight">SemiBold</FontWeight>
+
     <!-- Corner radii of the Windows looks. The World of Skins look replaces them (Themes/WosPalette.xaml). -->
     <CornerRadius x:Key="WosPanelRadius">4</CornerRadius>
     <CornerRadius x:Key="WosControlRadius">4</CornerRadius>
@@ -18,6 +28,8 @@
     <Style x:Key="WosIcon" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource WosIconFont}" />
         <Setter Property="FontSize" Value="16" />
+        <!-- The icon font has one weight. An icon inside a button would take the weight of the button text. -->
+        <Setter Property="FontWeight" Value="Normal" />
         <Setter Property="VerticalAlignment" Value="Center" />
         <Setter Property="HorizontalAlignment" Value="Center" />
     </Style>
@@ -30,17 +42,19 @@
 
     <Style x:Key="WosBodyStrong" TargetType="TextBlock">
         <Setter Property="FontSize" Value="14" />
-        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="FontWeight" Value="{DynamicResource WosStrongWeight}" />
     </Style>
 
     <Style x:Key="WosSubtitle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{DynamicResource WosHeadingFont}" />
         <Setter Property="FontSize" Value="20" />
-        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="FontWeight" Value="{DynamicResource WosHeadingWeight}" />
     </Style>
 
     <Style x:Key="WosTitle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{DynamicResource WosHeadingFont}" />
         <Setter Property="FontSize" Value="28" />
-        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="FontWeight" Value="{DynamicResource WosHeadingWeight}" />
     </Style>
 
     <!-- Surfaces -->

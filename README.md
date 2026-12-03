@@ -37,7 +37,7 @@ The screenshot is captured by the smoke test on a build machine without a graphi
 - Detection of the Steam install, the current build folder, and its `res_mods` folder
 - Install and removal of skins, with a backup of any file that is replaced
 - Skin library stored as `.wosskin` JSON files
-- App theme choices: World of Skins (dark, with brass and cyan accents; the default), Windows (system), Windows light, and Windows dark. The Windows choices use the WPF Fluent theme and the Windows accent color.
+- App theme choices: World of Skins (dark, with brass and cyan accents and the fonts Roboto and Roboto Condensed; the default), Windows (system), Windows light, and Windows dark. The Windows choices use the WPF Fluent theme and the Windows accent color.
 
 ## Download
 
@@ -235,11 +235,11 @@ Each game update creates a new build folder. Install skins again after an update
 
 **Settings → App theme** sets the look of the app. The choice is applied at once and stored with the settings.
 
-- **World of Skins** (default): dark panels, brass for the primary actions and the selected step, cyan for the keyboard focus. Buttons, check boxes, sliders, lists, and menus are drawn by the app. The window has no title bar of Windows: a bar at the top of the window shows the icon, the name, and the version of the app and holds the minimize, maximize, and close buttons. Drag the bar to move the window and drag an edge to size it.
+- **World of Skins** (default): dark panels, brass for the primary actions and the selected step, cyan for the keyboard focus. Buttons, check boxes, sliders, lists, and menus are drawn by the app. The window has no title bar of Windows: a bar at the top of the window shows the icon, the name, and the version of the app and holds the minimize, maximize, and close buttons. Drag the bar to move the window and drag an edge to size it. The text is set in Roboto, and titles, buttons, and the step tabs in Roboto Condensed, the pair of fonts of the World of Warships website. The font files are part of the app.
 - **Windows (system)**: the WPF Fluent theme in the mode Windows is set to, with the Windows accent color.
 - **Windows light** and **Windows dark**: the WPF Fluent theme in that mode.
 
-The Windows themes keep the title bar of Windows.
+The Windows themes keep the title bar and the font of Windows.
 
 The preview area of Studio is dark in every theme. A settings file written before the theme list existed starts with World of Skins.
 
@@ -272,7 +272,7 @@ Do not attach textures or models unpacked from the game. Name the ship and the t
 
 ## Smoke test
 
-`WorldOfSkins.exe --smoke-test <folder>` opens each page and walks through the Studio steps with generated files: two textures of a made-up ship in an unpacked folder, a model of two boxes with an armour box around the hull, a pattern image, and a stamp image. It adds an area over the whole texture and a rectangle with an image stretched over it, moves and sizes the rectangle, compares the painted texture with the image, and does the same with the image kept in its proportions. It moves, undoes, and locks a stamp, moves the preview camera to fixed positions with and without the sea, hides a mesh in the mesh list, and saves and reloads a cleaned model. It turns on **Colour per mesh**, **Wireframe**, and both, with and without a selected mesh, and counts in the picture of the preview the pixels in the colours of the two meshes, in the colour of the hidden armour box, in the tint of the selected mesh, and of the light lines. It turns both off and compares the picture with the one from before, and the skin with its saved form from before. It loads a copy of the model without image names and checks that both textures go on it by their pictures. It opens the App theme list, switches to Windows light, Windows dark, and back to the World of Skins theme, and checks that each took effect. It checks that the window has its own title bar in the World of Skins theme and the title bar of Windows in the Windows themes, maximizes the window with the button of its title bar, and checks that the content fills the work area of the screen. It builds the skin to a folder and to a ZIP file, checks that the build progress bar starts empty, names a texture, and ends full, compares the files with the originals by name and size, reads the image fitted to a part of a texture back from the built file, hides and shows the skin on a built-in hull and on the model, opens the skin again from its saved form, saves pictures of the window content and of the whole screen to the folder, writes `result.txt`, and exits with code 0 on success. The GitHub Actions workflow runs it on a Windows runner.
+`WorldOfSkins.exe --smoke-test <folder>` opens each page and walks through the Studio steps with generated files: two textures of a made-up ship in an unpacked folder, a model of two boxes with an armour box around the hull, a pattern image, and a stamp image. It adds an area over the whole texture and a rectangle with an image stretched over it, moves and sizes the rectangle, compares the painted texture with the image, and does the same with the image kept in its proportions. It moves, undoes, and locks a stamp, moves the preview camera to fixed positions with and without the sea, hides a mesh in the mesh list, and saves and reloads a cleaned model. It turns on **Colour per mesh**, **Wireframe**, and both, with and without a selected mesh, and counts in the picture of the preview the pixels in the colours of the two meshes, in the colour of the hidden armour box, in the tint of the selected mesh, and of the light lines. It turns both off and compares the picture with the one from before, and the skin with its saved form from before. It loads a copy of the model without image names and checks that both textures go on it by their pictures. It opens the App theme list, switches to Windows light, Windows dark, and back to the World of Skins theme, and checks that each took effect. It checks that the window has its own title bar in the World of Skins theme and the title bar of Windows in the Windows themes, maximizes the window with the button of its title bar, and checks that the content fills the work area of the screen. It checks that the World of Skins theme draws the weights Regular, Medium, and Bold of both fonts from the font files of the app, without a simulated weight, and that Windows light has the font of Windows. It builds the skin to a folder and to a ZIP file, checks that the build progress bar starts empty, names a texture, and ends full, compares the files with the originals by name and size, reads the image fitted to a part of a texture back from the built file, hides and shows the skin on a built-in hull and on the model, opens the skin again from its saved form, saves pictures of the window content and of the whole screen to the folder, writes `result.txt`, and exits with code 0 on success. The GitHub Actions workflow runs it on a Windows runner.
 
 ## Releases
 
@@ -297,6 +297,7 @@ Pushing a tag named `v<version>` runs the workflow, then publishes the built exe
 - The ship profile covers one ship. Areas of other ships are found by colour and have no names, outlines, or preset placements.
 - Drag and drop, pointer input in the Texture view, the keys of the Placement step, and dragging a stamp on the ship in 3D are not part of the smoke test. The smoke test calls the code behind them with file paths and texture positions.
 - The title bar of the World of Skins theme was checked by the smoke test at one screen size and 100% display scaling. Not checked by hand: moving the window by the bar, a double-click on the bar, the window menu, sizing by the edges, a second screen, and other display scalings. The snap layouts menu of Windows 11 does not open from the maximize button of the bar; dragging the window to a screen edge and the Windows key shortcuts are handled by Windows.
+- The fonts of the World of Skins theme were looked at in the pictures of the smoke test, at 100% display scaling. Not checked by hand: other display scalings, and text in scripts the font files do not hold, which Windows draws in its own font.
 - The stamp handles are hit-tested in the Texture view only. On the ship in 3D a stamp can be selected and moved, not sized or turned.
 - A stamp dragged on the ship follows the texture position under the pointer. Where two parts of the model use the same texels, the stamp shows on both.
 - Patterns are generated in texture space. On a ship model they break at the borders of the texture's UV islands.
@@ -313,5 +314,7 @@ Pushing a tag named `v<version>` runs the workflow, then publishes the built exe
 ## License
 
 CC BY-NC-SA 4.0. See [LICENSE](LICENSE).
+
+The font files in `src/WorldOfSkins.App/Assets/Fonts` are Roboto and Roboto Condensed 3.016, Copyright 2011 The Roboto Project Authors, under the SIL Open Font License 1.1. See [OFL.txt](src/WorldOfSkins.App/Assets/Fonts/OFL.txt). They are unchanged copies of the hinted static files of the [Roboto release](https://github.com/googlefonts/roboto-classic/releases/tag/v3.016).
 
 Not affiliated with or endorsed by Wargaming. World of Warships is a trademark of Wargaming.net.

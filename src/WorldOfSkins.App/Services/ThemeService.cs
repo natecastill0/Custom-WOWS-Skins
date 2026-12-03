@@ -30,6 +30,19 @@ public static class ThemeService
 
     private const string WindowTextKey = "TextFillColorPrimaryBrush";
 
+    /// <summary>
+    /// Key of the font of the text. The Windows looks give it the font of Windows (Themes/Styles.xaml); the World
+    /// of Skins look gives it the Roboto files of the app.
+    /// </summary>
+    public const string FontKey = "WosFont";
+
+    /// <summary>Key of the font of titles and buttons: the font of Windows, or Roboto Condensed.</summary>
+    public const string HeadingFontKey = "WosHeadingFont";
+
+    /// <summary>Family names of the font files in Assets/Fonts, as their name tables give them.</summary>
+    public const string BundledFont = "Roboto";
+    public const string BundledHeadingFont = "Roboto Condensed";
+
     /// <summary>Key of the brush for the thin line Windows 11 draws around a window.</summary>
     private const string WindowEdgeKey = "CardStrokeColorDefaultBrush";
 
@@ -160,11 +173,22 @@ public static class ThemeService
     private static ResourceDictionary[] LoadCustom()
     {
         string assembly = typeof(ThemeService).Assembly.GetName().Name ?? "WorldOfSkins";
-        return [.. CustomSources.Select(source => new ResourceDictionary
+        ResourceDictionary[] custom = [.. CustomSources.Select(source => new ResourceDictionary
         {
             Source = new Uri($"/{assembly};component/{source}", UriKind.Relative),
         })];
+        // The fonts of this look replace the entries of Themes/Styles.xaml, which name the font of Windows.
+        custom[0][FontKey] = Bundled(BundledFont);
+        custom[0][HeadingFontKey] = Bundled(BundledHeadingFont);
+        return custom;
     }
+
+    /// <summary>
+    /// A family of the font files built into the app as resources of the folder Assets/Fonts, followed by the font
+    /// of Windows for characters the files do not hold.
+    /// </summary>
+    private static FontFamily Bundled(string family) =>
+        new(new Uri("pack://application:,,,/"), $"./Assets/Fonts/#{family}, Segoe UI");
 
     private static bool AreLast(IList<ResourceDictionary> merged, ResourceDictionary[] dictionaries)
     {
@@ -178,10 +202,10 @@ public static class ThemeService
     }
 
     /// <summary>
-    /// Sets the background, the text colour, and the frame of a window for the current look. In the World of Skins
-    /// look the background is a solid brush of the palette, which also covers the backdrop the Fluent theme draws
-    /// on Windows 11, and a window with a title bar of its own drops the one of the system. In the Windows looks
-    /// the frame is the one of the system.
+    /// Sets the background, the text colour, the font, and the frame of a window for the current look. In the World
+    /// of Skins look the background is a solid brush of the palette, which also covers the backdrop the Fluent theme
+    /// draws on Windows 11, the text takes the font of the app, and a window with a title bar of its own drops the
+    /// one of the system. In the Windows looks the font and the frame are the ones of the system.
     /// </summary>
     private static void ApplyTo(Window window)
     {
@@ -191,12 +215,14 @@ public static class ThemeService
         {
             window.SetResourceReference(Control.BackgroundProperty, WindowBackgroundKey);
             window.SetResourceReference(Control.ForegroundProperty, WindowTextKey);
+            window.SetResourceReference(Control.FontFamilyProperty, FontKey);
             Painted.AddOrUpdate(window, WindowBackgroundKey);
         }
         else if (Painted.Remove(window))
         {
             window.ClearValue(Control.BackgroundProperty);
             window.ClearValue(Control.ForegroundProperty);
+            window.ClearValue(Control.FontFamilyProperty);
         }
 
         if (frame && !GetAppFrame(window))

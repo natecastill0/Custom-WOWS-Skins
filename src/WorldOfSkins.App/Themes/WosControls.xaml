@@ -92,6 +92,8 @@
         <Setter Property="BorderBrush" Value="{DynamicResource ControlStrokeColorSecondaryBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Padding" Value="12,5,12,6" />
+        <Setter Property="FontFamily" Value="{DynamicResource WosHeadingFont}" />
+        <Setter Property="FontWeight" Value="Medium" />
         <Setter Property="HorizontalAlignment" Value="Left" />
         <Setter Property="VerticalAlignment" Value="Center" />
         <Setter Property="HorizontalContentAlignment" Value="Center" />
@@ -133,7 +135,7 @@
         <Setter Property="Foreground" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
         <Setter Property="Background" Value="{DynamicResource AccentFillColorDefaultBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
-        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="FontWeight" Value="Bold" />
         <Setter Property="Template" Value="{StaticResource WosAccentButtonTemplate}" />
     </Style>
 
@@ -487,6 +489,7 @@
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Padding" Value="4" />
         <Setter Property="MinWidth" Value="140" />
+        <Setter Property="FontFamily" Value="{DynamicResource WosFont}" />
         <Setter Property="FontSize" Value="14" />
         <Setter Property="HasDropShadow" Value="False" />
         <Setter Property="Grid.IsSharedSizeScope" Value="True" />
@@ -946,7 +949,8 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="True" TextElement.FontWeight="SemiBold" />
+                            <ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="True" TextElement.FontWeight="Medium"
+                                              TextElement.FontFamily="{DynamicResource WosHeadingFont}" />
                             <Path x:Name="Chevron" Grid.Column="1" Data="M 0,0 L 4,4 L 8,0" Margin="12,1,0,0" VerticalAlignment="Center"
                                   Stroke="{DynamicResource TextFillColorSecondaryBrush}" StrokeThickness="1.5"
                                   StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
@@ -1025,6 +1029,7 @@
         <Setter Property="BorderBrush" Value="{DynamicResource SurfaceStrokeColorFlyoutBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Padding" Value="10,6,10,7" />
+        <Setter Property="FontFamily" Value="{DynamicResource WosFont}" />
         <Setter Property="FontSize" Value="12" />
         <Setter Property="MaxWidth" Value="340" />
         <Setter Property="HasDropShadow" Value="False" />
@@ -1068,13 +1073,13 @@
                 <ControlTemplate TargetType="RadioButton">
                     <Grid Background="Transparent" SnapsToDevicePixels="True">
                         <Border x:Name="Bg" CornerRadius="6,6,0,0" Background="{TemplateBinding Background}" />
-                        <TextBlock x:Name="Index" FontSize="10" FontWeight="SemiBold" Margin="8,6,0,0" HorizontalAlignment="Left"
+                        <TextBlock x:Name="Index" FontSize="10" FontWeight="Bold" Margin="8,6,0,0" HorizontalAlignment="Left"
                                    VerticalAlignment="Top" Foreground="{DynamicResource TextFillColorTertiaryBrush}"
                                    Text="{Binding Path=(c:StepTab.Number), RelativeSource={RelativeSource TemplatedParent}, StringFormat=0{0}}" />
                         <StackPanel Margin="4,12,4,12" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <TextBlock x:Name="Icon" FontFamily="{DynamicResource WosIconFont}" FontSize="18" HorizontalAlignment="Center"
                                        Text="{Binding Path=(c:StepTab.Glyph), RelativeSource={RelativeSource TemplatedParent}}" />
-                            <TextBlock FontSize="12" FontWeight="SemiBold" Margin="0,6,0,0" HorizontalAlignment="Center"
+                            <TextBlock FontFamily="{DynamicResource WosHeadingFont}" FontSize="13" FontWeight="Bold" Margin="0,6,0,0" HorizontalAlignment="Center"
                                        Text="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}" />
                         </StackPanel>
                         <Border x:Name="Bar" Height="3" CornerRadius="1.5" Margin="8,0,8,-1" VerticalAlignment="Bottom"

@@ -19,6 +19,7 @@
 
   <ItemGroup>
     <Resource Include="Assets\app.ico" />
+    <Resource Include="Assets\Fonts\*.ttf" />
     <EmbeddedResource Include="Rendering\Scene.hlsl" />
   </ItemGroup>
 

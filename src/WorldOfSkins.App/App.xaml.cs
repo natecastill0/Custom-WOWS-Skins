@@ -421,6 +421,9 @@ public partial class App : Application
             window.Top = 0;
             await Task.Delay(600);
             string ownBar = OwnTitleBarFault(window);
+            // The fonts. The World of Skins look sets its text in the Roboto files built into the app; the Windows
+            // looks keep the font of Windows.
+            string ownFont = BundledFontFault(window);
             ScreenShot.Save(Path.Combine(folder, "Screen-frame.png"));
             SettingsViewModel.ApplyTheme(ThemeService.WindowsLight);
             studio.Show3D = true;
@@ -429,6 +432,7 @@ public partial class App : Application
             ScreenShot.Save(Path.Combine(folder, "Screen-windows-light.png"));
             bool light = LookIsApplied(ThemeService.WindowsLight);
             string systemBar = SystemTitleBarFault(window);
+            string systemFont = SystemFontFault(window);
             SettingsViewModel.ApplyTheme(ThemeService.WindowsDark);
             await Task.Delay(1500);
             ScreenShot.Save(Path.Combine(folder, "Screen-windows-dark.png"));
@@ -443,6 +447,13 @@ public partial class App : Application
                 return;
             }
             if (ownBar.Length == 0) ownBar = OwnTitleBarFault(window);
+            if (ownFont.Length == 0) ownFont = BundledFontFault(window);
+            if (ownFont.Length > 0 || systemFont.Length > 0)
+            {
+                Fail($"The fonts failed. World of Skins look: {(ownFont.Length > 0 ? ownFont : "passed")}. "
+                    + $"Windows light: {(systemFont.Length > 0 ? systemFont : "passed")}.");
+                return;
+            }
             // The maximize button of the title bar: the content stays inside the work area of the screen, and
             // the same button brings the window back.
             string maximized = "the title bar has no maximize button";
@@ -1101,6 +1112,50 @@ public partial class App : Application
         }
         if (FindByName<Image>(window, "TitleIcon") is not { Source: not null }) return "the title bar has no icon";
         return TopFrame(window) is { } top && Math.Abs(top) <= 1 ? "" : $"the content starts {TopFrame(window):0.#} pixels below the top edge of the window";
+    }
+
+    /// <summary>
+    /// Says what is wrong with the fonts of the World of Skins look, or nothing. Both families have to come from
+    /// the font files of the app with the three weights the files hold, the window has to hand the text font down
+    /// to its content, and the name in the title bar has to take the heading font.
+    /// </summary>
+    private static string BundledFontFault(Window window)
+    {
+        foreach (var (key, name) in new[] { (ThemeService.FontKey, ThemeService.BundledFont), (ThemeService.HeadingFontKey, ThemeService.BundledHeadingFont) })
+        {
+            if (window.TryFindResource(key) is not FontFamily family) return $"the look has no font under the key {key}";
+            foreach (var weight in new[] { FontWeights.Normal, FontWeights.Medium, FontWeights.Bold })
+            {
+                var face = new Typeface(family, FontStyles.Normal, weight, FontStretches.Normal);
+                if (!face.TryGetGlyphTypeface(out var glyphs)) return $"{key} has no font file for the weight {weight}";
+                // The Medium file carries the weight in its family name, as fonts for Windows do.
+                var found = glyphs.FamilyNames.Values;
+                if (!found.Any(n => n == name || n == $"{name} Medium")) return $"{key} draws the weight {weight} with the font {string.Join(" / ", found)}, not {name}";
+                if (glyphs.Weight != weight) return $"{key} draws the weight {weight} with a font file of the weight {glyphs.Weight}";
+                if (glyphs.StyleSimulations != StyleSimulations.None) return $"{key} draws the weight {weight} with a simulated style";
+            }
+        }
+        if (!ReferenceEquals(window.FontFamily, window.TryFindResource(ThemeService.FontKey))) return $"the window has the font {window.FontFamily.Source}";
+        if (FindByName<TextBlock>(window, "TitleVersion") is not { } version) return "the title bar has no version text";
+        if (!ReferenceEquals(version.FontFamily, window.FontFamily)) return $"the text of the window has the font {version.FontFamily.Source}";
+        if (FindByName<TextBlock>(window, "TitleName") is not { } title) return "the title bar has no name";
+        if (!ReferenceEquals(title.FontFamily, window.TryFindResource(ThemeService.HeadingFontKey))) return $"the name in the title bar has the font {title.FontFamily.Source}";
+        return title.FontWeight == FontWeights.Bold ? "" : $"the name in the title bar has the weight {title.FontWeight}";
+    }
+
+    /// <summary>Says what is wrong with the fonts in a Windows look, or nothing: every text has the font of Windows.</summary>
+    private static string SystemFontFault(Window window)
+    {
+        string system = SystemFonts.MessageFontFamily.Source;
+        if (window.ReadLocalValue(Control.FontFamilyProperty) != DependencyProperty.UnsetValue) return "the window still sets a font of its own";
+        foreach (string key in new[] { ThemeService.FontKey, ThemeService.HeadingFontKey })
+        {
+            if (window.TryFindResource(key) is not FontFamily family) return $"no font under the key {key}";
+            if (family.Source != system) return $"the key {key} gives the font {family.Source}, and the font of Windows is {system}";
+        }
+        if (window.FontFamily.Source != system) return $"the window has the font {window.FontFamily.Source}, and the font of Windows is {system}";
+        if (FindByName<TextBlock>(window, "TitleVersion") is { } version && version.FontFamily.Source != system) return $"the text of the window has the font {version.FontFamily.Source}";
+        return "";
     }
 
     /// <summary>Says what is wrong with the frame of the window in a Windows look, or nothing.</summary>
