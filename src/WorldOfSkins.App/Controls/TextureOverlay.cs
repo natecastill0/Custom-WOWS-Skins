@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Windows;
+using System.Windows.Documents;
 using System.Windows.Media;
 using WorldOfSkins.App.ViewModels;
 
@@ -44,7 +45,6 @@ public sealed class TextureOverlay : FrameworkElement
             new FrameworkPropertyMetadata(true, FrameworkPropertyMetadataOptions.AffectsRender));
 
     private static readonly Brush BandBrush = Frozen(Color.FromRgb(0x4C, 0xC2, 0xFF));
-    private static readonly Typeface LabelFace = new("Segoe UI");
     private static readonly Brush Shade = Frozen(Color.FromArgb(0xB0, 0x10, 0x14, 0x18));
     private static readonly Brush ActiveBrush = Frozen(Color.FromRgb(0xFF, 0xD4, 0x3B));
     private static readonly Brush StampBrush = Frozen(Color.FromRgb(0xFF, 0xFF, 0xFF));
@@ -96,10 +96,12 @@ public sealed class TextureOverlay : FrameworkElement
         // The view scales the overlay with the image, so sizes are fractions of the image.
         double thin = longest / 1400, fontSize = longest / 56;
         double dip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        // The labels take the font the view has: the one of Windows, or the one of the World of Skins look.
+        var labelFace = new Typeface(TextElement.GetFontFamily(this), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
 
         void Label(string text, double x, double y, Brush brush, double scale = 1)
         {
-            var formatted = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, LabelFace, fontSize * scale, brush, dip);
+            var formatted = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, labelFace, fontSize * scale, brush, dip);
             double pad = fontSize * scale * 0.25;
             dc.DrawRectangle(Shade, null, new Rect(x, y, formatted.Width + pad * 2, formatted.Height + pad));
             dc.DrawText(formatted, new Point(x + pad, y + pad / 2));
