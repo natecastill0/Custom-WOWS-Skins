@@ -1,7 +1,8 @@
 <UserControl x:Class="WorldOfSkins.App.Views.StudioView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:c="clr-namespace:WorldOfSkins.App.Controls">
+             xmlns:c="clr-namespace:WorldOfSkins.App.Controls"
+             xmlns:vm="clr-namespace:WorldOfSkins.App.ViewModels">
     <UserControl.Resources>
         <!-- Card for one entry of a list. -->
         <Style x:Key="StudioEntry" TargetType="Border">
@@ -588,11 +589,12 @@
                                                         <Button Grid.Column="2" Content="Choose image" Command="{Binding ChooseImageCommand}" Margin="8,0,0,0"
                                                                 ToolTip="Pick an image file (PNG, JPEG, BMP, TIFF, or DDS) for this area. It joins the pattern images." />
                                                     </Grid>
-                                                    <CheckBox IsChecked="{Binding Fit}" Margin="0,8,0,0"
-                                                              ToolTip="Off: the image repeats at the size set under Pattern images."
-                                                              Visibility="{Binding IsImage, Converter={StaticResource BoolToVis}}">
-                                                        <TextBlock Text="Fit the image to the area" TextWrapping="Wrap" />
-                                                    </CheckBox>
+                                                    <StackPanel Margin="0,10,0,0" Visibility="{Binding IsImage, Converter={StaticResource BoolToVis}}">
+                                                        <TextBlock Text="Image placement" Margin="0,0,0,4" />
+                                                        <ComboBox ItemsSource="{x:Static vm:AreaRow.Placings}" SelectedItem="{Binding Placing}"
+                                                                  HorizontalAlignment="Stretch" AutomationProperties.Name="Image placement" />
+                                                        <TextBlock Style="{StaticResource WosCaption}" Margin="0,4,0,0" Text="{Binding PlacingHint}" />
+                                                    </StackPanel>
                                                     <CheckBox IsChecked="{Binding KeepDetail}" Margin="0,4,0,0"
                                                               ToolTip="Off: the fill replaces the texture in the area."
                                                               Visibility="{Binding IsPainted, Converter={StaticResource BoolToVis}}">

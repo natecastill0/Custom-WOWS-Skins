@@ -155,7 +155,19 @@ public sealed class AreaRow : ObservableObject
 
     // ---- An area added by hand: the whole texture or a rectangle ----
 
-    private bool _fit, _flat;
+    /// <summary>Placement of an image: once over the whole area, its proportions changed to those of the area.</summary>
+    public const string PlaceStretch = "Stretch over the area";
+
+    /// <summary>Placement of an image: once, at the largest size that fits inside the area, in its middle.</summary>
+    public const string PlaceInside = "Fit inside the area";
+
+    /// <summary>Placement of an image: repeated at the size set under Pattern images.</summary>
+    public const string PlaceRepeat = "Repeat";
+
+    /// <summary>The placements of an image in an area added by hand, in the order of the list.</summary>
+    public static IReadOnlyList<string> Placings { get; } = [PlaceStretch, PlaceInside, PlaceRepeat];
+
+    private bool _fit, _keepShape, _flat;
     private double _left, _top, _width, _height;
     private int _sourceWidth = 1, _sourceHeight = 1;
 
@@ -178,6 +190,7 @@ public sealed class AreaRow : ObservableObject
         IsCustom = true;
         IsActive = active;
         _fit = area.Fit;
+        _keepShape = area.KeepShape;
         _flat = area.Flat;
         (_left, _top, _width, _height) = area.Bounds();
         _sourceWidth = Math.Max(1, sourceWidth);
@@ -189,12 +202,36 @@ public sealed class AreaRow : ObservableObject
         return this;
     }
 
-    /// <summary>True to draw the image once over the area. False repeats it at its own size.</summary>
-    public bool Fit
+    /// <summary>True when the image is drawn once in the area. False when it repeats at its own size.</summary>
+    public bool Fit => _fit;
+
+    /// <summary>True when an image drawn once keeps its proportions. False when it is stretched over the area.</summary>
+    public bool KeepShape => _fit && _keepShape;
+
+    /// <summary>How the image is placed in the area: one of <see cref="Placings"/>.</summary>
+    public string Placing
     {
-        get => _fit;
-        set { if (Set(ref _fit, value)) _changed(this); }
+        get => !_fit ? PlaceRepeat : _keepShape ? PlaceInside : PlaceStretch;
+        set
+        {
+            if (value is null || value == Placing || !Placings.Contains(value)) return;
+            _fit = value != PlaceRepeat;
+            _keepShape = value == PlaceInside;
+            Raise();
+            Raise(nameof(Fit));
+            Raise(nameof(KeepShape));
+            Raise(nameof(PlacingHint));
+            _changed(this);
+        }
     }
+
+    /// <summary>Says what the chosen placement does with the image.</summary>
+    public string PlacingHint => Placing switch
+    {
+        PlaceInside => "The image is drawn once and keeps its proportions. The rest of the area keeps the texture.",
+        PlaceRepeat => "The image repeats at the size set under Pattern images in Files.",
+        _ => "The image is drawn once and takes the width and height of the area.",
+    };
 
     /// <summary>True to let panel lines and shading of the texture show through the fill.</summary>
     public bool KeepDetail

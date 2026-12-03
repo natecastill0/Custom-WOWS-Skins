@@ -71,6 +71,13 @@ public sealed record PaintArea
     /// </summary>
     public bool Fit { get; init; }
 
+    /// <summary>
+    /// True to keep the proportions of an image that is drawn once: it gets the largest size that fits inside the
+    /// bounds of the area and is centred there. The rest of the area keeps the texture. False stretches the image
+    /// over the bounds.
+    /// </summary>
+    public bool KeepShape { get; init; }
+
     /// <summary>True to replace the texture in the area. False lets its panel lines and shading show through.</summary>
     public bool Flat { get; init; }
 

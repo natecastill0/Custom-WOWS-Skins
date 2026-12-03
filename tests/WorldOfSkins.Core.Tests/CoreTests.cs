@@ -1895,6 +1895,52 @@ public class AreaTests
     }
 
     [Fact]
+    public void An_image_that_keeps_its_proportions_sits_in_the_middle_of_its_area()
+    {
+        var texture = Filled(200, 100, Grey);
+        var blue = new Rgb(0, 0, 250);
+        var image = Filled(10, 10, blue);
+        // The area is 160 by 60 pixels at 20, 20: the square image becomes 60 by 60 at 70, 20.
+        var area = PaintArea.Rectangle(0.1, 0.2, 0.8, 0.6) with { Paint = true, Fill = FillKind.Image, Image = 0, KeepShape = true };
+        var recipe = new SkinRecipe { Opacity = 0, Images = [new PatternImage("mark.png", 1)], Areas = [area] };
+        var result = SkinRenderer.Render(recipe, 200, 100, texture, 1, fillImage: _ => image);
+        Assert.Equal(blue, At(result, 100, 50));
+        Assert.Equal(blue, At(result, 71, 21));
+        Assert.Equal(blue, At(result, 128, 78));
+        Assert.Equal(Grey, At(result, 68, 50));
+        Assert.Equal(Grey, At(result, 132, 50));
+        Assert.Equal(Grey, At(result, 100, 18));
+
+        // Stretched, the image covers the whole area.
+        recipe.Areas = [area with { KeepShape = false }];
+        result = SkinRenderer.Render(recipe, 200, 100, texture, 1, fillImage: _ => image);
+        Assert.Equal(blue, At(result, 22, 50));
+        Assert.Equal(blue, At(result, 178, 50));
+
+        // In an area higher than wide the image takes the width: 40 by 40 at 80, 30.
+        recipe.Areas = [PaintArea.Rectangle(0.4, 0, 0.2, 1) with { Paint = true, Fill = FillKind.Image, Image = 0, KeepShape = true }];
+        result = SkinRenderer.Render(recipe, 200, 100, texture, 1, fillImage: _ => image);
+        Assert.Equal(blue, At(result, 100, 50));
+        Assert.Equal(blue, At(result, 81, 31));
+        Assert.Equal(Grey, At(result, 100, 28));
+        Assert.Equal(Grey, At(result, 100, 72));
+
+        var loaded = SkinRecipe.FromJson(recipe.ToJson());
+        Assert.True(loaded.Areas[0].KeepShape && loaded.Areas[0].Fit);
+    }
+
+    [Theory]
+    [InlineData(100, 50, 40, 40, 40, 20)]
+    [InlineData(50, 100, 40, 40, 20, 40)]
+    [InlineData(10, 10, 160, 60, 60, 60)]
+    [InlineData(1000, 1, 10, 10, 10, 1)]
+    [InlineData(0, 0, 8, 6, 8, 6)]
+    public void InnerSize_KeepsTheProportionsInsideTheBox(int imageWidth, int imageHeight, int boxWidth, int boxHeight, int width, int height)
+    {
+        Assert.Equal((width, height), SkinRenderer.InnerSize(imageWidth, imageHeight, boxWidth, boxHeight));
+    }
+
+    [Fact]
     public void A_later_area_is_drawn_over_an_earlier_one_and_areas_survive_saving()
     {
         var texture = Filled(100, 100, Grey);

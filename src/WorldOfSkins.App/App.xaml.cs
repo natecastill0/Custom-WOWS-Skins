@@ -449,7 +449,7 @@ public partial class App : Application
                 bool drew = armed && drawing && !studio.IsDrawingArea && drawn == whole + 1 && studio.CustomAreaRows.Count == 2
                     && Math.Abs(box.X - 0.125) < 0.003 && Math.Abs(box.Y - 0.125) < 0.003 && Math.Abs(box.Width - 0.25) < 0.003 && Math.Abs(box.Height - 0.25) < 0.003;
                 bool imageSet = drew && await studio.SetAreaImageAsync(drawn, art) && studio.ImageItems.Count == 2
-                    && studio.CustomAreaRows[1] is { IsImage: true, Fit: true, KeepDetail: false };
+                    && studio.CustomAreaRows[1] is { IsImage: true, Placing: AreaRow.PlaceStretch, KeepDetail: false };
                 // Move by a drag inside, then size by the lower right corner.
                 bool inside = studio.GrabArea(0.2, 0.2);
                 studio.DragArea(0.45, 0.4);
@@ -481,15 +481,37 @@ public partial class App : Application
                 var cornerColor = texture is null ? default : PixelAt(texture, 0.39, 0.39);
                 var outside = texture is null ? default : PixelAt(texture, 0.15, 0.15);
                 bool painted2 = Near(centre, new Rgb(24, 28, 36), 14) && Near(cornerColor, new Rgb(255, 255, 255), 6) && Near(outside, new Rgb(30, 110, 60), 3);
+                // The same square image kept in its proportions, in a rectangle twice as wide as it is high: it sits
+                // in the middle, and the single colour of the whole texture shows beside it inside the rectangle.
+                // Repeated, the image is no longer drawn once.
+                bool inside2 = false, repeated = false;
+                Rgb insideCentre = default, insideCorner = default, insideSide = default;
+                if (studio.CustomAreaRows.Count == 2 && studio.CustomAreaRows[1] is { } shaped)
+                {
+                    shaped.PixelHeight = (int)Math.Round(0.25 * studio.SourceHeight);
+                    shaped.Placing = AreaRow.PlaceInside;
+                    await Task.Delay(2500);
+                    Capture(window, Path.Combine(folder, "Studio-areas-inside.png"));
+                    texture = studio.Texture;
+                    insideCentre = texture is null ? default : PixelAt(texture, 0.625, 0.5);
+                    insideCorner = texture is null ? default : PixelAt(texture, 0.51, 0.39);
+                    insideSide = texture is null ? default : PixelAt(texture, 0.42, 0.5);
+                    inside2 = studio.Recipe.Areas[drawn] is { Fit: true, KeepShape: true }
+                        && Near(insideCentre, new Rgb(24, 28, 36), 14) && Near(insideCorner, new Rgb(255, 255, 255), 6)
+                        && Near(insideSide, new Rgb(30, 110, 60), 3);
+                    shaped.Placing = AreaRow.PlaceRepeat;
+                    repeated = studio.Recipe.Areas[drawn] is { Fit: false } && shaped is { Fit: false, KeepShape: false };
+                }
                 studio.RemoveArea(drawn);
                 studio.RemoveArea(whole);
                 bool removed = studio.CustomAreaRows.Count == 0 && studio.Recipe.Areas.All(a => !a.Custom);
                 studio.Show3D = was3D;
-                if (!wholeAdded || !drew || !imageSet || !movedArea || !sized || !boxes || !besideArea || !painted2 || !removed)
+                if (!wholeAdded || !drew || !imageSet || !movedArea || !sized || !boxes || !besideArea || !painted2 || !inside2 || !repeated || !removed)
                 {
                     Fail($"Areas added by hand failed. Whole texture added: {wholeAdded}. Rectangle drawn: {drew} (armed {armed}, drag started {drawing}). "
                         + $"Image set: {imageSet}. Moved: {movedArea}. Sized by a corner: {sized}. Pixel boxes: {boxes}. Press beside clears the selection: {besideArea}. "
-                        + $"Painted: {painted2} (centre {centre}, corner {cornerColor}, outside {outside}). Removed: {removed}.");
+                        + $"Painted: {painted2} (centre {centre}, corner {cornerColor}, outside {outside}). "
+                        + $"Kept in its proportions: {inside2} (centre {insideCentre}, corner {insideCorner}, beside {insideSide}). Repeated: {repeated}. Removed: {removed}.");
                     return;
                 }
                 await Task.Delay(1500);
