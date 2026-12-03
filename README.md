@@ -45,7 +45,7 @@ Download `WorldOfSkins.exe` from the [releases page](https://github.com/natecast
 
 ## Requirements
 
-- Windows 10 version 1809 or later. The Mica backdrop of the Windows themes and the title bar color of the World of Skins theme require Windows 11.
+- Windows 10 version 1809 or later. The Mica backdrop of the Windows themes, and the rounded corners and the edge color of the window in the World of Skins theme, require Windows 11.
 - A graphics adapter with Direct3D 11 support for the 3D preview. Without one, the preview runs on the Windows software rasterizer at reduced resolution.
 - .NET 10 SDK to build. The published executable is self-contained.
 
@@ -116,7 +116,7 @@ The textures of the Italian battleship Lepanto are recognised by their file name
 
 | Option | Effect |
 |---|---|
-| **Fit the image to the area** | On: the image is drawn once, stretched over the area. Transparent parts of the image leave the texture as it is. Off: the image repeats at the size set under **Pattern images**. |
+| **Image placement** | **Stretch over the area**: the image is drawn once and takes the width and height of the area. **Fit inside the area**: the image is drawn once at the largest size that keeps its proportions, in the middle of the area; the rest of the area keeps the texture. **Repeat**: the image repeats at the size set under **Pattern images**. Transparent parts of an image that is drawn once leave the texture as it is. |
 | **Keep panel lines and shading of the texture** | Off: the fill replaces the texture in the area. On: the detail of the texture shows through the fill. |
 | **Left**, **Top**, **Width**, **Height** | The rectangle in pixels of the texture file |
 | **Draw again** | Draw the rectangle of the area again in the Texture view |
@@ -131,14 +131,14 @@ A build writes the texture with the header and the byte size of the original fil
 
 The folder holds ship models as binary glTF (`.glb`) files, in any number. Subfolders are read four levels deep. The default folder is `Documents\World of Skins\Models`.
 
-1. In **Files**, select **Open folder** and copy the `.glb` files into it, or select **Choose folder** to use another folder.
+1. In **Files**, open the section **Models folder and options**. Select **Open folder** and copy the `.glb` files into it, or select **Choose folder** to use another folder.
 2. Pick a model from the list under **Models folder**. The list is read again each time it opens.
 
 When textures are added and no model is loaded, the model whose file name fits the texture name is loaded: `Lepanto.glb` fits `ISB007_Lepanto_1945_a.dds`. Letters and digits are compared, and the longest fitting name wins.
 
 ### Mesh list
 
-With a GLB model loaded, **Meshes of the model** in the Files step lists every mesh of the file.
+With a GLB model loaded, the section **Meshes of the model** in the Files step lists every mesh of the file. The section starts closed. It opens when a mesh is clicked on the ship.
 
 | Action | How |
 |---|---|
@@ -231,9 +231,11 @@ Each game update creates a new build folder. Install skins again after an update
 
 **Settings → App theme** sets the look of the app. The choice is applied at once and stored with the settings.
 
-- **World of Skins** (default): dark panels, brass for the primary actions and the selected step, cyan for the keyboard focus. Buttons, check boxes, sliders, lists, and menus are drawn by the app. The window keeps the title bar of Windows; on Windows 11 the title bar takes the color of the window.
+- **World of Skins** (default): dark panels, brass for the primary actions and the selected step, cyan for the keyboard focus. Buttons, check boxes, sliders, lists, and menus are drawn by the app. The window has no title bar of Windows: a bar at the top of the window shows the icon, the name, and the version of the app and holds the minimize, maximize, and close buttons. Drag the bar to move the window and drag an edge to size it.
 - **Windows (system)**: the WPF Fluent theme in the mode Windows is set to, with the Windows accent color.
 - **Windows light** and **Windows dark**: the WPF Fluent theme in that mode.
+
+The Windows themes keep the title bar of Windows.
 
 The preview area of Studio is dark in every theme. A settings file written before the theme list existed starts with World of Skins.
 
@@ -266,7 +268,7 @@ Do not attach textures or models unpacked from the game. Name the ship and the t
 
 ## Smoke test
 
-`WorldOfSkins.exe --smoke-test <folder>` opens each page and walks through the Studio steps with generated files: two textures of a made-up ship in an unpacked folder, a model of two boxes with an armour box around the hull, a pattern image, and a stamp image. It adds an area over the whole texture and a rectangle with a fitted image, moves and sizes the rectangle, and compares the painted texture with the image. It moves, undoes, and locks a stamp, moves the preview camera to fixed positions with and without the sea, hides a mesh in the mesh list, and saves and reloads a cleaned model. It loads a copy of the model without image names and checks that both textures go on it by their pictures. It opens the App theme list, switches to Windows light and back to the World of Skins theme, and checks that each took effect. It builds the skin to a folder and to a ZIP file, checks that the build progress bar starts empty, names a texture, and ends full, compares the files with the originals by name and size, reads the image fitted to a part of a texture back from the built file, hides and shows the skin on a built-in hull and on the model, opens the skin again from its saved form, saves screenshots to the folder, writes `result.txt`, and exits with code 0 on success. The GitHub Actions workflow runs it on a Windows runner.
+`WorldOfSkins.exe --smoke-test <folder>` opens each page and walks through the Studio steps with generated files: two textures of a made-up ship in an unpacked folder, a model of two boxes with an armour box around the hull, a pattern image, and a stamp image. It adds an area over the whole texture and a rectangle with an image stretched over it, moves and sizes the rectangle, compares the painted texture with the image, and does the same with the image kept in its proportions. It moves, undoes, and locks a stamp, moves the preview camera to fixed positions with and without the sea, hides a mesh in the mesh list, and saves and reloads a cleaned model. It loads a copy of the model without image names and checks that both textures go on it by their pictures. It opens the App theme list, switches to Windows light, Windows dark, and back to the World of Skins theme, and checks that each took effect. It checks that the window has its own title bar in the World of Skins theme and the title bar of Windows in the Windows themes, maximizes the window with the button of its title bar, and checks that the content fills the work area of the screen. It builds the skin to a folder and to a ZIP file, checks that the build progress bar starts empty, names a texture, and ends full, compares the files with the originals by name and size, reads the image fitted to a part of a texture back from the built file, hides and shows the skin on a built-in hull and on the model, opens the skin again from its saved form, saves pictures of the window content and of the whole screen to the folder, writes `result.txt`, and exits with code 0 on success. The GitHub Actions workflow runs it on a Windows runner.
 
 ## Releases
 
@@ -281,7 +283,7 @@ Pushing a tag named `v<version>` runs the workflow, then publishes the built exe
 - The camera positions look along one axis with a perspective camera. There is no orthographic view, and the top view is tilted by one degree.
 - GLB import was checked with one WoWS Toolkit export (a battleship: 355,069 triangles, 83 materials) through the loader and the development rasterizer in `tools/RenderPreview`. The Direct3D preview has been run with the built-in hulls and with a generated model of two boxes with two textures, not with a ship export. Normal maps are read with the glTF convention (+Y up).
 - Colour areas are found by colour alone. Parts of a texture that share the colour of the hull paint are painted with it. The detection was checked with the hull and deckhouse textures of one ship.
-- An area added by hand is a rectangle along the edges of the texture. It cannot be turned, and it does not follow the outline of a part of the ship. An image is stretched to the rectangle without keeping its proportions.
+- An area added by hand is a rectangle along the edges of the texture. It cannot be turned, and it does not follow the outline of a part of the ship.
 - The areas added by hand have no undo. Moving and sizing them with the pointer is checked through the code behind the pointer, not with a mouse.
 - A texture counts as a test grid when the difference between the strongest and the weakest colour channel of its pixels is above 80 on average, the limit of the Lepanto Skin Maker. A game texture above that limit is refused as well.
 - Stamps are drawn in texture space. Parts of a model that use the same texels, such as mirrored port and starboard sides, all show a stamp placed on one of them.
@@ -290,6 +292,7 @@ Pushing a tag named `v<version>` runs the workflow, then publishes the built exe
 - The colour grade applies to every texture of the skin as a whole, including areas that keep the original and the gun textures.
 - The ship profile covers one ship. Areas of other ships are found by colour and have no names, outlines, or preset placements.
 - Drag and drop, pointer input in the Texture view, the keys of the Placement step, and dragging a stamp on the ship in 3D are not part of the smoke test. The smoke test calls the code behind them with file paths and texture positions.
+- The title bar of the World of Skins theme was checked by the smoke test at one screen size and 100% display scaling. Not checked by hand: moving the window by the bar, a double-click on the bar, the window menu, sizing by the edges, a second screen, and other display scalings. The snap layouts menu of Windows 11 does not open from the maximize button of the bar; dragging the window to a screen edge and the Windows key shortcuts are handled by Windows.
 - The stamp handles are hit-tested in the Texture view only. On the ship in 3D a stamp can be selected and moved, not sized or turned.
 - A stamp dragged on the ship follows the texture position under the pointer. Where two parts of the model use the same texels, the stamp shows on both.
 - Patterns are generated in texture space. On a ship model they break at the borders of the texture's UV islands.
