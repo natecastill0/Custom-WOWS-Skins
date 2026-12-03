@@ -672,13 +672,18 @@ public partial class App : Application
 
             // The mesh list of the model: hull, deckhouse, and the hidden armour box. A click in the middle of the
             // preview meets a shown mesh. With the deckhouse hidden too, the cleaned model file holds the hull alone.
-            var meshList = FindByName<ListBox>(window, "MeshList");
+            // The list is in a section that starts closed, as is the section of the models folder. The mesh
+            // section opens when a mesh is selected the way a click on the ship selects it.
+            bool folded = !studio.MeshesOpen && FindByName<Expander>(window, "MeshSection") is { IsVisible: true, IsExpanded: false }
+                && FindByName<Expander>(window, "ModelOptionsSection") is { IsVisible: true, IsExpanded: false };
             var viewport = FindByName<Controls.ShipViewport>(window, "Viewport");
             var meshes = studio.MeshItems;
-            bool listed = meshes.Count == 3 && meshes.Select(m => m.Shown).SequenceEqual([true, true, false]) && meshes[2].Info.Armor
-                && meshes.All(m => m.Info.DuplicateOf is null) && meshList is { IsVisible: true };
             int clicked = viewport is null ? -2 : viewport.PartAt(new Point(viewport.ActualWidth / 2, viewport.ActualHeight / 2));
             studio.SelectMeshOfPart(1);
+            await Task.Delay(600);
+            var meshList = FindByName<ListBox>(window, "MeshList");
+            bool listed = meshes.Count == 3 && meshes.Select(m => m.Shown).SequenceEqual([true, true, false]) && meshes[2].Info.Armor
+                && meshes.All(m => m.Info.DuplicateOf is null) && folded && studio.MeshesOpen && meshList is { IsVisible: true };
             bool selected = listed && ReferenceEquals(studio.SelectedMesh, meshes[1]) && ReferenceEquals(studio.HighlightedPart, studio.Model.Parts[1]);
             meshList?.BringIntoView();
             await Task.Delay(1500);
@@ -696,7 +701,7 @@ public partial class App : Application
             studio.SelectedMesh = null;
             if (!listed || clicked is not (0 or 1) || !selected || !cleanedSaved || !cleaned)
             {
-                Fail($"The mesh list failed. Three meshes listed with the armour box hidden: {listed} ({meshes.Count} listed). "
+                Fail($"The mesh list failed. Sections start closed: {folded}. Three meshes listed with the armour box hidden, in the opened section: {listed} ({meshes.Count} listed, open {studio.MeshesOpen}). "
                     + $"Part under the middle of the preview: {clicked}. Selected and highlighted: {selected}. "
                     + $"Cleaned model saved: {cleanedSaved}. It holds the hull alone and is smaller: {cleaned}.");
                 return;
