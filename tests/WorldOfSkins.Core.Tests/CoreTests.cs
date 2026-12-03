@@ -2318,6 +2318,87 @@ public class EditHistoryTests
     }
 }
 
+public class MeshColorsTests
+{
+    private static double HueOf(Rgb color)
+    {
+        int max = Math.Max(color.R, Math.Max(color.G, color.B)), spread = max - Math.Min(color.R, Math.Min(color.G, color.B));
+        Assert.True(spread > 0, $"{color} has no hue");
+        double sector = max == color.R ? (color.G - color.B) / (double)spread
+            : max == color.G ? (color.B - color.R) / (double)spread + 2
+            : (color.R - color.G) / (double)spread + 4;
+        return (sector * 60 + 360) % 360;
+    }
+
+    private static double HueDistance(double a, double b)
+    {
+        double apart = Math.Abs(a - b) % 360;
+        return Math.Min(apart, 360 - apart);
+    }
+
+    [Fact]
+    public void ForIndex_GivesTheSameColourEachTime()
+    {
+        for (int i = 0; i < 200; i++) Assert.Equal(MeshColors.ForIndex(i), MeshColors.ForIndex(i));
+        Assert.Equal(20, MeshColors.HueOf(0), 6);
+        Assert.Equal(20, HueOf(MeshColors.ForIndex(0)), 0);
+    }
+
+    [Fact]
+    public void ForIndex_GivesTheHueItReports()
+    {
+        for (int i = 0; i < 500; i++)
+            Assert.True(HueDistance(HueOf(MeshColors.ForIndex(i)), MeshColors.HueOf(i)) < 1.5, $"mesh {i}: {MeshColors.ForIndex(i)}");
+    }
+
+    [Fact]
+    public void ForIndex_SeparatesNeighboursInTheList()
+    {
+        for (int i = 0; i < 2000; i++)
+        {
+            Assert.True(HueDistance(MeshColors.HueOf(i), MeshColors.HueOf(i + 1)) >= 60, $"meshes {i} and {i + 1}");
+            Assert.NotEqual(MeshColors.ForIndex(i), MeshColors.ForIndex(i + 1));
+        }
+    }
+
+    [Fact]
+    public void ForIndex_GivesTheFirstMeshesColoursOfTheirOwn()
+    {
+        var colors = Enumerable.Range(0, 64).Select(MeshColors.ForIndex).ToList();
+        Assert.Equal(64, colors.Distinct().Count());
+        // No two of the first twelve are close enough to be taken for one another.
+        for (int a = 0; a < 12; a++)
+        {
+            for (int b = a + 1; b < 12; b++)
+            {
+                int distance = Math.Abs(colors[a].R - colors[b].R) + Math.Abs(colors[a].G - colors[b].G) + Math.Abs(colors[a].B - colors[b].B);
+                Assert.True(distance >= 60, $"meshes {a} and {b}: {colors[a]} and {colors[b]}");
+            }
+        }
+    }
+
+    [Fact]
+    public void ForIndex_LeavesTheTintOfTheSelectedMeshFree()
+    {
+        for (int i = 0; i < 5000; i++)
+        {
+            double hue = HueOf(MeshColors.ForIndex(i));
+            Assert.False(hue > MeshColors.ReservedHueStart + 1 && hue < MeshColors.ReservedHueEnd - 1, $"mesh {i} has hue {hue:0}");
+        }
+    }
+
+    [Fact]
+    public void ForIndex_TakesAnyIndex()
+    {
+        foreach (int index in new[] { -1, int.MinValue, int.MaxValue })
+        {
+            var color = MeshColors.ForIndex(index);
+            Assert.Equal(color, MeshColors.ForIndex(index));
+            Assert.InRange(MeshColors.HueOf(index), 0, 360);
+        }
+    }
+}
+
 public class MeshCleanupTests
 {
     // One triangle three times: a hull with a textured and a plain primitive, and the hull at a lower level of detail.

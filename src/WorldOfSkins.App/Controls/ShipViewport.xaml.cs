@@ -34,6 +34,14 @@ public partial class ShipViewport : UserControl
         DependencyProperty.Register(nameof(SelectedPart), typeof(MeshPart), typeof(ShipViewport),
             new PropertyMetadata(null, (d, _) => ((ShipViewport)d)._nextFrame = 0));
 
+    public static readonly DependencyProperty MeshColorsProperty =
+        DependencyProperty.Register(nameof(MeshColors), typeof(bool), typeof(ShipViewport),
+            new PropertyMetadata(false, (d, _) => ((ShipViewport)d)._nextFrame = 0));
+
+    public static readonly DependencyProperty WireframeProperty =
+        DependencyProperty.Register(nameof(Wireframe), typeof(bool), typeof(ShipViewport),
+            new PropertyMetadata(false, (d, _) => ((ShipViewport)d)._nextFrame = 0));
+
     public static readonly DependencyProperty LightAngleProperty =
         DependencyProperty.Register(nameof(LightAngle), typeof(double), typeof(ShipViewport),
             new PropertyMetadata(0.0, (d, _) => ((ShipViewport)d)._nextFrame = 0));
@@ -123,6 +131,12 @@ public partial class ShipViewport : UserControl
 
     /// <summary>Part of the model that is drawn with a tint, or null.</summary>
     public MeshPart? SelectedPart { get => (MeshPart?)GetValue(SelectedPartProperty); set => SetValue(SelectedPartProperty, value); }
+
+    /// <summary>True to draw each part of the model in a colour of its own in place of its textures.</summary>
+    public bool MeshColors { get => (bool)GetValue(MeshColorsProperty); set => SetValue(MeshColorsProperty, value); }
+
+    /// <summary>True to draw the triangles of the model as lines.</summary>
+    public bool Wireframe { get => (bool)GetValue(WireframeProperty); set => SetValue(WireframeProperty, value); }
 
     /// <summary>
     /// Called with the index of the part of the model under a click that did not turn the view, or with -1 for
@@ -241,6 +255,8 @@ public partial class ShipViewport : UserControl
         _renderer.ShowFloor = _renderer.ShowGrid = Floor;
         _renderer.LightAngle = (float)LightAngle;
         _renderer.Highlight = SelectedPart;
+        _renderer.ColorPerMesh = MeshColors;
+        _renderer.Wireframe = Wireframe;
 
         var dpi = VisualTreeHelper.GetDpi(this);
         double fit = Math.Min(1, MaxPixels / Math.Max(1, Math.Max(Surface.ActualWidth * dpi.DpiScaleX, Surface.ActualHeight * dpi.DpiScaleY)));
@@ -263,6 +279,18 @@ public partial class ShipViewport : UserControl
         {
             _bitmap.Unlock();
         }
+    }
+
+    /// <summary>
+    /// The frame last drawn, as BGRA rows of 4 bytes per pixel with its width and height, or null before the
+    /// first frame. Used by the smoke test.
+    /// </summary>
+    public (byte[] Pixels, int Width, int Height)? Snapshot()
+    {
+        if (_bitmap is not { } bitmap || _renderer is null) return null;
+        var pixels = new byte[bitmap.PixelWidth * 4 * bitmap.PixelHeight];
+        bitmap.CopyPixels(pixels, bitmap.PixelWidth * 4, 0);
+        return (pixels, bitmap.PixelWidth, bitmap.PixelHeight);
     }
 
     private static byte[] Pixels(BitmapSource source)

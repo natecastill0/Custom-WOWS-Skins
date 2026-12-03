@@ -647,6 +647,17 @@ public sealed class MeshItem(MeshInfo info, MeshPart part, Action<MeshItem> chan
     public string Flags { get; } = string.Join(" · ", MeshCleanup.Flags(info));
     public bool HasFlags => Flags.Length > 0;
 
+    /// <summary>The colour of the mesh in the preview with a colour per mesh.</summary>
+    public System.Windows.Media.Brush Color { get; } = MeshBrush(info.Index);
+
+    private static System.Windows.Media.Brush MeshBrush(int index)
+    {
+        var color = MeshColors.ForIndex(index);
+        var brush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(color.R, color.G, color.B));
+        brush.Freeze();
+        return brush;
+    }
+
     /// <summary>Text the filter of the list is compared with.</summary>
     public string SearchText { get; } = $"{info.Name} {info.NodePath} {info.Material} {string.Join(' ', MeshCleanup.Flags(info))}";
 

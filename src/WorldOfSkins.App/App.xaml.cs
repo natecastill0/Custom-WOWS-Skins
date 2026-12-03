@@ -300,6 +300,53 @@ public partial class App : Application
         return new Rgb(pixel[2], pixel[1], pixel[0]);
     }
 
+    /// <summary>
+    /// Number of pixels of a picture in BGRA whose hue lies within <paramref name="reach"/> degrees of
+    /// <paramref name="hue"/>. Dark pixels and pixels with little colour are left out.
+    /// </summary>
+    private static int CountHue(byte[] bgra, double hue, double reach = 35)
+    {
+        int count = 0;
+        for (int i = 0; i + 3 < bgra.Length; i += 4)
+        {
+            int b = bgra[i], g = bgra[i + 1], r = bgra[i + 2];
+            int max = Math.Max(r, Math.Max(g, b)), spread = max - Math.Min(r, Math.Min(g, b));
+            if (max < 90 || spread < 0.3 * max) continue;
+            double sector = max == r ? (g - b) / (double)spread : max == g ? (b - r) / (double)spread + 2 : (r - g) / (double)spread + 4;
+            double apart = Math.Abs((sector * 60 + 360) % 360 - hue);
+            if (Math.Min(apart, 360 - apart) <= reach) count++;
+        }
+        return count;
+    }
+
+    /// <summary>Number of light pixels with little colour in a picture in BGRA: the lines of the wireframe view.</summary>
+    private static int CountLight(byte[] bgra)
+    {
+        int count = 0;
+        for (int i = 0; i + 3 < bgra.Length; i += 4)
+        {
+            int b = bgra[i], g = bgra[i + 1], r = bgra[i + 2];
+            int max = Math.Max(r, Math.Max(g, b)), spread = max - Math.Min(r, Math.Min(g, b));
+            if (max >= 128 && spread <= 0.3 * max) count++;
+        }
+        return count;
+    }
+
+    /// <summary>
+    /// Number of pixels that differ between two pictures in BGRA by more than <paramref name="tolerance"/> in a
+    /// colour channel. Every pixel counts when the pictures differ in size.
+    /// </summary>
+    private static int CountChanged(byte[] a, byte[] b, int tolerance = 12)
+    {
+        if (a.Length != b.Length) return Math.Max(a.Length, b.Length) / 4;
+        int count = 0;
+        for (int i = 0; i + 3 < a.Length; i += 4)
+        {
+            if (Math.Abs(a[i] - b[i]) > tolerance || Math.Abs(a[i + 1] - b[i + 1]) > tolerance || Math.Abs(a[i + 2] - b[i + 2]) > tolerance) count++;
+        }
+        return count;
+    }
+
     private static bool Near(Rgb a, Rgb b, int tolerance) =>
         Math.Abs(a.R - b.R) <= tolerance && Math.Abs(a.G - b.G) <= tolerance && Math.Abs(a.B - b.B) <= tolerance;
 
@@ -707,6 +754,88 @@ public partial class App : Application
                 return;
             }
 
+            // The two views of the mesh list that change the preview only: a colour per mesh, and the triangles as
+            // lines. Each is read back from the picture the viewport drew, alone, together, and with a selected
+            // mesh. Turned off, the textured picture returns, and the skin is the one from before.
+            var colorCheck = FindByName<CheckBox>(window, "ColorPerMeshCheck");
+            var wireCheck = FindByName<CheckBox>(window, "WireframeCheck");
+            colorCheck?.BringIntoView();
+            await Task.Delay(1500);
+            string recipeBefore = studio.Recipe.ToJson();
+            var textureBefore = studio.Texture;
+            async Task<byte[]> ViewportPicture()
+            {
+                await Task.Delay(1500);
+                return viewport?.Snapshot() is { } picture ? picture.Pixels : [];
+            }
+            var textured = await ViewportPicture();
+            int frame = Math.Max(1, textured.Length / 4);
+            double Share(int pixels) => pixels * 100.0 / frame;
+            double hullHue = MeshColors.HueOf(0), houseHue = MeshColors.HueOf(1), armourHue = MeshColors.HueOf(2);
+            const double tintHue = 216;
+
+            studio.ColorPerMesh = true;
+            var colored = await ViewportPicture();
+            Capture(window, Path.Combine(folder, "Studio-mesh-colours.png"));
+            bool colorSwitch = colorCheck is { IsVisible: true, IsChecked: true } && wireCheck is { IsVisible: true, IsChecked: false }
+                && viewport is { MeshColors: true, Wireframe: false };
+            double colorChanged = Share(CountChanged(textured, colored));
+            double hullShare = Share(CountHue(colored, hullHue)), houseShare = Share(CountHue(colored, houseHue));
+            double houseBefore = Share(CountHue(textured, houseHue)), armourShare = Share(CountHue(colored, armourHue));
+            bool colorsDrawn = colorChanged >= 1 && hullShare >= 0.5 && houseShare >= 0.2 && houseBefore < houseShare / 4
+                && armourShare < hullShare / 10;
+            studio.SelectMeshOfPart(1);
+            var coloredSelected = await ViewportPicture();
+            Capture(window, Path.Combine(folder, "Studio-mesh-colours-selected.png"));
+            double colorTint = Share(CountHue(coloredSelected, tintHue)) - Share(CountHue(colored, tintHue));
+            studio.SelectedMesh = null;
+
+            studio.Wireframe = true;
+            var coloredLines = await ViewportPicture();
+            Capture(window, Path.Combine(folder, "Studio-mesh-wireframe-colours.png"));
+            double hullLines = Share(CountHue(coloredLines, hullHue)), houseLines = Share(CountHue(coloredLines, houseHue));
+            bool bothDrawn = hullLines >= 0.02 && hullLines < hullShare / 3 && houseLines >= 0.01 && houseLines < houseShare / 2;
+
+            studio.ColorPerMesh = false;
+            var lines = await ViewportPicture();
+            bool wireSwitch = colorCheck is { IsChecked: false } && wireCheck is { IsChecked: true } && viewport is { MeshColors: false, Wireframe: true };
+            double wireChanged = Share(CountChanged(textured, lines)), lineShare = Share(CountLight(lines));
+            bool linesDrawn = wireChanged >= 0.5 && lineShare >= 0.02 && lineShare < (hullShare + houseShare) / 2
+                && Share(CountHue(lines, hullHue)) < hullLines / 4;
+            studio.SelectMeshOfPart(1);
+            var linesSelected = await ViewportPicture();
+            Capture(window, Path.Combine(folder, "Studio-mesh-wireframe.png"));
+            double lineTint = Share(CountHue(linesSelected, tintHue)) - Share(CountHue(lines, tintHue));
+            studio.SelectedMesh = null;
+
+            studio.Wireframe = false;
+            var restored = await ViewportPicture();
+            double restoredChanged = Share(CountChanged(textured, restored));
+            bool skinKept = studio.Recipe.ToJson() == recipeBefore && ReferenceEquals(studio.Texture, textureBefore)
+                && studio.Model.VisibleTriangleCount == 24;
+            // The views belong to the Files step: the other steps show the skin whatever the switches say.
+            studio.ColorPerMesh = studio.Wireframe = true;
+            studio.Step = StudioStep.Look;
+            await Task.Delay(600);
+            bool filesOnly = viewport is { MeshColors: false, Wireframe: false } && !studio.PreviewMeshColors && !studio.PreviewWireframe;
+            studio.ColorPerMesh = studio.Wireframe = false;
+            studio.Step = StudioStep.Files;
+            await Task.Delay(600);
+            if (textured.Length == 0 || !colorSwitch || !colorsDrawn || colorTint < 0.1 || !bothDrawn || !wireSwitch || !linesDrawn
+                || lineTint < 0.03 || restoredChanged > 0.2 || !skinKept || !filesOnly)
+            {
+                Fail($"The views of the mesh list failed. Picture of the viewport: {textured.Length / 4} pixels. "
+                    + $"Colour per mesh: switch and viewport set {colorSwitch}; {colorChanged:0.00}% of the picture changed, "
+                    + $"{hullShare:0.00}% in the colour of the hull, {houseShare:0.00}% in the colour of the deckhouse ({houseBefore:0.00}% before), "
+                    + $"{armourShare:0.00}% in the colour of the hidden armour box; the selected mesh added {colorTint:0.00}% in the tint. "
+                    + $"Both views: {hullLines:0.00}% and {houseLines:0.00}% in the two colours, as lines {bothDrawn}. "
+                    + $"Wireframe: switch and viewport set {wireSwitch}; {wireChanged:0.00}% changed, {lineShare:0.00}% light lines, drawn {linesDrawn}; "
+                    + $"the selected mesh added {lineTint:0.00}% in the tint. Turned off: {restoredChanged:0.00}% differs from the textured picture, "
+                    + $"skin unchanged {skinKept}. Off outside the Files step: {filesOnly}.");
+                return;
+            }
+            string meshViews = $"mesh colours {hullShare:0.0}% and {houseShare:0.0}% of the preview, wireframe {lineShare:0.00}%, {restoredChanged:0.00}% differs after";
+
             // A model saved by another tool can lose its image names. Its textures then take the textures of the
             // skin by their pictures, and each image keeps its own entry although the materials share a name.
             // As in a ship export, the images of this model are the game textures themselves.
@@ -921,6 +1050,7 @@ public partial class App : Application
             }
             WriteSmokeResult(folder, "OK\n" + Controls.ShipViewport.Status + $"\nregions {regionCount}, painted {painted}"
                 + $"\nmodels {studio.ModelFiles.Count}, hull parts {hullParts}, deckhouse parts {houseParts}"
+                + $"\n{meshViews}"
                 + $"\nbuilt {builtFiles} files\n" + buildLog);
             Shutdown(0);
         }

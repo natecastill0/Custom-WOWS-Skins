@@ -18,7 +18,7 @@ cbuffer Object : register(b1)
 {
     float4x4 World;
     float4 BaseColor;   // rgb linear colour, a 1 to use the albedo map
-    float4 Finish;      // x roughness, y metallic, z 1 to tint the part as selected
+    float4 Finish;      // x roughness, y metallic, z 1 to tint the part as selected, w 1 for the base colour without light
     float4 Flags;       // x 1 with a normal map, y 1 with a metallic-roughness map, z alpha cutoff, w 1 when blended
 };
 // The screen passes reuse Flags: blur direction in xy; occlusion scale and radius in xy; occlusion and bloom strength in xy.
@@ -438,7 +438,16 @@ float4 ShadeShip(ShipVS i, float3 camera)
     // The mesh selected in the mesh list: a blue tint, stronger toward its outline, and never fully see-through.
     float rim = saturate(1.0 - nov);
     rim *= rim;
-    color = lerp(color, float3(0.10, 0.50, 1.10), Finish.z * (0.42 + 0.40 * rim));
+    float tint = 0.42 + 0.40 * rim;
+    // The lines of the wireframe view keep one colour from every side. A line has no surface for the light, so
+    // its shaded colour is dropped whatever it holds.
+    if (Finish.w > 0.5)
+    {
+        color = BaseColor.rgb;
+        tint = 0.85;
+        alpha = 1.0;
+    }
+    color = lerp(color, float3(0.10, 0.50, 1.10), Finish.z * tint);
     alpha = max(alpha, Finish.z * 0.6);
     return float4(Fog(color, v, dist), alpha);
 }

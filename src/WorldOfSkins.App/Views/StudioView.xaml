@@ -99,6 +99,7 @@
                                     AutoRotate="{Binding AutoRotate}" SkinTarget="{Binding PreviewSkinTarget}"
                                     Water="{Binding ShowWater}" Floor="{Binding ShowFloor}" LightAngle="{Binding LightAngle}"
                                     PartsVersion="{Binding PartsVersion}" SelectedPart="{Binding HighlightedPart}"
+                                    MeshColors="{Binding PreviewMeshColors}" Wireframe="{Binding PreviewWireframe}"
                                     Visibility="{Binding Show3D, Converter={StaticResource BoolToVis}}" />
 
                     <Grid Margin="28" Visibility="{Binding ShowFlat, Converter={StaticResource BoolToVis}}">
@@ -425,6 +426,14 @@
                                         <Button Content="Hide untextured" Command="{Binding HideUntexturedMeshesCommand}" Margin="0,0,6,6"
                                                 ToolTip="Hide meshes whose material has no base colour image" />
                                     </WrapPanel>
+                                    <WrapPanel Margin="0,2,0,2">
+                                        <CheckBox x:Name="ColorPerMeshCheck" Content="Colour per mesh" IsChecked="{Binding ColorPerMesh}" Margin="0,0,16,0"
+                                                  ToolTip="Draw each mesh in a colour of its own in place of its texture. The colour is shown beside the mesh in the list." />
+                                        <CheckBox x:Name="WireframeCheck" Content="Wireframe" IsChecked="{Binding Wireframe}"
+                                                  ToolTip="Draw the triangles of the model as lines, so the meshes behind show through" />
+                                    </WrapPanel>
+                                    <TextBlock Style="{StaticResource WosCaption}" TextWrapping="Wrap" Margin="0,0,0,8"
+                                               Text="Both views show in the 3D preview while the Files step is open. They change the preview only: the skin, the built files, and the model file stay as they are." />
                                     <TextBlock Style="{StaticResource WosCaption}" Text="{Binding MeshSummary}" Margin="0,0,0,6" />
                                     <ListBox x:Name="MeshList" ItemsSource="{Binding MeshItems}" SelectedItem="{Binding SelectedMesh}" Height="340"
                                              BorderThickness="1" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
@@ -448,7 +457,13 @@
                                                     <CheckBox IsChecked="{Binding Shown}" MinWidth="0" Padding="0" Margin="0,0,8,0" VerticalAlignment="Top"
                                                               ToolTip="Show this mesh in the preview" AutomationProperties.Name="{Binding Name}" />
                                                     <StackPanel Grid.Column="1">
-                                                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                                        <DockPanel>
+                                                            <Border DockPanel.Dock="Left" Width="12" Height="12" CornerRadius="2" Margin="0,0,6,0"
+                                                                    VerticalAlignment="Center" Background="{Binding Color}"
+                                                                    BorderThickness="1" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                                                    Visibility="{Binding DataContext.ColorPerMesh, RelativeSource={RelativeSource AncestorType=ListBox}, Converter={StaticResource BoolToVis}}" />
+                                                            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                                        </DockPanel>
                                                         <TextBlock Style="{StaticResource WosCaption}" Text="{Binding Path}" TextWrapping="NoWrap"
                                                                    TextTrimming="CharacterEllipsis" ToolTip="{Binding Path}"
                                                                    Visibility="{Binding HasPath, Converter={StaticResource BoolToVis}}" />

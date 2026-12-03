@@ -15,7 +15,7 @@ public sealed partial class StudioViewModel
     private MeshItem? _selectedMesh;
     private string _meshFilter = "";
     private int _partsVersion;
-    private bool _changingMeshes, _meshesOpen;
+    private bool _changingMeshes, _meshesOpen, _colorPerMesh, _wireframe;
     private ICommand? _showMeshes, _hideMeshes, _invertMeshes, _keepHighestLod, _hideDuplicateMeshes, _hideUntexturedMeshes, _soloMesh,
         _saveCleanedModel;
 
@@ -53,6 +53,41 @@ public sealed partial class StudioViewModel
 
     /// <summary>The selected mesh, highlighted in the 3D preview while the Files step is open.</summary>
     public MeshPart? HighlightedPart => Step == StudioStep.Files ? _selectedMesh?.Part : null;
+
+    /// <summary>
+    /// True to draw each mesh in a colour of its own, in place of its textures, in the 3D preview of the Files
+    /// step. Kept for the session only: it is not part of the skin, the settings, or any file.
+    /// </summary>
+    public bool ColorPerMesh
+    {
+        get => _colorPerMesh;
+        set
+        {
+            if (Set(ref _colorPerMesh, value)) Raise(nameof(PreviewMeshColors));
+        }
+    }
+
+    /// <summary>
+    /// True to draw the triangles of the model as lines in the 3D preview of the Files step. Kept for the session
+    /// only, as <see cref="ColorPerMesh"/>.
+    /// </summary>
+    public bool Wireframe
+    {
+        get => _wireframe;
+        set
+        {
+            if (Set(ref _wireframe, value)) Raise(nameof(PreviewWireframe));
+        }
+    }
+
+    /// <summary>
+    /// True while the preview draws a colour per mesh: with the switch on, the Files step open, and a model that
+    /// has a mesh list. The other steps always show the skin.
+    /// </summary>
+    public bool PreviewMeshColors => _colorPerMesh && Step == StudioStep.Files && HasMeshes;
+
+    /// <summary>True while the preview draws the model as lines, under the conditions of <see cref="PreviewMeshColors"/>.</summary>
+    public bool PreviewWireframe => _wireframe && Step == StudioStep.Files && HasMeshes;
 
     /// <summary>Changes each time a mesh is shown or hidden, for the preview to draw again.</summary>
     public int PartsVersion { get => _partsVersion; private set => Set(ref _partsVersion, value); }
@@ -98,6 +133,8 @@ public sealed partial class StudioViewModel
         Raise(nameof(SelectedMesh));
         Raise(nameof(HighlightedPart));
         Raise(nameof(HasMeshes));
+        Raise(nameof(PreviewMeshColors));
+        Raise(nameof(PreviewWireframe));
         ApplyMeshFilter();
     }
 

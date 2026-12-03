@@ -163,6 +163,8 @@ public sealed partial class StudioViewModel : ObservableObject
             Raise(nameof(HasNextStep));
             Raise(nameof(PickOnModel));
             Raise(nameof(HighlightedPart));
+            Raise(nameof(PreviewMeshColors));
+            Raise(nameof(PreviewWireframe));
             OnStepChangedForAreas();
             CommandManager.InvalidateRequerySuggested();
         }
