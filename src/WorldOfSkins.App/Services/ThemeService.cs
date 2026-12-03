@@ -4,13 +4,15 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Shell;
 
 namespace WorldOfSkins.App;
 
 /// <summary>
 /// The looks of the app. World of Skins is the app's own dark theme: the WPF Fluent theme in dark mode, with the
 /// dictionaries in <c>Themes/WosPalette.xaml</c> and <c>Themes/WosControls.xaml</c> merged after it. The Windows
-/// looks are the Fluent theme alone.
+/// looks are the Fluent theme alone. In the World of Skins look a window that asks for it has no title bar of
+/// the system: its content reaches to the top edge and holds a title bar of its own.
 /// </summary>
 public static class ThemeService
 {
@@ -27,8 +29,18 @@ public static class ThemeService
 
     private const string WindowTextKey = "TextFillColorPrimaryBrush";
 
+    /// <summary>Key of the brush for the thin line Windows 11 draws around a window.</summary>
+    private const string WindowEdgeKey = "CardStrokeColorDefaultBrush";
+
+    /// <summary>Height of the title bar a window draws itself, in device-independent pixels.</summary>
+    public const double TitleBarHeight = 40;
+
+    /// <summary>Width of the edge of a window without a system title bar that sizes it.</summary>
+    private const double ResizeEdge = 6;
+
     // Window attributes of the Desktop Window Manager. The two colours need Windows 11.
     private const int DwmUseImmersiveDarkMode = 20;
+    private const int DwmBorderColor = 34;
     private const int DwmCaptionColor = 35;
     private const int DwmTextColor = 36;
     private const uint DwmDefaultColor = 0xFFFFFFFF;
@@ -37,6 +49,32 @@ public static class ThemeService
 
     /// <summary>Windows whose background and text colour were set by this class.</summary>
     private static readonly ConditionalWeakTable<Window, object> Painted = new();
+
+    /// <summary>Windows that draw their own title bar in the World of Skins look.</summary>
+    private static readonly ConditionalWeakTable<Window, object> Framed = new();
+
+    /// <summary>
+    /// True on a window that has no title bar of the system at the moment and shows its own. Set by this class;
+    /// the title bar in the content of the window binds its visibility to it.
+    /// </summary>
+    public static readonly DependencyProperty AppFrameProperty = DependencyProperty.RegisterAttached(
+        "AppFrame", typeof(bool), typeof(ThemeService), new PropertyMetadata(false));
+
+    public static bool GetAppFrame(DependencyObject element) => (bool)element.GetValue(AppFrameProperty);
+
+    public static void SetAppFrame(DependencyObject element, bool value) => element.SetValue(AppFrameProperty, value);
+
+    /// <summary>
+    /// Space a window without a system title bar keeps free at its edges. It is zero except while the window is
+    /// maximized: Windows then makes the window larger than the screen by the width of its sizing frame, and the
+    /// content would be cut off by that much. Set by this class; the content of the window binds its margin to it.
+    /// </summary>
+    public static readonly DependencyProperty FrameInsetProperty = DependencyProperty.RegisterAttached(
+        "FrameInset", typeof(Thickness), typeof(ThemeService), new PropertyMetadata(default(Thickness)));
+
+    public static Thickness GetFrameInset(DependencyObject element) => (Thickness)element.GetValue(FrameInsetProperty);
+
+    public static void SetFrameInset(DependencyObject element, Thickness value) => element.SetValue(FrameInsetProperty, value);
 
     private static ResourceDictionary[]? _custom;
 
@@ -94,8 +132,17 @@ public static class ThemeService
     }
 
     /// <summary>Gives a window the current look, now and once more when its native window exists.</summary>
-    public static void Attach(Window window)
+    /// <param name="ownTitleBar">
+    /// True for a window that holds a title bar in its content, shown while <see cref="AppFrameProperty"/> is set.
+    /// In the World of Skins look the window then loses the title bar of the system.
+    /// </param>
+    public static void Attach(Window window, bool ownTitleBar = false)
     {
+        if (ownTitleBar)
+        {
+            Framed.AddOrUpdate(window, WindowBackgroundKey);
+            window.StateChanged += (_, _) => UpdateInset(window);
+        }
         ApplyTo(window);
         window.SourceInitialized += (_, _) => ApplyTo(window);
     }
@@ -121,13 +168,16 @@ public static class ThemeService
     }
 
     /// <summary>
-    /// Sets the background, the text colour, and the title bar of a window for the current look. The window frame
-    /// stays the one of the system. In the World of Skins look the background is a solid brush of the palette,
-    /// which also covers the backdrop the Fluent theme draws on Windows 11.
+    /// Sets the background, the text colour, and the frame of a window for the current look. In the World of Skins
+    /// look the background is a solid brush of the palette, which also covers the backdrop the Fluent theme draws
+    /// on Windows 11, and a window with a title bar of its own drops the one of the system. In the Windows looks
+    /// the frame is the one of the system.
     /// </summary>
     private static void ApplyTo(Window window)
     {
         bool custom = Current == Custom;
+        bool frame = custom && Framed.TryGetValue(window, out _);
+        bool hadFrame = GetAppFrame(window);
         if (custom)
         {
             window.SetResourceReference(Control.BackgroundProperty, WindowBackgroundKey);
@@ -140,17 +190,25 @@ public static class ThemeService
             window.ClearValue(Control.ForegroundProperty);
         }
 
+        if (frame != hadFrame)
+        {
+            WindowChrome.SetWindowChrome(window, frame ? OwnFrame() : null);
+            SetAppFrame(window, frame);
+        }
+
         IntPtr handle = new WindowInteropHelper(window).Handle;
         if (handle == IntPtr.Zero) return;
-        uint caption = DwmDefaultColor, text = DwmDefaultColor;
+        uint caption = DwmDefaultColor, text = DwmDefaultColor, edge = DwmDefaultColor;
         if (custom && window.TryFindResource(WindowBackgroundKey) is SolidColorBrush background
             && window.TryFindResource(WindowTextKey) is SolidColorBrush foreground)
         {
             caption = ColorRef(background.Color);
             text = ColorRef(foreground.Color);
+            if (window.TryFindResource(WindowEdgeKey) is SolidColorBrush stroke) edge = ColorRef(stroke.Color);
         }
         try
         {
+            if (hadFrame && !frame) RestoreSystemFrame(window, handle);
             // Results are not checked: the colour attributes are not known before Windows 11, and the title bar
             // then keeps the system colours.
             if (custom)
@@ -158,17 +216,129 @@ public static class ThemeService
                 uint dark = 1;
                 _ = DwmSetWindowAttribute(handle, DwmUseImmersiveDarkMode, ref dark, sizeof(uint));
             }
+            _ = DwmSetWindowAttribute(handle, DwmBorderColor, ref edge, sizeof(uint));
             _ = DwmSetWindowAttribute(handle, DwmCaptionColor, ref caption, sizeof(uint));
             _ = DwmSetWindowAttribute(handle, DwmTextColor, ref text, sizeof(uint));
         }
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
         {
         }
+        UpdateInset(window);
+    }
+
+    /// <summary>
+    /// The outer edges of a window on the screen in device pixels: left, top, right, bottom. Null before the
+    /// native window exists.
+    /// </summary>
+    internal static (int Left, int Top, int Right, int Bottom)? OuterBounds(Window window)
+    {
+        IntPtr handle = new WindowInteropHelper(window).Handle;
+        return handle != IntPtr.Zero && GetWindowRect(handle, out var outer) ? (outer.Left, outer.Top, outer.Right, outer.Bottom) : null;
+    }
+
+    /// <summary>
+    /// Sets <see cref="FrameInsetProperty"/> of a window to the part of it that lies outside the work area of its
+    /// screen while it is maximized without a system title bar, and to zero otherwise. The strip that moves the
+    /// window grows by the inset at the top, so the whole title bar still moves it.
+    /// </summary>
+    private static void UpdateInset(Window window)
+    {
+        var inset = default(Thickness);
+        bool frame = GetAppFrame(window);
+        IntPtr handle = new WindowInteropHelper(window).Handle;
+        if (frame && window.WindowState == WindowState.Maximized && handle != IntPtr.Zero
+            && GetWindowRect(handle, out var outer) && MonitorFromWindow(handle, 2) is var monitor && monitor != IntPtr.Zero)
+        {
+            var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+            if (GetMonitorInfo(monitor, ref info))
+            {
+                var dpi = VisualTreeHelper.GetDpi(window);
+                // The frame of a window is a few pixels wide. A larger value means the window is not placed as a
+                // maximized window yet, and nothing is kept free.
+                double Side(int pixels, double scale) => pixels is > 0 and <= 64 ? pixels / scale : 0;
+                inset = new Thickness(Side(info.Work.Left - outer.Left, dpi.DpiScaleX), Side(info.Work.Top - outer.Top, dpi.DpiScaleY),
+                    Side(outer.Right - info.Work.Right, dpi.DpiScaleX), Side(outer.Bottom - info.Work.Bottom, dpi.DpiScaleY));
+            }
+        }
+        if (GetFrameInset(window) != inset) SetFrameInset(window, inset);
+        if (frame && WindowChrome.GetWindowChrome(window) is { IsFrozen: false } chrome)
+        {
+            double caption = TitleBarHeight - ResizeEdge + inset.Top;
+            if (Math.Abs(chrome.CaptionHeight - caption) > 0.01) chrome.CaptionHeight = caption;
+        }
+    }
+
+    /// <summary>
+    /// The frame of a window that draws its own title bar: the content covers the whole window, the top strip of
+    /// <see cref="TitleBarHeight"/> moves the window and opens the system menu, and the edges size it. The system
+    /// keeps the shadow and, on Windows 11, the rounded corners.
+    /// </summary>
+    private static WindowChrome OwnFrame() => new()
+    {
+        CaptionHeight = TitleBarHeight - ResizeEdge,
+        ResizeBorderThickness = new Thickness(ResizeEdge),
+        GlassFrameThickness = new Thickness(-1),
+        CornerRadius = new CornerRadius(0),
+        UseAeroCaptionButtons = false,
+    };
+
+    /// <summary>
+    /// Brings back the title bar of the system after the frame of <see cref="OwnFrame"/> was taken off a window.
+    /// The non-client area is worked out again. Where the Fluent theme shows a backdrop of the system through a
+    /// see-through window, the backdrop is spread over the whole window again: taking the frame off limits it to
+    /// the title bar and puts a plain colour behind the content.
+    /// </summary>
+    private static void RestoreSystemFrame(Window window, IntPtr handle)
+    {
+        const uint noSize = 0x0001, noMove = 0x0002, noZOrder = 0x0004, noActivate = 0x0010, frameChanged = 0x0020, noOwnerZOrder = 0x0200;
+        _ = SetWindowPos(handle, IntPtr.Zero, 0, 0, 0, 0, noSize | noMove | noZOrder | noActivate | noOwnerZOrder | frameChanged);
+        if (window.Background is not SolidColorBrush { Color.A: 0 }) return;
+        if (HwndSource.FromHwnd(handle)?.CompositionTarget is { } target) target.BackgroundColor = Colors.Transparent;
+        var whole = new Margins { Left = -1, Right = -1, Top = -1, Bottom = -1 };
+        _ = DwmExtendFrameIntoClientArea(handle, ref whole);
     }
 
     /// <summary>A colour in the byte order of the Windows API: blue, green, red from the high byte down.</summary>
     private static uint ColorRef(Color color) => (uint)(color.R | color.G << 8 | color.B << 16);
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Margins
+    {
+        public int Left, Right, Top, Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect
+    {
+        public int Left, Top, Right, Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo
+    {
+        public int Size;
+        public NativeRect Monitor, Work;
+        public uint Flags;
+    }
+
     [DllImport("dwmapi.dll", PreserveSig = true)]
     private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref uint value, int size);
+
+    [DllImport("dwmapi.dll", PreserveSig = true)]
+    private static extern int DwmExtendFrameIntoClientArea(IntPtr window, ref Margins margins);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(IntPtr window, out NativeRect rect);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
+
+    [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
 }
