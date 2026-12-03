@@ -5,7 +5,7 @@
     <UserControl.Resources>
         <!-- Card for one entry of a list. -->
         <Style x:Key="StudioEntry" TargetType="Border">
-            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="CornerRadius" Value="{DynamicResource WosControlRadius}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Padding" Value="10,8,10,10" />
             <Setter Property="Margin" Value="0,0,0,8" />
@@ -109,7 +109,9 @@
                                     <c:TextureOverlay Stamps="{Binding StampItems}" ShowGrid="{Binding ShowGrid}"
                                                       SourceWidth="{Binding SourceWidth}" SourceHeight="{Binding SourceHeight}"
                                                       Version="{Binding OverlayVersion}"
-                                                      Visibility="{Binding Step, Converter={StaticResource IsEqual}, ConverterParameter=Placement}" />
+                                                      Areas="{Binding AreaOutlines}" ShowAreas="{Binding ShowAreaOutlines}"
+                                                      ShowStamps="{Binding ShowStampOutlines}"
+                                                      Visibility="{Binding ShowTextureOverlay, Converter={StaticResource BoolToVis}}" />
                                 </Grid>
                             </Border>
                         </Viewbox>
@@ -143,6 +145,7 @@
                                       ToolTip="Draw the shadow of the ship and a grid of 10 and 50 metre cells below it. Without the sea only." />
                             <TextBlock Text="Light direction" Foreground="#CCFFFFFF" FontSize="12" Margin="2,6,0,0" />
                             <Slider Minimum="-180" Maximum="180" Value="{Binding LightAngle}" Margin="0,0,0,0" SmallChange="5" LargeChange="30"
+                                    Style="{StaticResource WosOverlaySlider}"
                                     AutomationProperties.Name="Light direction" ToolTip="Turn the light around the ship" />
                         </StackPanel>
                     </Border>
@@ -188,10 +191,20 @@
                     </Button>
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                    <Button Content="Back" Command="{Binding PreviousStepCommand}" MinWidth="72" />
-                    <Button Content="{Binding NextStepLabel}" Command="{Binding NextStepCommand}" Margin="8,0,0,0" MinWidth="132"
+                    <Button Command="{Binding PreviousStepCommand}" MinWidth="72">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Style="{StaticResource WosIcon}" Text="&#xE72B;" FontSize="12" Margin="0,0,8,0" />
+                            <TextBlock Text="Back" />
+                        </StackPanel>
+                    </Button>
+                    <Button Command="{Binding NextStepCommand}" Margin="8,0,0,0" MinWidth="132"
                             Style="{DynamicResource AccentButtonStyle}"
-                            Visibility="{Binding HasNextStep, Converter={StaticResource BoolToVis}}" />
+                            Visibility="{Binding HasNextStep, Converter={StaticResource BoolToVis}}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="{Binding NextStepLabel}" />
+                            <TextBlock Style="{StaticResource WosIcon}" Text="&#xE72A;" FontSize="12" Margin="8,0,0,0" />
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
             </Grid>
         </Grid>
@@ -205,15 +218,19 @@
                 </Grid.RowDefinitions>
 
                 <!-- Steps -->
-                <Border Style="{StaticResource WosSegmentHost}" Margin="16,16,16,0">
+                <Border Style="{DynamicResource WosStepHost}" Margin="16,16,16,0">
                     <UniformGrid Rows="1">
-                        <RadioButton Style="{StaticResource WosSegment}" Content="1  Files" GroupName="WosStep" Padding="4,5"
+                        <RadioButton Style="{DynamicResource WosStepTab}" Content="Files" GroupName="WosStep"
+                                     c:StepTab.Number="1" c:StepTab.Glyph="&#xE8B7;" AutomationProperties.Name="Step 1, Files"
                                      IsChecked="{Binding Step, Converter={StaticResource IsEqual}, ConverterParameter=Files}" />
-                        <RadioButton Style="{StaticResource WosSegment}" Content="2  Look" GroupName="WosStep" Padding="4,5"
+                        <RadioButton Style="{DynamicResource WosStepTab}" Content="Look" GroupName="WosStep"
+                                     c:StepTab.Number="2" c:StepTab.Glyph="&#xE771;" AutomationProperties.Name="Step 2, Look"
                                      IsChecked="{Binding Step, Converter={StaticResource IsEqual}, ConverterParameter=Look}" />
-                        <RadioButton Style="{StaticResource WosSegment}" Content="3  Placement" GroupName="WosStep" Padding="4,5"
+                        <RadioButton Style="{DynamicResource WosStepTab}" Content="Placement" GroupName="WosStep"
+                                     c:StepTab.Number="3" c:StepTab.Glyph="&#xE7C2;" AutomationProperties.Name="Step 3, Placement"
                                      IsChecked="{Binding Step, Converter={StaticResource IsEqual}, ConverterParameter=Placement}" />
-                        <RadioButton Style="{StaticResource WosSegment}" Content="4  Build" GroupName="WosStep" Padding="4,5"
+                        <RadioButton Style="{DynamicResource WosStepTab}" Content="Build" GroupName="WosStep"
+                                     c:StepTab.Number="4" c:StepTab.Glyph="&#xE90F;" AutomationProperties.Name="Step 4, Build"
                                      IsChecked="{Binding Step, Converter={StaticResource IsEqual}, ConverterParameter=Build}" />
                     </UniformGrid>
                 </Border>
@@ -232,8 +249,18 @@
                                     <TextBlock Style="{StaticResource WosCaption}" Margin="0,4,0,10"
                                                Text="Game textures (_a.dd0 or _a.dds), a ship model (.glb), pattern images, stamp images, a ZIP of them, or a folder. Files are sorted by their names: hull_pattern.png goes to the hull pattern, character.png becomes a stamp." />
                                     <StackPanel Orientation="Horizontal">
-                                        <Button Content="Add files" Command="{Binding AddFilesCommand}" Style="{DynamicResource AccentButtonStyle}" />
-                                        <Button Content="Add folder" Command="{Binding AddFolderCommand}" Margin="8,0,0,0" />
+                                        <Button Command="{Binding AddFilesCommand}" Style="{DynamicResource AccentButtonStyle}">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Style="{StaticResource WosIcon}" Text="&#xE8E5;" Margin="0,0,8,0" />
+                                                <TextBlock Text="Add files" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Command="{Binding AddFolderCommand}" Margin="8,0,0,0">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Style="{StaticResource WosIcon}" Text="&#xE8F4;" Margin="0,0,8,0" />
+                                                <TextBlock Text="Add folder" />
+                                            </StackPanel>
+                                        </Button>
                                     </StackPanel>
                                 </StackPanel>
                             </Grid>
@@ -505,6 +532,103 @@
                                                             </ItemsControl.ItemTemplate>
                                                         </ItemsControl>
                                                     </StackPanel>
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+
+                                <!-- Areas added by hand: the whole texture or a rectangle drawn in the Texture view -->
+                                <TextBlock Style="{StaticResource StudioHeading}" Text="Image on a part of the texture" Margin="0,6,0,4" />
+                                <TextBlock Style="{StaticResource WosCaption}" Margin="0,0,0,8"
+                                           Text="Add an area over the whole texture, or draw a rectangle in the Texture view, and give it an image, a pattern image, or a single color. The areas are painted in their order, over the areas above and under the stamps." />
+                                <WrapPanel>
+                                    <Button Content="Add whole texture" Command="{Binding AddWholeAreaCommand}" Margin="0,0,6,6"
+                                            ToolTip="Add an area that covers the whole texture" />
+                                    <ToggleButton x:Name="DrawAreaButton" Content="Draw a rectangle" IsChecked="{Binding IsDrawingArea}" Margin="0,0,6,6"
+                                                  ToolTip="Switch to the Texture view and drag to draw the rectangle. Escape cancels." />
+                                </WrapPanel>
+                                <TextBlock Style="{StaticResource WosCaption}" Margin="0,0,0,8"
+                                           Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
+                                           Text="Drag in the Texture view to draw the rectangle. Escape cancels."
+                                           Visibility="{Binding IsDrawingArea, Converter={StaticResource BoolToVis}}" />
+                                <CheckBox IsChecked="{Binding ShowGrid}" Margin="0,0,0,8"
+                                          Visibility="{Binding HasCustomAreas, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock Text="Show the pixel grid in the Texture view" TextWrapping="Wrap" />
+                                </CheckBox>
+                                <ItemsControl x:Name="CustomAreaList" ItemsSource="{Binding CustomAreaRows}" Focusable="False">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Style="{StaticResource StudioPickEntry}">
+                                                <Border.InputBindings>
+                                                    <MouseBinding MouseAction="LeftClick" Command="{Binding SelectCommand}" />
+                                                </Border.InputBindings>
+                                                <StackPanel>
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel VerticalAlignment="Center">
+                                                            <TextBlock Style="{StaticResource WosBodyStrong}" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock Style="{StaticResource WosCaption}" Text="{Binding Detail}" />
+                                                        </StackPanel>
+                                                        <Button Grid.Column="1" Content="Remove" Command="{Binding RemoveCommand}" VerticalAlignment="Top" Margin="8,0,0,0" />
+                                                    </Grid>
+                                                    <Grid Margin="0,8,0,0">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition />
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <ComboBox ItemsSource="{Binding Options}" SelectedItem="{Binding Fill}" DisplayMemberPath="Name"
+                                                                  HorizontalAlignment="Stretch" AutomationProperties.Name="{Binding Title}" />
+                                                        <c:ColorSwatch Grid.Column="1" Width="48" Height="32" Margin="8,0,0,0" Color="{Binding Tint}" ToolTip="Color of the area"
+                                                                       Visibility="{Binding IsColor, Converter={StaticResource BoolToVis}}" />
+                                                        <Button Grid.Column="2" Content="Choose image" Command="{Binding ChooseImageCommand}" Margin="8,0,0,0"
+                                                                ToolTip="Pick an image file (PNG, JPEG, BMP, TIFF, or DDS) for this area. It joins the pattern images." />
+                                                    </Grid>
+                                                    <CheckBox IsChecked="{Binding Fit}" Margin="0,8,0,0"
+                                                              ToolTip="Off: the image repeats at the size set under Pattern images."
+                                                              Visibility="{Binding IsImage, Converter={StaticResource BoolToVis}}">
+                                                        <TextBlock Text="Fit the image to the area" TextWrapping="Wrap" />
+                                                    </CheckBox>
+                                                    <CheckBox IsChecked="{Binding KeepDetail}" Margin="0,4,0,0"
+                                                              ToolTip="Off: the fill replaces the texture in the area."
+                                                              Visibility="{Binding IsPainted, Converter={StaticResource BoolToVis}}">
+                                                        <TextBlock Text="Keep panel lines and shading of the texture" TextWrapping="Wrap" />
+                                                    </CheckBox>
+                                                    <UniformGrid Rows="1" Columns="4" Margin="-3,10,-3,0">
+                                                        <StackPanel Margin="3,0">
+                                                            <TextBlock Text="Left" Margin="0,0,0,4" />
+                                                            <TextBox Text="{Binding PixelLeft, UpdateSourceTrigger=LostFocus}" MaxLength="5"
+                                                                     AutomationProperties.Name="Left edge in pixels" />
+                                                        </StackPanel>
+                                                        <StackPanel Margin="3,0">
+                                                            <TextBlock Text="Top" Margin="0,0,0,4" />
+                                                            <TextBox Text="{Binding PixelTop, UpdateSourceTrigger=LostFocus}" MaxLength="5"
+                                                                     AutomationProperties.Name="Top edge in pixels" />
+                                                        </StackPanel>
+                                                        <StackPanel Margin="3,0">
+                                                            <TextBlock Text="Width" Margin="0,0,0,4" />
+                                                            <TextBox Text="{Binding PixelWidth, UpdateSourceTrigger=LostFocus}" MaxLength="5"
+                                                                     AutomationProperties.Name="Width in pixels" />
+                                                        </StackPanel>
+                                                        <StackPanel Margin="3,0">
+                                                            <TextBlock Text="Height" Margin="0,0,0,4" />
+                                                            <TextBox Text="{Binding PixelHeight, UpdateSourceTrigger=LostFocus}" MaxLength="5"
+                                                                     AutomationProperties.Name="Height in pixels" />
+                                                        </StackPanel>
+                                                    </UniformGrid>
+                                                    <Grid Margin="0,8,0,0">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Style="{StaticResource WosCaption}" VerticalAlignment="Center" Text="{Binding PlaceHint}" />
+                                                        <Button Grid.Column="1" Content="Draw again" Command="{Binding RedrawCommand}" Margin="8,0,0,0"
+                                                                ToolTip="Draw the rectangle of this area again in the Texture view" />
+                                                    </Grid>
                                                 </StackPanel>
                                             </Border>
                                         </DataTemplate>
@@ -867,16 +991,33 @@
 
                             <TextBlock Style="{StaticResource StudioHeading}" Text="Build" />
                             <TextBlock Style="{StaticResource WosCaption}" Text="{Binding Main.Game.StatusLine}" Margin="0,0,0,8" />
-                            <Button Command="{Binding InstallCommand}" Style="{DynamicResource AccentButtonStyle}" HorizontalAlignment="Stretch">
+                            <Button Command="{Binding InstallCommand}" Style="{DynamicResource AccentButtonStyle}" HorizontalAlignment="Stretch"
+                                    MinHeight="44" FontSize="15">
                                 <StackPanel Orientation="Horizontal">
-                                    <TextBlock Style="{StaticResource WosIcon}" Text="&#xE896;" Margin="0,0,8,0" />
+                                    <TextBlock Style="{StaticResource WosIcon}" Text="&#xE896;" FontSize="18" Margin="0,0,10,0" />
                                     <TextBlock Text="Install to game" />
                                 </StackPanel>
                             </Button>
                             <UniformGrid Rows="1" Columns="2" Margin="-3,8,-3,0">
-                                <Button Content="Save as ZIP" Command="{Binding SaveZipCommand}" HorizontalAlignment="Stretch" Margin="3,0" />
-                                <Button Content="Save to folder" Command="{Binding SaveFolderCommand}" HorizontalAlignment="Stretch" Margin="3,0" />
+                                <Button Command="{Binding SaveZipCommand}" HorizontalAlignment="Stretch" Margin="3,0">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Style="{StaticResource WosIcon}" Text="&#xE7B8;" Margin="0,0,8,0" />
+                                        <TextBlock Text="Save as ZIP" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Command="{Binding SaveFolderCommand}" HorizontalAlignment="Stretch" Margin="3,0">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Style="{StaticResource WosIcon}" Text="&#xE838;" Margin="0,0,8,0" />
+                                        <TextBlock Text="Save to folder" />
+                                    </StackPanel>
+                                </Button>
                             </UniformGrid>
+                            <StackPanel Margin="0,12,0,0" Visibility="{Binding IsBuilding, Converter={StaticResource BoolToVis}}">
+                                <ProgressBar Minimum="0" Maximum="1" Value="{Binding BuildProgress, Mode=OneWay}" Height="6"
+                                             AutomationProperties.Name="Build progress" />
+                                <TextBlock Style="{StaticResource WosCaption}" Text="{Binding BuildStatus}" Margin="0,6,0,0"
+                                           TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite" />
+                            </StackPanel>
                             <TextBlock Style="{StaticResource WosCaption}" Margin="0,8,0,0"
                                        Text="Install writes the files into the res_mods folder of the game build that was found, and keeps a copy of any file it replaces. The ZIP and the folder hold a res_mods folder: copy it into the game's build folder (bin\&lt;build number&gt;\) and merge when asked. Repeat after every game update." />
 

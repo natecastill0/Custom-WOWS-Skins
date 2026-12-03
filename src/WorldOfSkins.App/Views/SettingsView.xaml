@@ -16,10 +16,11 @@
                     <TextBlock Style="{StaticResource WosIcon}" Text="&#xE790;" FontSize="20" Margin="0,0,16,0" />
                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
                         <TextBlock Text="App theme" />
-                        <TextBlock Style="{StaticResource WosCaption}" Text="System follows the Windows mode and accent color." />
+                        <TextBlock Style="{StaticResource WosCaption}"
+                                   Text="World of Skins is the dark look of the app. The Windows choices use the Windows look and accent color." />
                     </StackPanel>
-                    <ComboBox Grid.Column="2" ItemsSource="{Binding Themes}" SelectedItem="{Binding Theme}" Width="150"
-                              VerticalAlignment="Center" AutomationProperties.Name="App theme" />
+                    <ComboBox x:Name="ThemePicker" Grid.Column="2" ItemsSource="{Binding Themes}" SelectedItem="{Binding Theme}"
+                              Width="190" Margin="16,0,0,0" VerticalAlignment="Center" AutomationProperties.Name="App theme" />
                 </Grid>
             </Border>
 

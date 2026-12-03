@@ -57,7 +57,12 @@ public enum ExportFormat { Bc1, Bc3, Bgra8, Png }
 
 public sealed class AppSettings
 {
-    public string Theme { get; set; } = "System";
+    /// <summary>
+    /// Look of the app, one of <see cref="ThemeService.Looks"/>. Settings files written before the app had a look
+    /// of its own hold a <c>Theme</c> value instead. It is not read, so those files start with the default look.
+    /// </summary>
+    public string Look { get; set; } = ThemeService.Default;
+
     public string? GamePath { get; set; }
     public ExportFormat ExportFormat { get; set; } = ExportFormat.Bc3;
     public int ExportSize { get; set; } = 2048;

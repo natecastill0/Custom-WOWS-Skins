@@ -7,7 +7,7 @@ namespace WorldOfSkins.App.Controls;
 
 /// <summary>
 /// Drawn over the Texture view: grid lines with their pixel positions in the source texture, a numbered outline
-/// for each stamp, and the handles of the selected stamp.
+/// for each stamp with the handles of the selected stamp, and the rectangles of the areas added by hand.
 /// </summary>
 public sealed class TextureOverlay : FrameworkElement
 {
@@ -31,6 +31,19 @@ public sealed class TextureOverlay : FrameworkElement
         DependencyProperty.Register(nameof(Version), typeof(int), typeof(TextureOverlay),
             new FrameworkPropertyMetadata(0, FrameworkPropertyMetadataOptions.AffectsRender));
 
+    public static readonly DependencyProperty AreasProperty =
+        DependencyProperty.Register(nameof(Areas), typeof(IEnumerable<AreaOutline>), typeof(TextureOverlay),
+            new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public static readonly DependencyProperty ShowAreasProperty =
+        DependencyProperty.Register(nameof(ShowAreas), typeof(bool), typeof(TextureOverlay),
+            new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public static readonly DependencyProperty ShowStampsProperty =
+        DependencyProperty.Register(nameof(ShowStamps), typeof(bool), typeof(TextureOverlay),
+            new FrameworkPropertyMetadata(true, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    private static readonly Brush BandBrush = Frozen(Color.FromRgb(0x4C, 0xC2, 0xFF));
     private static readonly Typeface LabelFace = new("Segoe UI");
     private static readonly Brush Shade = Frozen(Color.FromArgb(0xB0, 0x10, 0x14, 0x18));
     private static readonly Brush ActiveBrush = Frozen(Color.FromRgb(0xFF, 0xD4, 0x3B));
@@ -47,6 +60,14 @@ public sealed class TextureOverlay : FrameworkElement
 
     public int SourceHeight { get => (int)GetValue(SourceHeightProperty); set => SetValue(SourceHeightProperty, value); }
     public bool ShowGrid { get => (bool)GetValue(ShowGridProperty); set => SetValue(ShowGridProperty, value); }
+
+    /// <summary>Rectangles of the areas added by hand, drawn while <see cref="ShowAreas"/> is on.</summary>
+    public IEnumerable<AreaOutline>? Areas { get => (IEnumerable<AreaOutline>?)GetValue(AreasProperty); set => SetValue(AreasProperty, value); }
+
+    public bool ShowAreas { get => (bool)GetValue(ShowAreasProperty); set => SetValue(ShowAreasProperty, value); }
+
+    /// <summary>False to leave out the outlines of the stamps.</summary>
+    public bool ShowStamps { get => (bool)GetValue(ShowStampsProperty); set => SetValue(ShowStampsProperty, value); }
 
     /// <summary>Any change of this value draws the overlay again.</summary>
     public int Version { get => (int)GetValue(VersionProperty); set => SetValue(VersionProperty, value); }
@@ -107,8 +128,30 @@ public sealed class TextureOverlay : FrameworkElement
             }
         }
 
-        if (Stamps is null) return;
         var shadow = Line(Frozen(Color.FromArgb(0x99, 0, 0, 0)), thin * 4);
+        if (ShowAreas && Areas is not null)
+        {
+            foreach (var area in Areas)
+            {
+                var box = new Rect(area.X * width, area.Y * height, Math.Max(0, area.Width * width), Math.Max(0, area.Height * height));
+                var brush = area.Band ? BandBrush : area.Selected ? ActiveBrush : StampBrush;
+                var outline = new Pen(brush, thin * (area.Selected ? 3 : 2));
+                if (area.Band || !area.Selected) outline.DashStyle = new DashStyle([4, 3], 0);
+                outline.Freeze();
+                dc.DrawRectangle(null, shadow, box);
+                dc.DrawRectangle(null, outline, box);
+                if (area.Handles)
+                {
+                    // Corner handles size the area.
+                    double reach = StudioViewModel.AreaHandleReach * longest;
+                    foreach (var corner in new[] { box.TopLeft, box.TopRight, box.BottomRight, box.BottomLeft })
+                        dc.DrawRectangle(Brushes.White, outline, new Rect(corner.X - reach, corner.Y - reach, reach * 2, reach * 2));
+                }
+                if (area.Label.Length > 0) Label(area.Label, box.Left + thin * 3, box.Top + thin * 3, brush, 1.1);
+            }
+        }
+
+        if (!ShowStamps || Stamps is null) return;
         foreach (var stamp in Stamps)
         {
             // Without the grid, only the selected stamp is marked.
