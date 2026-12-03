@@ -760,6 +760,7 @@ public partial class App : Application
             var colorCheck = FindByName<CheckBox>(window, "ColorPerMeshCheck");
             var wireCheck = FindByName<CheckBox>(window, "WireframeCheck");
             colorCheck?.BringIntoView();
+            main.NoticeOpen = false;
             await Task.Delay(1500);
             string recipeBefore = studio.Recipe.ToJson();
             var textureBefore = studio.Texture;
