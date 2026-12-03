@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>GLB Inspector</title>
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--bg:#f4f2ec;--card:#fff;--tx:#1c2230;--mu:#667;--ac:#1d4e89;--bd:#d8d4c8;--wa:#b4531a}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#11151e;--card:#1a202c;--tx:#e8eaf0;--mu:#97a1b4;--ac:#6aa7ee;--bd:#2c3547;--wa:#f0a062}}
+:root[data-theme="dark"]{--bg:#11151e;--card:#1a202c;--tx:#e8eaf0;--mu:#97a1b4;--ac:#6aa7ee;--bd:#2c3547;--wa:#f0a062}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;display:flex;flex-direction:column}
+header{padding:10px 14px;border-bottom:1px solid var(--bd);display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+h1{font-size:17px;margin:0}
+#st{color:var(--mu);font-size:13px}
+.w{flex:1;display:flex;min-height:0}
+#side{width:420px;max-width:48%;display:flex;flex-direction:column;border-right:1px solid var(--bd);background:var(--card)}
+#tools{padding:8px;display:flex;flex-wrap:wrap;gap:6px;border-bottom:1px solid var(--bd)}
+button,.fb{background:transparent;color:var(--ac);border:1px solid var(--ac);border-radius:6px;padding:5px 9px;font-size:12.5px;cursor:pointer}
+button.p,.fb{background:var(--ac);color:#fff}
+#list{flex:1;overflow:auto}
+.r{display:flex;gap:7px;padding:5px 9px;border-bottom:1px solid var(--bd);cursor:pointer;align-items:flex-start}
+.r.s{background:rgba(106,167,238,.2)}
+.r small{display:block;color:var(--mu);word-break:break-all}
+.f{color:var(--wa);font-weight:600}
+#vp{flex:1;position:relative;min-width:0}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#out{display:none;padding:8px;border-top:1px solid var(--bd)}
+#out textarea{width:100%;height:80px;box-sizing:border-box;font:11px monospace;background:var(--bg);color:var(--tx);border:1px solid var(--bd)}
+@media (max-width:760px){.w{flex-direction:column-reverse}#side{width:auto;max-width:none;height:50%;border-right:0;border-top:1px solid var(--bd)}#vp{height:50%;flex:none}}
+</style></head><body>
+<header><h1>GLB Inspector</h1><label class="fb">Open .glb file<input id="fi" type="file" accept=".glb,.gltf" hidden></label><span id="st">Open a .glb file to list every mesh in it. Nothing is uploaded.</span></header>
+<div class="w"><div id="side"><div id="tools">
+<button id="all">Show all</button><button id="none">Hide all</button><button id="inv">Invert</button>
+<button id="lod" class="p">Keep highest LOD only</button><button id="dup" class="p">Hide duplicates</button><button id="unt" class="p">Hide untextured</button>
+<button id="solo">Solo selected</button><button id="col">Colour per mesh</button><button id="wir">Wireframe</button><button id="cp">List hidden names</button><button id="dl" class="p">Download cleaned model (.zip)</button></div>
+<div id="list"></div><div id="out"><textarea id="ta" readonly></textarea></div></div>
+<div id="vp"><canvas id="cv"></canvas></div></div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/exporters/GLTFExporter.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const cv=$('cv'),R=new THREE.WebGLRenderer({canvas:cv,antialias:true,alpha:true,logarithmicDepthBuffer:true});
+R.outputEncoding=THREE.sRGBEncoding;
+const S=new THREE.Scene(),C=new THREE.PerspectiveCamera(45,1,.5,6000),OC=new THREE.OrbitControls(C,cv);
+S.add(new THREE.HemisphereLight(0xffffff,0x445566,.95));const dl=new THREE.DirectionalLight(0xffffff,.8);dl.position.set(1,2,1.5);S.add(dl);
+let root=null,FN='model.glb',M=[],hl=null,sel=-1,colorOn=false,wireOn=false;
+function size(){const p=$('vp');R.setSize(p.clientWidth,p.clientHeight,false);C.aspect=p.clientWidth/Math.max(1,p.clientHeight);C.updateProjectionMatrix()}
+addEventListener('resize',size);size();
+(function loop(){requestAnimationFrame(loop);OC.update();R.render(S,C)})();
+
+const V=()=>new THREE.Vector3();
+const near=(a,b)=>{const sa=a.getSize(V()),sb=b.getSize(V()),t=Math.max(sa.length(),sb.length())*.03;return sa.distanceTo(sb)<t&&a.getCenter(V()).distanceTo(b.getCenter(V()))<t};
+const lodRe=/(^|[^a-z])lod[_\- ]?\d+/i;
+
+$('fi').onchange=async e=>{const f=e.target.files[0];if(!f)return;$('st').textContent='Reading '+f.name+'…';
+ const buf=await f.arrayBuffer();
+ new THREE.GLTFLoader().parse(buf,'',g=>build(g,f.name),err=>{$('st').textContent='Could not read this file: '+(err.message||err)})};
+
+function build(g,fn){FN=fn;
+ if(root)S.remove(root);if(hl){S.remove(hl);hl=null}sel=-1;colorOn=wireOn=false;
+ root=g.scene;S.add(root);root.updateMatrixWorld(true);M=[];
+ root.traverse(o=>{if(!o.isMesh)return;const geo=o.geometry,tris=(geo.index?geo.index.count:geo.attributes.position.count)/3,mats=[].concat(o.material),path=[];
+  for(let p=o;p&&p!==root;p=p.parent)path.unshift(p.name||'(unnamed)');
+  const ps=path.join('/'),lm=ps.match(/(?:^|[^a-z])lod[_\- ]?(\d+)/i);
+  M.push({o,name:o.name||path[path.length-1]||'(unnamed)',path:ps,tris,mats,orig:o.material,b:new THREE.Box3().setFromObject(o),
+   lod:lm?+lm[1]:null,dup:-1,tex:mats.some(m=>m&&m.map),vis:true})});
+ for(let i=0;i<M.length;i++)for(let j=0;j<i;j++){const a=M[i],c=M[j];
+  if(a.tris>0&&near(a.b,c.b)&&Math.abs(a.tris-c.tris)<=.25*Math.max(a.tris,c.tris)){a.dup=j;break}}
+ const T=M.reduce((s,m)=>s+m.tris,0),L=M.filter(m=>m.lod!==null).length,D=M.filter(m=>m.dup>=0).length,U=M.filter(m=>!m.tex).length;
+ $('st').textContent=`${fn}: ${M.length} meshes, ${Math.round(T).toLocaleString()} triangles. LOD-named: ${L}, possible duplicates: ${D}, untextured: ${U}.`;
+ render();frame()}
+
+function render(){const L=$('list');L.innerHTML='';
+ M.forEach((m,i)=>{const r=document.createElement('div');r.className='r'+(i===sel?' s':'');
+  const cb=document.createElement('input');cb.type='checkbox';cb.checked=m.vis;cb.onclick=ev=>{ev.stopPropagation();m.vis=cb.checked;m.o.visible=m.vis};
+  const d=document.createElement('div'),fl=[];
+  if(m.lod!==null)fl.push('LOD '+m.lod);if(m.dup>=0)fl.push('overlaps #'+m.dup);if(!m.tex)fl.push('no texture');
+  const t=document.createElement('span');t.textContent=`#${i} ${m.name} `;
+  const f=document.createElement('span');f.className='f';f.textContent=fl.join(' · ');
+  const s=document.createElement('small');
+  s.textContent=`${Math.round(m.tris).toLocaleString()} tris · ${m.mats.map(x=>(x&&x.name||'material')+(x&&x.map&&x.map.image?` (${x.map.image.width}×${x.map.image.height})`:'')).join(', ')} · ${m.path}`;
+  d.append(t,f,s);r.append(cb,d);r.onclick=()=>pick(i);L.appendChild(r)})}
+
+function pick(i){sel=i;if(hl){S.remove(hl);hl=null}
+ if(i>=0){hl=new THREE.Box3Helper(M[i].b,0xffcc00);S.add(hl)}
+ [...$('list').children].forEach((r,k)=>r.classList.toggle('s',k===i));
+ if(i>=0)$('list').children[i].scrollIntoView({block:'nearest'})}
+function sync(){M.forEach((m,i)=>{m.o.visible=m.vis;$('list').children[i].querySelector('input').checked=m.vis})}
+function frame(){const bb=new THREE.Box3();M.forEach(m=>m.vis&&bb.union(m.b));if(bb.isEmpty())return;
+ const c=bb.getCenter(V()),s=bb.getSize(V()).length();OC.target.copy(c);C.position.copy(c).add(new THREE.Vector3(.6,.4,.9).multiplyScalar(s));C.near=s/2000;C.far=s*10;C.updateProjectionMatrix()}
+
+$('all').onclick=()=>{M.forEach(m=>m.vis=true);sync()};
+$('none').onclick=()=>{M.forEach(m=>m.vis=false);sync()};
+$('inv').onclick=()=>{M.forEach(m=>m.vis=!m.vis);sync()};
+$('lod').onclick=()=>{const best={},key=m=>m.path.replace(lodRe,'$1');
+ M.forEach(m=>{if(m.lod!==null){const k=key(m);best[k]=Math.min(best[k]??1e9,m.lod)}});
+ M.forEach(m=>{if(m.lod!==null&&m.lod>best[key(m)])m.vis=false});sync()};
+$('dup').onclick=()=>{M.forEach(m=>{if(m.dup>=0)m.vis=false});sync()};
+$('unt').onclick=()=>{M.forEach(m=>{if(!m.tex)m.vis=false});sync()};
+$('solo').onclick=()=>{if(sel<0)return;M.forEach((m,i)=>m.vis=i===sel);sync()};
+$('col').onclick=()=>{colorOn=!colorOn;M.forEach((m,i)=>{m.o.material=colorOn?new THREE.MeshBasicMaterial({color:new THREE.Color().setHSL((i*.173)%1,.7,.5),wireframe:wireOn}):m.orig})};
+$('wir').onclick=()=>{wireOn=!wireOn;M.forEach(m=>{[].concat(m.o.material).forEach(x=>x.wireframe=wireOn)})};
+$('cp').onclick=()=>{const n=M.map((m,i)=>m.vis?null:`#${i} ${m.path}`).filter(Boolean).join('\n');
+ $('out').style.display='block';$('ta').value=n||'(nothing hidden)';$('ta').select();try{navigator.clipboard.writeText($('ta').value)}catch(e){}};
+
+$('dl').onclick=async()=>{
+ if(!root||!M.length)return;const vis=M.filter(m=>m.vis).length;
+ if(!vis){$('st').textContent='Nothing is visible, so there is nothing to export.';return}
+ $('st').textContent='Building the cleaned model…';await new Promise(r=>setTimeout(r,30));
+ const hidden=M.map((m,i)=>m.vis?null:`#${i} ${m.path}`).filter(Boolean).join('\n');
+ const wasCol=colorOn;if(wasCol)M.forEach(m=>m.o.material=m.orig);
+ const base=FN.replace(/\.(glb|gltf)$/i,'');
+ const fin=()=>{if(wasCol){colorOn=false;$('col').onclick()}};
+ try{new THREE.GLTFExporter().parse(root,async res=>{fin();
+  try{const dl=window.claude?await claude.use('downloads'):null;
+   if(!dl){$('st').textContent='Saving files is not available in this view. Open the page on claude.ai to download.';return}
+   const z=new JSZip();if(res instanceof ArrayBuffer)z.file(base+'_cleaned.glb',res);else z.file(base+'_cleaned.gltf',JSON.stringify(res));z.file('hidden_meshes.txt',hidden||'(nothing hidden)');
+   const data=await z.generateAsync({type:'uint8array'});await dl.save({filename:base+'_cleaned.zip',data});
+   $('st').textContent=`Saved ${base}_cleaned.zip with ${vis} of ${M.length} meshes. Unzip it to get the .glb.`}
+  catch(e){$('st').textContent=e&&e.code==='declined'?'Download cancelled.':'Could not save: '+(e.message||e)}},
+  {binary:true,onlyVisible:true,truncateDrawRange:true})}
+ catch(e){fin();$('st').textContent='Export failed: '+e.message}};
+
+let dn=null;cv.addEventListener('pointerdown',e=>dn=[e.clientX,e.clientY]);
+cv.addEventListener('pointerup',e=>{if(!dn||Math.hypot(e.clientX-dn[0],e.clientY-dn[1])>4)return;
+ const r=cv.getBoundingClientRect(),p=new THREE.Vector2((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1),rc=new THREE.Raycaster();
+ rc.setFromCamera(p,C);const h=rc.intersectObjects(M.filter(m=>m.vis).map(m=>m.o),false)[0];
+ if(h)pick(M.findIndex(m=>m.o===h.object))});
+</script></body></html>
