@@ -96,6 +96,29 @@ public class RendererTests
     }
 
     [Theory]
+    [InlineData("#738994", "Gray blue")]
+    [InlineData("#3D4040", "Dark gray")]
+    [InlineData("#7C2B27", "Dark red")]
+    [InlineData("#E8E8E4", "White")]
+    [InlineData("#000000", "Black")]
+    [InlineData("#808080", "Gray")]
+    [InlineData("#C8C8C8", "Light gray")]
+    [InlineData("#C0392B", "Red")]
+    [InlineData("#F0A030", "Orange")]
+    [InlineData("#F2D21B", "Yellow")]
+    [InlineData("#2E8B57", "Green")]
+    [InlineData("#18306E", "Dark blue")]
+    [InlineData("#9B59B6", "Purple")]
+    [InlineData("#6B4423", "Brown")]
+    [InlineData("#4A4A20", "Olive")]
+    [InlineData("#A8C8E8", "Light blue")]
+    [InlineData("#5E6B4E", "Gray green")]
+    public void ColorNames_DescribeInPlainWords(string hex, string expected)
+    {
+        Assert.Equal(expected, ColorNames.Describe(Rgb.FromHex(hex)));
+    }
+
+    [Theory]
     [InlineData("#FFF", 255, 255, 255)]
     [InlineData("1a2B3c", 0x1A, 0x2B, 0x3C)]
     public void Rgb_ParsesHex(string text, byte r, byte g, byte b)

@@ -24,6 +24,25 @@
                 </Grid>
             </Border>
 
+            <TextBlock Style="{StaticResource WosBodyStrong}" Text="Studio" Margin="0,28,0,8" />
+            <Border Style="{StaticResource WosCard}" Padding="16,14">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Style="{StaticResource WosIcon}" Text="&#xE946;" FontSize="20" Margin="0,0,16,0" />
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Text="Explanations in the Studio" />
+                        <TextBlock Style="{StaticResource WosCaption}"
+                                   Text="A line of text under each heading of the Studio says what the section is for. Turn off for shorter panels. Tooltips, warnings, and file details stay." />
+                    </StackPanel>
+                    <CheckBox x:Name="StudioHelpCheck" Grid.Column="2" Content="Show" IsChecked="{Binding StudioHelp}" MinWidth="0"
+                              Margin="16,0,0,0" VerticalAlignment="Center" AutomationProperties.Name="Explanations in the Studio" />
+                </Grid>
+            </Border>
+
             <TextBlock Style="{StaticResource WosBodyStrong}" Text="Folders" Margin="0,28,0,8" />
             <Border Style="{StaticResource WosCard}" Padding="16,14">
                 <Grid>

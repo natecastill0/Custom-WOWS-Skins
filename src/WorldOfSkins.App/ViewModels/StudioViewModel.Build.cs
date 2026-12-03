@@ -63,6 +63,9 @@ public sealed partial class StudioViewModel
 
     public bool HasActiveStamp => _activeStamp is not null;
 
+    /// <summary>True when the texture has stamps and none is selected: the list then shows no placement controls.</summary>
+    public bool StampsWaitForSelection => _stampItems.Count > 0 && _activeStamp is null;
+
     public ICommand UndoStampsCommand => _undoStamps ??= new RelayCommand(() => UndoStamps(), () => _stampHistory.CanUndo);
     public ICommand RedoStampsCommand => _redoStamps ??= new RelayCommand(() => RedoStamps(), () => _stampHistory.CanRedo);
     public ICommand DeselectStampCommand => _deselectStamp ??= new RelayCommand(DeselectStamp, () => _activeStamp is not null);
@@ -85,6 +88,7 @@ public sealed partial class StudioViewModel
         Raise(nameof(StampItems));
         Raise(nameof(HasStamps));
         Raise(nameof(HasActiveStamp));
+        Raise(nameof(StampsWaitForSelection));
         Raise(nameof(SourceWidth));
         Raise(nameof(SourceHeight));
         RebuildStampImages();
@@ -122,6 +126,7 @@ public sealed partial class StudioViewModel
         _activeStampIndex = item is null ? -1 : _stampItems.IndexOf(item);
         if (item is not null) item.IsActive = true;
         Raise(nameof(HasActiveStamp));
+        Raise(nameof(StampsWaitForSelection));
         OverlayVersion++;
         CommandManager.InvalidateRequerySuggested();
     }

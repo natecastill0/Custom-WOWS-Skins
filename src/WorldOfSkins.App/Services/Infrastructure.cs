@@ -63,6 +63,9 @@ public sealed class AppSettings
     /// </summary>
     public string Look { get; set; } = ThemeService.Default;
 
+    /// <summary>True to show the explanations under the headings of the Studio. False for shorter panels.</summary>
+    public bool StudioHelp { get; set; } = true;
+
     public string? GamePath { get; set; }
     public ExportFormat ExportFormat { get; set; } = ExportFormat.Bc3;
     public int ExportSize { get; set; } = 2048;

@@ -506,6 +506,18 @@ public partial class App : Application
             await Task.Delay(2500);
             Capture(window, Path.Combine(folder, "Studio-regions.png"));
             int regionCount = studio.AreaRows.Count, painted = studio.AreaRows.Count(r => r.IsPainted);
+            // An area without a name of its own is called by its colour, and the hex value follows in its detail
+            // line. The texture lies outside an unpacked game folder, so its path in res_mods is a guess.
+            bool pathGuessed = studio.PathsNeedCheck;
+            var customSection = FindByName<Expander>(window, "CustomAreasSection");
+            bool customFolded = customSection is { IsVisible: true, IsExpanded: false };
+            if (studio.AreaRows.Count == 0 || studio.AreaRows.Any(r => r.Title.StartsWith('#') || !r.Detail.Contains('#')) || !customFolded)
+            {
+                Fail("The area list failed. Areas are named by colour with the hex value in the detail line: "
+                    + $"{string.Join(", ", studio.AreaRows.Select(r => $"{r.Title} ({r.Detail})"))}. "
+                    + $"The section of the areas added by hand starts closed: {customFolded}.");
+                return;
+            }
 
             string pattern = Path.Combine(work, "hull_pattern.png");
             File.WriteAllBytes(pattern, Png.Encode(SmokePattern()));
@@ -528,6 +540,9 @@ public partial class App : Application
                 studio.AddWholeAreaCommand.Execute(null);
                 int whole = studio.SelectedArea;
                 bool wholeAdded = studio.CustomAreaRows.Count == 1 && studio.CustomAreaRows[0].Title == "Whole texture";
+                window.UpdateLayout();
+                // The section of the areas added by hand opens with the first of them.
+                wholeAdded = wholeAdded && customSection is { IsExpanded: true };
                 if (wholeAdded)
                 {
                     var wholeRow = studio.CustomAreaRows[0];
@@ -673,6 +688,24 @@ public partial class App : Application
             studio.Step = StudioStep.Placement;
             await Task.Delay(2500);
             Capture(window, Path.Combine(folder, "Studio-stamps.png"));
+            // The selected stamp shows its controls. With no stamp selected the list holds one row for each stamp
+            // and a line that asks for a selection.
+            {
+                bool controlsShown = FindByName<StackPanel>(window, "StampControls") is { IsVisible: true } && !studio.StampsWaitForSelection;
+                studio.DeselectStamp();
+                await Task.Delay(800);
+                bool controlsFolded = FindByName<StackPanel>(window, "StampControls") is { IsVisible: false } && studio.StampsWaitForSelection;
+                Capture(window, Path.Combine(folder, "Studio-stamps-list.png"));
+                studio.StampItems[^1].ActivateCommand.Execute(null);
+                await Task.Delay(400);
+                bool controlsBack = FindByName<StackPanel>(window, "StampControls") is { IsVisible: true } && studio.StampItems[^1].IsActive;
+                if (!controlsShown || !controlsFolded || !controlsBack)
+                {
+                    Fail($"The stamp list failed. Controls of the selected stamp shown: {controlsShown}. Hidden with no stamp selected: {controlsFolded}. "
+                        + $"Shown again after a click on the row: {controlsBack}.");
+                    return;
+                }
+            }
 
             // A ship as it comes out of the game files: two textures in an unpacked folder, a model in the models
             // folder that is picked by the texture names, a pattern image, and a stamp image, added in one go.
@@ -727,6 +760,23 @@ public partial class App : Application
             studio.Step = StudioStep.Files;
             await Task.Delay(3000);
             Capture(window, Path.Combine(folder, "Studio-files.png"));
+            // Settings hides the explanations under the headings of the Studio and brings them back.
+            {
+                var filesHelp = FindByName<TextBlock>(window, "FilesHelp");
+                bool helpShown = filesHelp is { IsVisible: true } && studio.ShowHelp;
+                main.SettingsPage.StudioHelp = false;
+                await Task.Delay(800);
+                bool helpHidden = filesHelp is { IsVisible: false } && !studio.ShowHelp;
+                Capture(window, Path.Combine(folder, "Studio-files-short.png"));
+                main.SettingsPage.StudioHelp = true;
+                await Task.Delay(400);
+                bool helpBack = filesHelp is { IsVisible: true } && studio.ShowHelp;
+                if (!helpShown || !helpHidden || !helpBack)
+                {
+                    Fail($"The explanations of the Studio failed. Shown at first: {helpShown}. Hidden by the setting: {helpHidden}. Shown again: {helpBack}.");
+                    return;
+                }
+            }
 
             // The mesh list of the model: hull, deckhouse, and the hidden armour box. A click in the middle of the
             // preview meets a shown mesh. With the deckhouse hidden too, the cleaned model file holds the hull alone.
@@ -1011,6 +1061,20 @@ public partial class App : Application
             }
             await Task.Delay(1500);
             Capture(window, Path.Combine(folder, "Studio-build.png"));
+            // The paths of these textures were read from their unpacked folder, so the list of paths is closed.
+            // The path of the first texture of this test was a guess. The build log is in a closed section.
+            {
+                var pathsSection = FindByName<Expander>(window, "PathsSection");
+                var logSection = FindByName<Expander>(window, "BuildLogSection");
+                bool pathsFolded = !studio.PathsNeedCheck && pathsSection is { IsVisible: true, IsExpanded: false };
+                bool logFolded = logSection is { IsVisible: true, IsExpanded: false };
+                if (!pathGuessed || !pathsFolded || !logFolded)
+                {
+                    Fail($"The sections of the Build step failed. A texture outside an unpacked game folder asks for a check of its path: {pathGuessed}. "
+                        + $"The paths read from an unpacked folder are in a closed section: {pathsFolded}. The build log is in a closed section: {logFolded}.");
+                    return;
+                }
+            }
             int builtFiles = studio.BuildFiles.Count;
             string buildLog = studio.BuildLog;
 
