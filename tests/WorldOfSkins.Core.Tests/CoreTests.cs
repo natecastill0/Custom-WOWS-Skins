@@ -609,7 +609,7 @@ public class MeshBakerTests
 
 public class GltfLoaderTests
 {
-    private static byte[] BuildGlb(string json, byte[] bin)
+    internal static byte[] BuildGlb(string json, byte[] bin)
     {
         byte[] jsonBytes = System.Text.Encoding.UTF8.GetBytes(json);
         int jsonPadded = (jsonBytes.Length + 3) & ~3, binPadded = (bin.Length + 3) & ~3;
@@ -622,7 +622,7 @@ public class GltfLoaderTests
         return ms.ToArray();
     }
 
-    private static byte[] TriangleBin()
+    internal static byte[] TriangleBin()
     {
         using var ms = new MemoryStream();
         using var w = new BinaryWriter(ms);
@@ -689,7 +689,7 @@ public class GltfLoaderTests
     }
 
     [Fact]
-    public void Parse_LeavesOutTheArmourModel()
+    public void Parse_HidesTheArmourModel()
     {
         // The same triangle a second time, with a see-through material that has no texture.
         static string WithShell(string name) => TriangleJson
@@ -700,14 +700,13 @@ public class GltfLoaderTests
 
         // A ship export names the materials of its armour model armor_...
         var model = GltfLoader.Parse(BuildGlb(WithShell("armor_Armor_Bow"), TriangleBin()), _ => new PixelBuffer(2, 2));
-        var part = Assert.Single(model.Parts);
-        Assert.Equal("Hull", part.Material!.Name);
-        Assert.Equal("Hull", Assert.Single(model.Materials).Name);
-        Assert.Equal(1, model.TriangleCount);
+        Assert.Equal([("Hull", false), ("armor_Armor_Bow", true)], model.Parts.Select(p => (p.Material!.Name, p.Hidden)));
+        Assert.Equal(2, model.TriangleCount);
+        Assert.Equal(1, model.VisibleTriangleCount);
 
         // Other see-through parts without a texture stay.
         var glazed = GltfLoader.Parse(BuildGlb(WithShell("Glass"), TriangleBin()), _ => new PixelBuffer(2, 2));
-        Assert.Equal(["Hull", "Glass"], glazed.Parts.Select(p => p.Material!.Name));
+        Assert.Equal([("Hull", false), ("Glass", false)], glazed.Parts.Select(p => (p.Material!.Name, p.Hidden)));
 
         Assert.True(GltfLoader.IsArmor(new PartMaterial { Name = "Armor_Armor_Hull", Blend = true }));
         Assert.False(GltfLoader.IsArmor(new PartMaterial { Name = "armor_Plate", Blend = true, BaseColorImage = "Plate_a" }));
@@ -2092,5 +2091,212 @@ public class EditHistoryTests
         Assert.Equal([4, 3, 2], seen);
         Assert.True(history.TryPeekRedo(out int next));
         Assert.Equal(9, next);
+    }
+}
+
+public class MeshCleanupTests
+{
+    // One triangle three times: a hull with a textured and a plain primitive, and the hull at a lower level of detail.
+    private const string ShipJson = """
+        {
+          "asset": { "version": "2.0" },
+          "scene": 0,
+          "scenes": [ { "nodes": [0] } ],
+          "nodes": [ { "name": "Ship", "children": [1, 2] }, { "name": "Hull_LOD0", "mesh": 0 }, { "name": "Hull_LOD1", "mesh": 1 } ],
+          "meshes": [
+            { "name": "Hull_LOD0", "primitives": [
+              { "attributes": { "POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2 }, "indices": 3, "material": 0 },
+              { "attributes": { "POSITION": 0 }, "indices": 3, "material": 1 } ] },
+            { "name": "Hull_LOD1", "primitives": [
+              { "attributes": { "POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2 }, "indices": 3, "material": 0 } ] } ],
+          "materials": [
+            { "name": "Hull", "pbrMetallicRoughness": { "baseColorTexture": { "index": 0 } } },
+            { "name": "Plain" } ],
+          "textures": [ { "source": 0 } ],
+          "images": [ { "name": "Ship_Hull_a", "bufferView": 4, "mimeType": "image/png" } ],
+          "buffers": [ { "byteLength": 106 } ],
+          "bufferViews": [
+            { "buffer": 0, "byteOffset": 0, "byteLength": 36 }, { "buffer": 0, "byteOffset": 36, "byteLength": 36 },
+            { "buffer": 0, "byteOffset": 72, "byteLength": 24 }, { "buffer": 0, "byteOffset": 96, "byteLength": 6 },
+            { "buffer": 0, "byteOffset": 102, "byteLength": 4 } ],
+          "accessors": [
+            { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3" },
+            { "bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3" },
+            { "bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC2" },
+            { "bufferView": 3, "componentType": 5123, "count": 3, "type": "SCALAR" } ]
+        }
+        """;
+
+    private static byte[] Ship(string? json = null) => GltfLoaderTests.BuildGlb(json ?? ShipJson, GltfLoaderTests.TriangleBin());
+
+    private static ShipModel Load(byte[] file, Action? onImage = null) =>
+        GltfLoader.Parse(file, _ => { onImage?.Invoke(); return new PixelBuffer(4, 2); });
+
+    [Fact]
+    public void Parse_keeps_the_name_the_node_path_and_the_place_of_every_part()
+    {
+        var model = Load(Ship());
+        Assert.Equal(["Hull_LOD0", "Hull_LOD0", "Hull_LOD1"], model.Parts.Select(p => p.Name));
+        Assert.Equal(["Ship/Hull_LOD0", "Ship/Hull_LOD0", "Ship/Hull_LOD1"], model.Parts.Select(p => p.NodePath));
+        Assert.Equal([new MeshSource(1, 0, 0), new MeshSource(1, 0, 1), new MeshSource(2, 1, 0)], model.Parts.Select(p => p.Source!.Value));
+        Assert.All(model.Parts, p => Assert.False(p.Hidden));
+
+        // The armour model is loaded hidden and flagged in the list.
+        var armoured = Load(Ship(ShipJson.Replace("{ \"name\": \"Plain\" }", "{ \"name\": \"armor_Belt\", \"alphaMode\": \"BLEND\" }")));
+        Assert.Equal([false, true, false], armoured.Parts.Select(p => p.Hidden));
+        var meshes = MeshCleanup.Describe(armoured);
+        Assert.Equal([false, true, false], meshes.Select(m => m.Armor));
+        Assert.Equal(["armour", "no texture", "LOD 0", "duplicate"], MeshCleanup.Flags(meshes[1]));
+        Assert.Equal(["LOD 0", "overlaps"], MeshCleanup.Flags(meshes[0]));
+    }
+
+    [Theory]
+    [InlineData("Hull_LOD1", 1)]
+    [InlineData("lod 2/Turret", 2)]
+    [InlineData("Mast.lod0", 0)]
+    [InlineData("Explode3", null)]
+    [InlineData("Hull", null)]
+    public void LodOf_reads_the_level_of_detail_from_a_name(string name, int? expected) =>
+        Assert.Equal(expected, MeshCleanup.LodOf(name));
+
+    [Fact]
+    public void Describe_lists_every_part_with_its_flags()
+    {
+        var meshes = MeshCleanup.Describe(Load(Ship()));
+        Assert.Equal(3, meshes.Count);
+        Assert.Equal(["1/0/Hull_LOD0", "1/1/Hull_LOD0", "2/0/Hull_LOD1"], meshes.Select(m => m.Key));
+        Assert.Equal(["Hull", "Plain", "Hull"], meshes.Select(m => m.Material));
+        Assert.All(meshes, m => Assert.Equal(1, m.Triangles));
+        Assert.Equal([(4, 2), (0, 0), (4, 2)], meshes.Select(m => (m.TextureWidth, m.TextureHeight)));
+        Assert.Equal([false, true, false], meshes.Select(m => m.NoTexture));
+        Assert.Equal(new int?[] { 0, 0, 1 }, meshes.Select(m => m.Lod));
+        // All three parts hold the same triangle in the same place.
+        Assert.Equal(new int?[] { null, 0, 0 }, meshes.Select(m => m.DuplicateOf));
+        Assert.All(meshes, m => Assert.True(m.Overlaps));
+
+        Assert.Equal([2], MeshCleanup.LowerLods(meshes));
+        Assert.Equal([1, 2], MeshCleanup.Duplicates(meshes));
+        Assert.Equal([1], MeshCleanup.Untextured(meshes));
+    }
+
+    [Fact]
+    public void Describe_tells_parts_in_other_places_apart()
+    {
+        // The second hull is moved away: same triangles, another place.
+        var meshes = MeshCleanup.Describe(Load(Ship(ShipJson.Replace(
+            "{ \"name\": \"Hull_LOD1\", \"mesh\": 1 }", "{ \"name\": \"Hull_LOD1\", \"mesh\": 1, \"translation\": [5, 0, 0] }"))));
+        Assert.Equal(new int?[] { null, 0, null }, meshes.Select(m => m.DuplicateOf));
+        Assert.Equal([true, true, false], meshes.Select(m => m.Overlaps));
+        // An object with one level of detail keeps it.
+        Assert.Equal([2], MeshCleanup.LowerLods(meshes));
+        Assert.Empty(MeshCleanup.LowerLods(meshes.Where(m => m.Index == 2).ToList()));
+    }
+
+    [Fact]
+    public void Describe_reads_only_the_vertices_a_part_uses()
+    {
+        // Two parts with the same vertex list, as in a file whose primitives share one accessor. Each uses its own triangle.
+        var model = new ShipModel { HasAuthoredUvs = true };
+        foreach (int first in new[] { 0, 3 })
+        {
+            var part = new MeshPart(SurfaceKind.Textured) { Name = $"Part at {first}" };
+            foreach (float x in new[] { 0f, 10f })
+            {
+                part.AddVertex(x, 0, 0, 0, 0);
+                part.AddVertex(x + 1, 0, 0, 1, 0);
+                part.AddVertex(x, 1, 0, 0, 1);
+            }
+            part.Indices.AddRange([first, first + 1, first + 2]);
+            model.Parts.Add(part);
+        }
+        model.ComputeBounds();
+        var meshes = MeshCleanup.Describe(model);
+        Assert.All(meshes, m => Assert.Null(m.DuplicateOf));
+        Assert.All(meshes, m => Assert.False(m.Overlaps));
+        Assert.Equal(["0//Part at 0", "1//Part at 3"], meshes.Select(m => m.Key));
+    }
+
+    [Fact]
+    public void RemoveFromGlb_takes_out_primitives_and_what_only_they_used()
+    {
+        byte[] original = Ship();
+
+        // The plain primitive: its material goes, the mesh and the other primitives stay.
+        var cleaned = MeshCleanup.RemoveFromGlb(original, [new MeshSource(1, 0, 1)]);
+        Assert.Equal((1, true), (cleaned.PrimitivesRemoved, cleaned.Compacted));
+        var model = Load(cleaned.File);
+        Assert.Equal(["Hull_LOD0", "Hull_LOD1"], model.Parts.Select(p => p.Name));
+        Assert.Equal("Hull", Assert.Single(model.Materials).Name);
+        Assert.Equal([0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, 0f], model.Parts[0].Positions);
+        Assert.Equal([0f, 0f, 1f, 0f, 0f, 1f], model.Parts[0].Uvs);
+        Assert.Equal(0, cleaned.File.Length % 4);
+
+        // A whole mesh: the node stays without it.
+        model = Load(MeshCleanup.RemoveFromGlb(original, [new MeshSource(2, 1, 0)]).File);
+        Assert.Equal(["Ship/Hull_LOD0", "Ship/Hull_LOD0"], model.Parts.Select(p => p.NodePath));
+
+        // Every textured primitive: the image, the texture, the normals, and the texture coordinates go with them.
+        cleaned = MeshCleanup.RemoveFromGlb(original, [new MeshSource(1, 0, 0), new MeshSource(2, 1, 0)]);
+        int decoded = 0;
+        model = Load(cleaned.File, () => decoded++);
+        var plain = Assert.Single(model.Parts);
+        Assert.Equal("Plain", plain.Material!.Name);
+        Assert.Equal(0, decoded);
+        Assert.Equal([0, 1, 2], plain.Indices);
+        Assert.Equal([0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, 0f], plain.Positions);
+        string json = System.Text.Encoding.UTF8.GetString(cleaned.File, 20, BitConverter.ToInt32(cleaned.File, 12));
+        Assert.DoesNotContain("\"images\"", json);
+        Assert.DoesNotContain("\"textures\"", json);
+        Assert.Contains("\"buffers\":[{\"byteLength\":42}]", json); // 36 bytes of positions and 6 of indices
+        Assert.True(cleaned.File.Length < original.Length);
+        Assert.Equal(cleaned.File.Length, BitConverter.ToInt32(cleaned.File, 8));
+
+        Assert.Throws<InvalidOperationException>(() => MeshCleanup.RemoveFromGlb(original,
+            [new MeshSource(1, 0, 0), new MeshSource(1, 0, 1), new MeshSource(2, 1, 0)]));
+        Assert.Throws<InvalidDataException>(() => MeshCleanup.RemoveFromGlb(new byte[32], []));
+    }
+
+    [Fact]
+    public void RemoveFromGlb_copies_a_mesh_that_two_nodes_show_differently()
+    {
+        // Both nodes show the first mesh. The plain primitive is removed from the second node only.
+        byte[] shared = Ship(ShipJson.Replace("{ \"name\": \"Hull_LOD1\", \"mesh\": 1 }", "{ \"name\": \"Copy\", \"mesh\": 0 }"));
+        Assert.Equal(4, Load(shared).Parts.Count);
+        var model = Load(MeshCleanup.RemoveFromGlb(shared, [new MeshSource(2, 0, 1)]).File);
+        Assert.Equal(["Ship/Hull_LOD0", "Ship/Hull_LOD0", "Ship/Copy"], model.Parts.Select(p => p.NodePath));
+        Assert.Equal(["Hull", "Plain", "Hull"], model.Parts.Select(p => p.Material!.Name));
+    }
+
+    [Fact]
+    public void RemoveFromGlb_keeps_all_data_of_a_file_with_an_unknown_extension()
+    {
+        byte[] original = Ship(ShipJson.Replace("\"scene\": 0,", "\"scene\": 0, \"extensionsUsed\": [ \"EXT_meshopt_compression\" ],"));
+        var cleaned = MeshCleanup.RemoveFromGlb(original, [new MeshSource(1, 0, 0), new MeshSource(2, 1, 0)]);
+        Assert.False(cleaned.Compacted);
+        string json = System.Text.Encoding.UTF8.GetString(cleaned.File, 20, BitConverter.ToInt32(cleaned.File, 12));
+        Assert.Contains("\"images\"", json);
+        Assert.Equal("Plain", Assert.Single(Load(cleaned.File).Parts).Material!.Name);
+
+        // Material extensions are read for their textures.
+        byte[] coated = Ship(ShipJson.Replace("\"scene\": 0,", "\"scene\": 0, \"extensionsUsed\": [ \"KHR_materials_clearcoat\" ],")
+            .Replace("{ \"name\": \"Plain\" }",
+                "{ \"name\": \"Plain\", \"extensions\": { \"KHR_materials_clearcoat\": { \"clearcoatTexture\": { \"index\": 0 } } } }"));
+        cleaned = MeshCleanup.RemoveFromGlb(coated, [new MeshSource(1, 0, 0), new MeshSource(2, 1, 0)]);
+        Assert.True(cleaned.Compacted);
+        json = System.Text.Encoding.UTF8.GetString(cleaned.File, 20, BitConverter.ToInt32(cleaned.File, 12));
+        Assert.Contains("\"clearcoatTexture\":{\"index\":0}", json);
+        Assert.Contains("\"images\"", json);
+    }
+
+    [Fact]
+    public void RemovedList_has_one_line_per_removed_part()
+    {
+        var meshes = MeshCleanup.Describe(Load(Ship()));
+        string text = MeshCleanup.RemovedList("Ship.glb", meshes.Where(m => m.Index >= 1));
+        Assert.Equal(
+            "Meshes removed from Ship.glb: 2\n"
+            + "Name\tNode path\tTriangles\tMaterial\tFlags\n"
+            + "Hull_LOD0\tShip/Hull_LOD0\t1\tPlain\tno texture, LOD 0, duplicate\n"
+            + "Hull_LOD1\tShip/Hull_LOD1\t1\tHull\tLOD 1, duplicate\n", text);
     }
 }

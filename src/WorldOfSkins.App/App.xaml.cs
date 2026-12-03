@@ -184,7 +184,7 @@ public partial class App : Application
         Box(new(-0.7f, 0.7f, -3f), new(0.7f, 1.7f, 2f), walls, walls, roof, roof);
         int houseIndices = indices.Count - hullIndices;
         // Ship exports carry an armour model: a see-through shell without a texture that lies on the hull.
-        // It is left out when the model is loaded; drawn, it would cover the skin of the hull.
+        // It is hidden when the model is loaded; drawn, it would cover the skin of the hull.
         Box(new(-1.25f, -0.55f, -9.05f), new(1.25f, 0.75f, 9.05f), walls, walls, walls, walls);
         int armourIndices = indices.Count - hullIndices - houseIndices;
 
@@ -449,9 +449,11 @@ public partial class App : Application
                 return;
             }
             // The model file holds a third box around the hull, with the material of an armour model.
-            if (studio.Model.TriangleCount != 24 || studio.Model.Materials.Any(GltfLoader.IsArmor))
+            if (studio.Model.VisibleTriangleCount != 24 || studio.Model.TriangleCount != 36
+                || studio.Model.Parts.Any(part => part.Hidden != (part.Material is { } material && GltfLoader.IsArmor(material))))
             {
-                Fail($"The armour box of the generated model was not left out: {studio.Model.TriangleCount} triangles loaded, 24 expected.");
+                Fail($"The armour box of the generated model was not hidden: {studio.Model.VisibleTriangleCount} of "
+                    + $"{studio.Model.TriangleCount} triangles shown, 24 of 36 expected.");
                 return;
             }
             var picker = FindByName<ComboBox>(window, "SheetPicker");
@@ -465,6 +467,38 @@ public partial class App : Application
             studio.Step = StudioStep.Files;
             await Task.Delay(3000);
             Capture(window, Path.Combine(folder, "Studio-files.png"));
+
+            // The mesh list of the model: hull, deckhouse, and the hidden armour box. A click in the middle of the
+            // preview meets a shown mesh. With the deckhouse hidden too, the cleaned model file holds the hull alone.
+            var meshList = FindByName<ListBox>(window, "MeshList");
+            var viewport = FindByName<Controls.ShipViewport>(window, "Viewport");
+            var meshes = studio.MeshItems;
+            bool listed = meshes.Count == 3 && meshes.Select(m => m.Shown).SequenceEqual([true, true, false]) && meshes[2].Info.Armor
+                && meshes.All(m => m.Info.DuplicateOf is null) && meshList is { IsVisible: true };
+            int clicked = viewport is null ? -2 : viewport.PartAt(new Point(viewport.ActualWidth / 2, viewport.ActualHeight / 2));
+            studio.SelectMeshOfPart(1);
+            bool selected = listed && ReferenceEquals(studio.SelectedMesh, meshes[1]) && ReferenceEquals(studio.HighlightedPart, studio.Model.Parts[1]);
+            meshList?.BringIntoView();
+            await Task.Delay(1500);
+            Capture(window, Path.Combine(folder, "Studio-meshes.png"));
+            if (listed) meshes[1].Shown = false;
+            string cleanedPath = Path.Combine(work, "SmokeShip_cleaned.glb");
+            bool cleanedSaved = listed && studio.Model.VisibleTriangleCount == 12 && await studio.SaveCleanedModelAsync(cleanedPath);
+            var cleanedModel = cleanedSaved ? GltfLoader.Load(cleanedPath, ImageIO.DecodeModelImage) : null;
+            bool cleaned = cleanedModel is { Parts.Count: 1, TriangleCount: 12 } && cleanedModel.Materials.Single().Name == "Hull"
+                && File.Exists(Path.Combine(work, "SmokeShip_cleaned.removed.txt"))
+                && new FileInfo(cleanedPath).Length < new FileInfo(Path.Combine(models, "SmokeShip.glb")).Length;
+            await Task.Delay(1200);
+            Capture(window, Path.Combine(folder, "Studio-meshes-hidden.png"));
+            if (listed) meshes[1].Shown = true;
+            studio.SelectedMesh = null;
+            if (!listed || clicked is not (0 or 1) || !selected || !cleanedSaved || !cleaned)
+            {
+                Fail($"The mesh list failed. Three meshes listed with the armour box hidden: {listed} ({meshes.Count} listed). "
+                    + $"Part under the middle of the preview: {clicked}. Selected and highlighted: {selected}. "
+                    + $"Cleaned model saved: {cleanedSaved}. It holds the hull alone and is smaller: {cleaned}.");
+                return;
+            }
             studio.Step = StudioStep.Look;
             await Task.Delay(1500);
             Capture(window, Path.Combine(folder, "Studio-model.png"));

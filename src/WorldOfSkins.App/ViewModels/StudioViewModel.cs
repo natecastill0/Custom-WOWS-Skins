@@ -159,6 +159,7 @@ public sealed partial class StudioViewModel : ObservableObject
             Raise(nameof(NextStepLabel));
             Raise(nameof(HasNextStep));
             Raise(nameof(PickOnModel));
+            Raise(nameof(HighlightedPart));
             CommandManager.InvalidateRequerySuggested();
         }
     }
@@ -193,6 +194,7 @@ public sealed partial class StudioViewModel : ObservableObject
             AssignTargets(reset: true);
             SyncSelectedModelFile();
             RebuildSheetItems();
+            RebuildMeshItems();
             RaiseSourceState();
         }
     }
@@ -533,7 +535,7 @@ public sealed partial class StudioViewModel : ObservableObject
     public bool ShowUvHint => HasBaseTexture && !HasCustomModel;
 
     public string ModelLabel => HasCustomModel
-        ? $"{Path.GetFileName(Recipe.ModelPath)} · {_model.TriangleCount:N0} triangles"
+        ? $"{Path.GetFileName(Recipe.ModelPath)} · {_model.VisibleTriangleCount:N0} triangles"
         : "Built-in hull";
 
     public string ExportSizeLabel => Active.Base is { } b ? $"Matches the source texture: {b.Width} × {b.Height}" : "";
@@ -948,6 +950,7 @@ public sealed partial class StudioViewModel : ObservableObject
             bool flip = Recipe.FlipModelV;
             bool gltf = Path.GetExtension(path).Equals(".glb", StringComparison.OrdinalIgnoreCase);
             var model = await Task.Run(() => gltf ? GltfLoader.Load(path, ImageIO.DecodeModelImage) : ObjLoader.Load(path, flip));
+            ApplyRememberedMeshes(model, path);
             _loading = true;
             Recipe.ModelPath = path;
             _loading = false;

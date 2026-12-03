@@ -23,6 +23,7 @@ public partial class StudioView : UserControl
             return true;
         };
         Viewport.PickEnded += () => _viewModel?.EndStampDrag();
+        Viewport.PartClicked = index => _viewModel?.SelectMeshOfPart(index);
         Loaded += (_, _) =>
         {
             _window = Window.GetWindow(this);
@@ -52,6 +53,12 @@ public partial class StudioView : UserControl
     private void OnViewResetRequested(object? sender, EventArgs e) => Viewport.ResetView();
 
     private void OnResetView(object sender, RoutedEventArgs e) => Viewport.ResetView();
+
+    /// <summary>Brings the selected mesh into view, also when it was selected by a click on the ship.</summary>
+    private void OnMeshSelected(object sender, SelectionChangedEventArgs e)
+    {
+        if (sender is ListBox { SelectedItem: { } item } list) list.ScrollIntoView(item);
+    }
 
     private static bool HasFiles(DragEventArgs e) => e.Data.GetDataPresent(DataFormats.FileDrop);
 

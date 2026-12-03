@@ -33,10 +33,30 @@ public sealed class PartMaterial
     public string TextureKey => BaseColorImage is { Length: > 0 } image ? image : Name;
 }
 
+/// <summary>Place of a part in a glTF file: the node that shows it, that node's mesh, and the primitive in the mesh.</summary>
+public readonly record struct MeshSource(int Node, int Mesh, int Primitive);
+
 /// <summary>Indexed triangle mesh with one UV set.</summary>
 public sealed class MeshPart(SurfaceKind kind)
 {
     public SurfaceKind Kind { get; } = kind;
+
+    /// <summary>Name of the mesh in the model file. Empty for built-in hulls.</summary>
+    public string Name { get; init; } = "";
+
+    /// <summary>Names of the nodes from the root of the scene to the node that shows the mesh, separated by slashes.</summary>
+    public string NodePath { get; init; } = "";
+
+    /// <summary>Place of the part in the model file, for glTF files.</summary>
+    public MeshSource? Source { get; init; }
+
+    /// <summary>
+    /// True to leave the part out of the preview. The geometry stays loaded. The armour model of a ship export
+    /// starts hidden.
+    /// </summary>
+    public bool Hidden { get; set; }
+
+    public int TriangleCount => Indices.Count / 3;
     public List<float> Positions { get; } = [];
     public List<float> Uvs { get; } = [];
 
@@ -77,6 +97,9 @@ public sealed class ShipModel
     }
 
     public int TriangleCount => Parts.Sum(p => p.Indices.Count / 3);
+
+    /// <summary>Triangles of the parts that are not hidden.</summary>
+    public int VisibleTriangleCount => Parts.Where(p => !p.Hidden).Sum(p => p.Indices.Count / 3);
 
     public void ComputeBounds()
     {

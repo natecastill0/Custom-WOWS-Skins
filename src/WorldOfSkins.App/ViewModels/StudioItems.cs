@@ -480,3 +480,40 @@ public sealed class PatternLibrary
         lock (_gate) return _images.TryGetValue(path, out var image) ? image : null;
     }
 }
+
+/// <summary>One mesh of the model in the mesh list of the Files step.</summary>
+public sealed class MeshItem(MeshInfo info, MeshPart part, Action<MeshItem> changed) : ObservableObject
+{
+    public MeshInfo Info { get; } = info;
+    public MeshPart Part { get; } = part;
+    public string Name => Info.Name;
+
+    /// <summary>The node path, when it says more than the name.</summary>
+    public string Path => Info.NodePath == Info.Name ? "" : Info.NodePath;
+    public bool HasPath => Path.Length > 0;
+
+    public string Detail =>
+        $"{Info.Triangles:N0} triangles · {(Info.Material.Length > 0 ? Info.Material : "no material")} · "
+        + (Info.NoTexture ? "no texture" : $"{Info.TextureWidth} × {Info.TextureHeight}");
+
+    public string Flags { get; } = string.Join(" · ", MeshCleanup.Flags(info));
+    public bool HasFlags => Flags.Length > 0;
+
+    /// <summary>Text the filter of the list is compared with.</summary>
+    public string SearchText { get; } = $"{info.Name} {info.NodePath} {info.Material} {string.Join(' ', MeshCleanup.Flags(info))}";
+
+    public bool Shown
+    {
+        get => !Part.Hidden;
+        set
+        {
+            if (value == !Part.Hidden) return;
+            Part.Hidden = !value;
+            Raise();
+            changed(this);
+        }
+    }
+
+    /// <summary>Reads the state again after the part was changed from outside.</summary>
+    public void Refresh() => Raise(nameof(Shown));
+}

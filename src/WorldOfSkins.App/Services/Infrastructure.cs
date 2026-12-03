@@ -77,6 +77,12 @@ public sealed class AppSettings
     /// <summary>Direction of the light in the 3D preview, in degrees around the ship.</summary>
     public double PreviewLight { get; set; }
 
+    /// <summary>
+    /// Meshes hidden in the mesh list, per model file: the full path in upper case, and the keys of its hidden
+    /// meshes. A model without an entry shows every mesh except its armour model.
+    /// </summary>
+    public Dictionary<string, string[]> HiddenMeshes { get; set; } = [];
+
     public static AppSettings Load()
     {
         try

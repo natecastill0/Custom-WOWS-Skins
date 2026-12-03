@@ -57,6 +57,28 @@ public class ModelPickerTests
     }
 
     [Fact]
+    public void A_hidden_part_is_passed_over()
+    {
+        var hull = new PartMaterial { Name = "hull" };
+        var model = new ShipModel { HasAuthoredUvs = true };
+        model.Parts.Add(Square(0, hull));
+        model.Parts.Add(Square(1, new PartMaterial { Name = "shell" }));
+        bool Shows(MeshPart part) => part.Material == hull;
+        var origin = new Vector3(1, 1, 5);
+        var toward = new Vector3(0, 0, -1);
+
+        Assert.Null(ModelPicker.Pick(model, Shows, _ => true, origin, toward));
+        Assert.Equal(1, ModelPicker.PickPart(model, origin, toward));
+
+        model.Parts[1].Hidden = true;
+        Assert.NotNull(ModelPicker.Pick(model, Shows, _ => true, origin, toward));
+        Assert.Equal(0, ModelPicker.PickPart(model, origin, toward));
+
+        Assert.Equal(-1, ModelPicker.PickPart(model, new Vector3(5, 5, 5), toward));
+        Assert.Equal(-1, ModelPicker.PickPart(model, origin, Vector3.Zero));
+    }
+
+    [Fact]
     public void Repeating_coordinates_land_in_the_first_tile()
     {
         var part = new MeshPart(SurfaceKind.Textured);

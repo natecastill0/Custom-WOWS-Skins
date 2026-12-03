@@ -18,7 +18,7 @@ cbuffer Object : register(b1)
 {
     float4x4 World;
     float4 BaseColor;   // rgb linear colour, a 1 to use the albedo map
-    float4 Finish;      // x roughness, y metallic
+    float4 Finish;      // x roughness, y metallic, z 1 to tint the part as selected
     float4 Flags;       // x 1 with a normal map, y 1 with a metallic-roughness map, z alpha cutoff, w 1 when blended
 };
 // The screen passes reuse Flags: blur direction in xy; occlusion scale and radius in xy; occlusion and bloom strength in xy.
@@ -435,6 +435,11 @@ float4 ShadeShip(ShipVS i, float3 camera)
     color += (diffuse * ambient + environment * EnvironmentBrdf(f0, roughness, nov) * horizonFade) * occlusion;
 
     float alpha = Flags.w > 0.5 ? lerp(1.0, texel.a, BaseColor.a) : 1.0;
+    // The mesh selected in the mesh list: a blue tint, stronger toward its outline, and never fully see-through.
+    float rim = saturate(1.0 - nov);
+    rim *= rim;
+    color = lerp(color, float3(0.10, 0.50, 1.10), Finish.z * (0.42 + 0.40 * rim));
+    alpha = max(alpha, Finish.z * 0.6);
     return float4(Fog(color, v, dist), alpha);
 }
 
@@ -480,27 +485,37 @@ FloorVS FloorVertex(float3 position : POSITION)
 float GridLine(float2 p, float cell, float thickness)
 {
     float2 cellPos = p / cell;
-    float2 pixel = max(fwidth(cellPos), float2(1e-5, 1e-5));
-    float2 toLine = abs(frac(cellPos - 0.5) - 0.5) / pixel;
-    // Lines thinner than a pixel fade out instead of flickering.
-    return (1.0 - saturate(min(toLine.x, toLine.y) - thickness)) * saturate(0.5 / max(pixel.x, pixel.y));
+    float2 perPixel = max(fwidth(cellPos), float2(1e-5, 1e-5));
+    float2 toLine = abs(frac(cellPos - 0.5) - 0.5) / perPixel;
+    // Each direction fades out on its own before its lines run together.
+    float2 drawn = (1.0 - saturate(toLine - thickness)) * saturate(1.0 - perPixel * 3.0);
+    return max(drawn.x, drawn.y);
 }
 
-// Shadow of the ship and an optional grid of 10 and 50 metre cells, blended over the backdrop.
+// A faint pool of light below the ship that carries its shadow, and an optional grid of 10 and 50 metre
+// cells, blended over the backdrop.
 float4 FloorPixel(FloorVS i) : SV_Target
 {
     float reach = max(Scene.w, 40.0);
-    float fade = 1.0 - smoothstep(reach * 0.55, reach * 1.35, length(i.world.xz));
+    float dist = length(i.world.xz);
+    float fade = 1.0 - smoothstep(reach * 0.55, reach * 1.35, dist);
+    // Seen from the side the floor shrinks to a line: fade it out there.
+    float3 toCamera = normalize(CameraPos.xyz - i.world);
+    float facing = saturate(toCamera.y * 5.0);
 
     float sunShadow = 1.0 - Shadow(i.light, 0.002);
     // Soft contact shadow below the hull, from the waterline ellipse.
     float contact = 1.0 - smoothstep(0.55, 1.45, length(i.world.xz / max(Hull.xy, float2(1.0, 1.0))));
-    float shade = saturate(sunShadow * 0.42 + contact * 0.30) * fade;
+    float shade = saturate(sunShadow * 0.8 + contact * 0.45);
 
-    float grid = saturate(GridLine(i.world.xz, 10.0, 0.6) * 0.10 + GridLine(i.world.xz, 50.0, 0.9) * 0.16) * fade * Scene.z;
+    float pool = (1.0 - smoothstep(reach * 0.10, reach * 1.05, dist)) * 0.13 * facing;
+    float lit = pool * (1.0 - shade);
+    float dark = shade * 0.5 * fade * facing;
+    float grid = saturate(GridLine(i.world.xz, 10.0, 0.25) * 0.05 + GridLine(i.world.xz, 50.0, 0.4) * 0.10)
+        * fade * facing * Scene.z;
 
-    float alpha = grid + shade * (1.0 - grid);
-    float3 color = float3(0.42, 0.47, 0.54) * grid / max(alpha, 1e-4);
+    float alpha = saturate(lit + dark + grid);
+    float3 color = (float3(0.36, 0.41, 0.48) * lit + float3(0.34, 0.40, 0.48) * grid) / max(alpha, 1e-4);
     return float4(color, alpha);
 }
 

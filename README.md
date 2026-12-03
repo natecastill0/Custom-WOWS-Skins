@@ -28,7 +28,8 @@ The screenshot is captured by the smoke test on a build machine without a graphi
 - **Show skin** switch above the preview: turn it off to see the ship without the skin
 - Four built-in hulls (destroyer, cruiser, battleship, carrier)
 - Import of ship textures (DDS, PNG, JPEG, BMP, TIFF)
-- Import of a ship model (binary glTF `.glb` or Wavefront OBJ) to preview the skin on the ship's own geometry and UV layout. GLB files keep their base colour, normal, and metallic-roughness textures. The armour model of a ship export is left out.
+- Import of a ship model (binary glTF `.glb` or Wavefront OBJ) to preview the skin on the ship's own geometry and UV layout. GLB files keep their base colour, normal, and metallic-roughness textures. The armour model of a ship export starts hidden.
+- Mesh list for GLB models: every mesh with its name, node path, triangle count, material, and texture size; flags for the armour model, meshes without a texture, levels of detail, duplicates, and overlapping meshes; show and hide per mesh or in bulk; select in the list or by a click on the ship; a copy of the model file without the hidden meshes
 - Models folder: every `.glb` file in the folder is listed in Studio. The model whose file name fits an added texture is loaded with it.
 - Build to the game's `res_mods` folder, to a ZIP file, or to a folder, with a log and a list of the files written
 - Export of one texture to DDS (BC1, BC3, uncompressed BGRA, with mipmaps) or PNG
@@ -111,6 +112,28 @@ The folder holds ship models as binary glTF (`.glb`) files, in any number. Subfo
 2. Pick a model from the list under **Models folder**. The list is read again each time it opens.
 
 When textures are added and no model is loaded, the model whose file name fits the texture name is loaded: `Lepanto.glb` fits `ISB007_Lepanto_1945_a.dds`. Letters and digits are compared, and the longest fitting name wins.
+
+### Mesh list
+
+With a GLB model loaded, **Meshes of the model** in the Files step lists every mesh of the file.
+
+| Action | How |
+|---|---|
+| Hide or show a mesh | The checkbox of the mesh. The preview follows at once. |
+| Select | Click the mesh in the list, or on the ship in the 3D preview while the Files step is open. The selected mesh is tinted blue, and the list scrolls to it. |
+| Filter | Type part of a name, node path, material, or flag, such as `armour` or `no texture`. Several words must all fit. |
+| **Show all**, **Hide all**, **Invert** | Act on the meshes that the list shows with the current filter |
+| **Solo** | Shows the selected mesh alone |
+| **Keep highest LOD** | Hides meshes that show an object at a lower level of detail than another mesh. Levels are read from names such as `Hull_LOD1`; 0 is the most detailed. |
+| **Hide duplicates** | Hides meshes with the same triangles in the same place as an earlier mesh |
+| **Hide untextured** | Hides meshes whose material has no base colour image |
+| **Save cleaned model** | Writes a copy of the model file without the hidden meshes, and `<name>.removed.txt` with one line per removed mesh. Materials, textures, and vertex data that only the removed meshes used are left out of the copy. The loaded file is not changed. |
+
+Flags: `armour` (the armour model of a ship export, hidden after loading), `no texture`, `LOD n`, `duplicate`, and `overlaps` (another mesh has nearly the same bounding box).
+
+The hidden meshes are remembered per model file, for the 200 files used last. A model that is back in its state after loading has no entry.
+
+Hiding a mesh changes the preview and the cleaned copy only. A built skin is the same, and stamps are still cut off at the borders of hidden parts.
 
 ### Editing stamps
 
@@ -206,11 +229,11 @@ Do not attach textures or models unpacked from the game. Name the ship and the t
 | `src/WorldOfSkins.Core` | Pattern rendering, DDS and PNG codecs, game detection, mod installer, hull meshes. No Windows dependencies. |
 | `src/WorldOfSkins.App` | WPF app: views, view models, controls |
 | `tests/WorldOfSkins.Core.Tests` | xUnit tests for the core library |
-| `tools/RenderPreview` | Console tool that renders pattern sheets, hull previews, and the app icon |
+| `tools/RenderPreview` | Console tool that renders pattern sheets, hull previews, and the app icon, and checks the mesh list and the cleaned copy of a model file (`meshes <file.glb> <folder>`) |
 
 ## Smoke test
 
-`WorldOfSkins.exe --smoke-test <folder>` opens each page and walks through the Studio steps with generated files: two textures of a made-up ship in an unpacked folder, a model of two boxes with an armour box around the hull, a pattern image, and a stamp image. It builds the skin to a folder and to a ZIP file, compares the files with the originals by name and size, hides and shows the skin on a built-in hull and on the model, opens the skin again from its saved form, saves screenshots to the folder, writes `result.txt`, and exits with code 0 on success. The GitHub Actions workflow runs it on a Windows runner.
+`WorldOfSkins.exe --smoke-test <folder>` opens each page and walks through the Studio steps with generated files: two textures of a made-up ship in an unpacked folder, a model of two boxes with an armour box around the hull, a pattern image, and a stamp image. It moves, undoes, and locks a stamp, moves the preview camera to fixed positions with and without the sea, hides a mesh in the mesh list, and saves and reloads a cleaned model. It builds the skin to a folder and to a ZIP file, compares the files with the originals by name and size, hides and shows the skin on a built-in hull and on the model, opens the skin again from its saved form, saves screenshots to the folder, writes `result.txt`, and exits with code 0 on success. The GitHub Actions workflow runs it on a Windows runner.
 
 ## Releases
 
@@ -237,7 +260,9 @@ Pushing a tag named `v<version>` runs the workflow, then publishes the built exe
 - The scale of game model exports is estimated at 13.5 metres per unit.
 - Embedded model textures are reduced to 2048 pixels on the longer side.
 - Game models are not read from the game files.
-- The armour model of a ship export is recognised by its materials: see-through, without a texture, and named `armor_…`. This was checked with one WoWS Toolkit export (12 armour meshes, 6,616 triangles). An armour model with other material names is drawn as an opaque shell over the ship.
+- The armour model of a ship export is recognised by its materials: see-through, without a texture, and named `armor_…`. This was checked with one WoWS Toolkit export (12 armour meshes, 6,616 triangles). An armour model with other material names is drawn as an opaque shell over the ship until its meshes are hidden in the mesh list.
+- The mesh list and the cleaned copy were checked with generated models, and with one WoWS Toolkit export through `tools/RenderPreview meshes` (498 meshes; the copy without the 12 armour meshes loads with the same geometry and materials as the kept meshes). That export has no levels of detail, duplicates, or untextured meshes besides the armour model, so those three actions have run on generated models only. The cleaned copy has not been opened in another glTF program.
+- The mesh list is for GLB files. An OBJ model is one mesh. A GLB file that uses an extension other than material extensions and the texture transform keeps the data of removed meshes in the cleaned copy.
 - The file layout was checked against the colour, ambient occlusion, and metal-gloss textures of one ship and its guns. Generated headers equal the headers of that ship's eight colour texture files byte for byte; other ships were not compared. Normal maps use BC7 and cannot be read or written.
 - Installed files have not been loaded in the game client yet.
 

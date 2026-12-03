@@ -42,7 +42,7 @@ public sealed unsafe class SceneRenderer : IDisposable
         public Vector4 BaseColor, Finish, Flags;
     }
 
-    private sealed record ShipPart(ID3D11Buffer Vertices, uint VertexCount, SurfaceKind Kind, PartMaterial? Material);
+    private sealed record ShipPart(ID3D11Buffer Vertices, uint VertexCount, SurfaceKind Kind, PartMaterial? Material, MeshPart Source);
 
     private sealed class GpuMaterial : IDisposable
     {
@@ -228,6 +228,12 @@ public sealed unsafe class SceneRenderer : IDisposable
     public float ShipDraft { get; private set; } = 8;
 
     /// <summary>
+    /// True when the length of the model runs along Z, as in ship exports from the game: bow toward negative Z,
+    /// starboard toward positive X. False when it runs along X: bow toward positive X, starboard toward positive Z.
+    /// </summary>
+    public bool LengthAlongZ { get; private set; }
+
+    /// <summary>
     /// True to show the ship in open space: no sea and no sky, a plain backdrop, even light, and the whole hull
     /// down to the keel. False to show it at sea.
     /// </summary>
@@ -241,6 +247,9 @@ public sealed unsafe class SceneRenderer : IDisposable
 
     /// <summary>Turns the light around the ship, in degrees. Zero is the default direction.</summary>
     public float LightAngle { get; set; }
+
+    /// <summary>Part of the model that is drawn with a blue tint, or null. Hidden parts are not drawn.</summary>
+    public MeshPart? Highlight { get; set; }
 
     public Rgb DeckColor { get; set; } = new(0x7A, 0x62, 0x48);
 
@@ -343,7 +352,7 @@ public sealed unsafe class SceneRenderer : IDisposable
             if (part.Indices.Count == 0) continue;
             float[] vertices = MeshBaker.Bake(part);
             _parts.Add(new ShipPart(_device.CreateBuffer(vertices, BindFlags.VertexBuffer), (uint)(vertices.Length / MeshBaker.Stride),
-                part.Kind, part.Material));
+                part.Kind, part.Material, part));
             if (part.Material is { } source && !_materials.ContainsKey(source)) _materials[source] = Upload(source);
         }
 
@@ -362,6 +371,7 @@ public sealed unsafe class SceneRenderer : IDisposable
         ShipLength = longest * scale;
         ShipHeight = Math.Max(1f, (model.Max.Y - waterline) * scale);
         ShipDraft = Math.Max(0f, (waterline - model.Min.Y) * scale);
+        LengthAlongZ = sizeZ > sizeX;
         _hullHalf = sizeX >= sizeZ
             ? new Vector2(sizeX * scale / 2, Math.Max(0.5f, sizeZ * scale / 2))
             : new Vector2(Math.Max(0.5f, sizeX * scale / 2), sizeZ * scale / 2);
@@ -489,7 +499,7 @@ public sealed unsafe class SceneRenderer : IDisposable
         _context.UpdateSubresource(in shadowObject, _objectBuffer);
         foreach (var part in _parts)
         {
-            if (part.Material is { Blend: true }) continue;
+            if (part.Source.Hidden || part.Material is { Blend: true }) continue;
             _context.IASetVertexBuffer(0, part.Vertices, MeshBaker.Stride * sizeof(float));
             _context.Draw(part.VertexCount, 0);
         }
@@ -629,7 +639,7 @@ public sealed unsafe class SceneRenderer : IDisposable
     {
         foreach (var part in _parts)
         {
-            if ((part.Material?.Blend ?? false) != blended) continue;
+            if (part.Source.Hidden || (part.Material?.Blend ?? false) != blended) continue;
             var constants = Material(part.Kind);
             var albedo = _albedoSrv!;
             ID3D11ShaderResourceView normalMap = _neutralSrv, metalRoughMap = _neutralSrv;
@@ -658,6 +668,7 @@ public sealed unsafe class SceneRenderer : IDisposable
             _context.PSSetShaderResource(4, normalMap);
             _context.PSSetShaderResource(5, metalRoughMap);
             constants.World = _world;
+            if (ReferenceEquals(part.Source, Highlight)) constants.Finish.Z = 1;
             _context.UpdateSubresource(in constants, _objectBuffer);
             _context.IASetVertexBuffer(0, part.Vertices, MeshBaker.Stride * sizeof(float));
             _context.Draw(part.VertexCount, 0);
