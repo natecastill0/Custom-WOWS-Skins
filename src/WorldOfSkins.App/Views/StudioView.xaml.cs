@@ -35,9 +35,17 @@ public partial class StudioView : UserControl
         };
         DataContextChanged += (_, e) =>
         {
-            if (_viewModel is not null) _viewModel.ViewResetRequested -= OnViewResetRequested;
+            if (_viewModel is not null)
+            {
+                _viewModel.ViewResetRequested -= OnViewResetRequested;
+                _viewModel.ViewRequested -= Viewport.SetView;
+            }
             _viewModel = e.NewValue as StudioViewModel;
-            if (_viewModel is not null) _viewModel.ViewResetRequested += OnViewResetRequested;
+            if (_viewModel is not null)
+            {
+                _viewModel.ViewResetRequested += OnViewResetRequested;
+                _viewModel.ViewRequested += Viewport.SetView;
+            }
         };
     }
 

@@ -10,9 +10,26 @@ using WorldOfSkins.Core;
 
 namespace WorldOfSkins.App.Controls;
 
-/// <summary>Orbit-camera preview of a <see cref="ShipModel"/> at sea, drawn by <see cref="SceneRenderer"/>.</summary>
+/// <summary>Camera positions the preview can jump to.</summary>
+public enum ViewPreset { Quarter, Side, Top, Bow, Stern }
+
+/// <summary>
+/// Orbit-camera preview of a <see cref="ShipModel"/>, in open space or at sea, drawn by <see cref="SceneRenderer"/>.
+/// </summary>
 public partial class ShipViewport : UserControl
 {
+    public static readonly DependencyProperty WaterProperty =
+        DependencyProperty.Register(nameof(Water), typeof(bool), typeof(ShipViewport),
+            new PropertyMetadata(false, (d, _) => ((ShipViewport)d).OnSceneChanged()));
+
+    public static readonly DependencyProperty FloorProperty =
+        DependencyProperty.Register(nameof(Floor), typeof(bool), typeof(ShipViewport),
+            new PropertyMetadata(true, (d, _) => ((ShipViewport)d)._nextFrame = 0));
+
+    public static readonly DependencyProperty LightAngleProperty =
+        DependencyProperty.Register(nameof(LightAngle), typeof(double), typeof(ShipViewport),
+            new PropertyMetadata(0.0, (d, _) => ((ShipViewport)d)._nextFrame = 0));
+
     public static readonly DependencyProperty ModelProperty =
         DependencyProperty.Register(nameof(Model), typeof(ShipModel), typeof(ShipViewport),
             new PropertyMetadata(null, (d, _) => { var v = (ShipViewport)d; v._modelDirty = true; v._resetOnModel = true; }));
@@ -82,6 +99,15 @@ public partial class ShipViewport : UserControl
     public bool PaintDecks { get => (bool)GetValue(PaintDecksProperty); set => SetValue(PaintDecksProperty, value); }
     public bool AutoRotate { get => (bool)GetValue(AutoRotateProperty); set => SetValue(AutoRotateProperty, value); }
     public string? SkinTarget { get => (string?)GetValue(SkinTargetProperty); set => SetValue(SkinTargetProperty, value); }
+
+    /// <summary>True to show the ship at sea. False to show it in open space, down to the keel.</summary>
+    public bool Water { get => (bool)GetValue(WaterProperty); set => SetValue(WaterProperty, value); }
+
+    /// <summary>True to draw the shadow of the ship and a grid on a floor below the keel, in the view without the sea.</summary>
+    public bool Floor { get => (bool)GetValue(FloorProperty); set => SetValue(FloorProperty, value); }
+
+    /// <summary>Turns the light around the ship, in degrees.</summary>
+    public double LightAngle { get => (double)GetValue(LightAngleProperty); set => SetValue(LightAngleProperty, value); }
 
     /// <summary>
     /// Live textures for the materials of the model other than <see cref="SkinTarget"/>, keyed by texture key.
@@ -190,6 +216,9 @@ public partial class ShipViewport : UserControl
         _renderer.PaintDecks = PaintDecks;
         _renderer.DeckColor = DeckColor;
         _renderer.SkinTarget = SkinTarget;
+        _renderer.Studio = !Water;
+        _renderer.ShowFloor = _renderer.ShowGrid = Floor;
+        _renderer.LightAngle = (float)LightAngle;
 
         var dpi = VisualTreeHelper.GetDpi(this);
         double fit = Math.Min(1, MaxPixels / Math.Max(1, Math.Max(Surface.ActualWidth * dpi.DpiScaleX, Surface.ActualHeight * dpi.DpiScaleY)));
@@ -310,18 +339,65 @@ public partial class ShipViewport : UserControl
         double yaw = _yaw * Math.PI / 180, pitch = _pitch * Math.PI / 180;
         var offset = new Vector3((float)(Math.Cos(pitch) * Math.Cos(yaw)), (float)Math.Sin(pitch), (float)(Math.Cos(pitch) * Math.Sin(yaw)));
         var position = _target + offset * (float)_distance;
-        // Stay above the swell.
-        position.Y = Math.Max(position.Y, 1.5f);
+        // At sea, stay above the swell.
+        if (Water) position.Y = Math.Max(position.Y, 1.5f);
         return position;
     }
 
-    /// <summary>Returns the camera to the default three-quarter view.</summary>
-    public void ResetView()
+    /// <summary>Lowest camera angle in degrees: just above the sea, or from below the keel without it.</summary>
+    private double MinPitch => Water ? 1 : -80;
+
+    private const double MaxPitch = 89;
+
+    /// <summary>The sea hides what is below the waterline: keep the camera and its target above it.</summary>
+    private void OnSceneChanged()
     {
-        float height = _renderer?.ShipHeight ?? 30;
-        _target = new Vector3(0, Math.Clamp(height * 0.22f, 2f, 14f), 0);
-        _yaw = 35; _pitch = 14;
-        _distance = _extent * 0.5 / Math.Tan(HorizontalFov / 2);
+        if (Water)
+        {
+            _pitch = Math.Clamp(_pitch, MinPitch, MaxPitch);
+            _target.Y = Math.Max(_target.Y, 0.5f);
+        }
+        _nextFrame = 0;
+    }
+
+    /// <summary>Returns the camera to the default three-quarter view.</summary>
+    public void ResetView() => SetView(ViewPreset.Quarter);
+
+    /// <summary>Moves the camera to a fixed position around the ship, far enough to show all of it.</summary>
+    public void SetView(ViewPreset preset)
+    {
+        float height = _renderer?.ShipHeight ?? 30, draft = Water ? 0 : _renderer?.ShipDraft ?? 0;
+        double tan = Math.Tan(HorizontalFov / 2);
+        double aspect = Surface.ActualHeight > 8 ? Surface.ActualWidth / Surface.ActualHeight : 16 / 9.0;
+        // Distance at which a width, or a height, fills nine tenths of the view.
+        double Fit(double width, double tall) => Math.Max(width, tall * aspect) * 0.5 / tan / 0.9;
+        double beam = _extent * 0.16, tall = height + draft;
+        float middle = (height - draft) / 2;
+        switch (preset)
+        {
+            case ViewPreset.Side:
+                (_yaw, _pitch, _distance) = (90, Water ? 4 : 0, Fit(_extent, tall));
+                _target = new Vector3(0, middle, 0);
+                break;
+            case ViewPreset.Top:
+                // Bow to the right. The camera cannot look straight down: its up direction would be undefined.
+                (_yaw, _pitch, _distance) = (90, MaxPitch, Fit(_extent, beam));
+                _target = new Vector3(0, middle, 0);
+                break;
+            case ViewPreset.Bow:
+                (_yaw, _pitch, _distance) = (0, Water ? 6 : 4, Fit(beam, tall) + _extent * 0.5);
+                _target = new Vector3(0, middle, 0);
+                break;
+            case ViewPreset.Stern:
+                (_yaw, _pitch, _distance) = (180, Water ? 6 : 4, Fit(beam, tall) + _extent * 0.5);
+                _target = new Vector3(0, middle, 0);
+                break;
+            default:
+                _target = new Vector3(0, Water ? Math.Clamp(height * 0.22f, 2f, 14f) : Math.Clamp(middle, 0f, 14f), 0);
+                (_yaw, _pitch, _distance) = (35, 14, _extent * 0.5 / tan);
+                break;
+        }
+        _distance = Math.Clamp(_distance, _extent * 0.08, _extent * 12);
         _nextFrame = 0;
     }
 
@@ -354,7 +430,7 @@ public partial class ShipViewport : UserControl
         if (e.LeftButton == MouseButtonState.Pressed)
         {
             _yaw = (_yaw + dx * 0.35) % 360;
-            _pitch = Math.Clamp(_pitch + dy * 0.3, 1, 85);
+            _pitch = Math.Clamp(_pitch + dy * 0.3, MinPitch, MaxPitch);
         }
         else if (e.RightButton == MouseButtonState.Pressed || e.MiddleButton == MouseButtonState.Pressed)
         {
@@ -366,7 +442,7 @@ public partial class ShipViewport : UserControl
             float scale = (float)(_distance * 2 * Math.Tan(HorizontalFov / 2) / Math.Max(1, Surface.ActualWidth));
             _target += (-right * (float)dx + up * (float)dy) * scale;
             float reach = (float)_extent * 2;
-            _target = Vector3.Clamp(_target, new Vector3(-reach, 0.5f, -reach), new Vector3(reach, reach, reach));
+            _target = Vector3.Clamp(_target, new Vector3(-reach, Water ? 0.5f : -reach, -reach), new Vector3(reach, reach, reach));
         }
         _nextFrame = 0;
     }

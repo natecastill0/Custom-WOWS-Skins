@@ -1,5 +1,5 @@
-// Scene shaders: sky, ship (physically based), ocean with ship reflections, shadow depth,
-// ambient occlusion, bloom, tone mapping.
+// Scene shaders: sky, ship (physically based), ocean with ship reflections, the backdrop and floor of the
+// studio view, shadow depth, ambient occlusion, bloom, tone mapping.
 #pragma pack_matrix(row_major)
 
 cbuffer Frame : register(b0)
@@ -11,6 +11,7 @@ cbuffer Frame : register(b0)
     float4 SunDir;      // xyz direction toward the sun, w exposure
     float4 SunColor;    // rgb radiance
     float4 Hull;        // xy half length and half beam at the waterline in metres, z shadow texel size
+    float4 Scene;       // x 1 for the studio view without the sea, y height of its floor, z 1 to draw the floor grid, w ship length
 };
 
 cbuffer Object : register(b1)
@@ -96,8 +97,15 @@ float3 Sky(float3 d, float clouds, float disc)
     return lerp(color, float3(0.03, 0.08, 0.12), below * below * (3.0 - 2.0 * below));
 }
 
+// Surroundings of the studio view: a soft box, light above and darker below, without colour of its own.
+float3 StudioLight(float3 d)
+{
+    return lerp(float3(0.20, 0.21, 0.23), float3(0.92, 0.94, 0.98), smoothstep(-0.35, 0.85, d.y));
+}
+
 float3 Irradiance(float3 n)
 {
+    if (Scene.x > 0.5) return lerp(float3(0.30, 0.31, 0.33), float3(0.66, 0.68, 0.71), n.y * 0.5 + 0.5);
     float3 skyAverage = float3(0.36, 0.48, 0.66);
     float3 sea = float3(0.06, 0.11, 0.14) + SunColor.rgb * 0.02;
     return lerp(sea, skyAverage, n.y * 0.5 + 0.5);
@@ -105,6 +113,7 @@ float3 Irradiance(float3 n)
 
 float3 Fog(float3 color, float3 view, float dist)
 {
+    if (Scene.x > 0.5) return color;
     float amount = 1.0 - exp(-dist * 0.00015);
     float3 toward = normalize(float3(-view.x, 0.03, -view.z));
     return lerp(color, Sky(toward, 0.0, 0.0), amount);
@@ -176,6 +185,14 @@ ScreenVS ScreenVertex(uint id : SV_VertexID)
 
 float4 SkyPixel(ScreenVS i) : SV_Target
 {
+    if (Scene.x > 0.5)
+    {
+        // Backdrop of the studio view: a vertical gradient, a little lighter behind the ship.
+        float t = i.ndc.y * 0.5 + 0.5;
+        float3 backdrop = lerp(float3(0.017, 0.021, 0.028), float3(0.043, 0.055, 0.079), smoothstep(0.0, 1.0, t));
+        backdrop += float3(0.020, 0.024, 0.030) * saturate(1.0 - length(i.ndc * float2(0.75, 1.1)));
+        return float4(backdrop, 1.0);
+    }
     float4 farPoint = mul(float4(i.ndc, 1.0, 1.0), InvViewProj);
     float3 d = normalize(farPoint.xyz / farPoint.w - CameraPos.xyz);
     return float4(Sky(d, 1.0, 1.0), 1.0);
@@ -387,7 +404,7 @@ float4 ShadeShip(ShipVS i, float3 camera)
     roughness = clamp(roughness, 0.06, 1.0);
 
     // Wet band above the waterline.
-    float wet = 1.0 - smoothstep(0.2, 2.4, i.world.y + 0.9 * Noise2(i.world.xz * 0.3));
+    float wet = (1.0 - smoothstep(0.2, 2.4, i.world.y + 0.9 * Noise2(i.world.xz * 0.3))) * (1.0 - Scene.x);
     albedo *= lerp(1.0, 0.6, wet);
     roughness = lerp(roughness, 0.16, wet);
 
@@ -408,9 +425,12 @@ float4 ShadeShip(ShipVS i, float3 camera)
 
     // Sky light, darker in the lee of the sun where the ship shades itself.
     float occlusion = lerp(0.72, 1.0, shadow) * lerp(0.75, 1.0, saturate(i.world.y / 6.0));
+    // Out of the water the whole hull is lit evenly.
+    occlusion = lerp(occlusion, lerp(0.86, 1.0, shadow), Scene.x);
     float3 ambient = Irradiance(n);
     float3 r = reflect(-v, n);
-    float3 environment = lerp(Sky(r, 0.0, 0.0), ambient, saturate(roughness * 1.15));
+    float3 surroundings = Scene.x > 0.5 ? StudioLight(r) : Sky(r, 0.0, 0.0);
+    float3 environment = lerp(surroundings, ambient, saturate(roughness * 1.15));
     float horizonFade = saturate(1.0 + dot(r, face));
     color += (diffuse * ambient + environment * EnvironmentBrdf(f0, roughness, nov) * horizonFade) * occlusion;
 
@@ -435,6 +455,53 @@ float4 ReflectPixel(ShipVS i) : SV_Target
 {
     clip(i.world.y);
     return ShadeShip(i, CameraPos.xyz * float3(1.0, -1.0, 1.0));
+}
+
+// ---------------------------------------------------------------- studio floor
+
+struct FloorVS
+{
+    float4 pos : SV_Position;
+    float3 world : TEXCOORD0;
+    float4 light : TEXCOORD1;
+};
+
+// The disc of the ocean, flat, at the height of the keel.
+FloorVS FloorVertex(float3 position : POSITION)
+{
+    FloorVS o;
+    float3 world = float3(position.x, Scene.y, position.z);
+    o.world = world;
+    o.pos = mul(float4(world, 1.0), ViewProj);
+    o.light = mul(float4(world, 1.0), LightViewProj);
+    return o;
+}
+
+float GridLine(float2 p, float cell, float thickness)
+{
+    float2 cellPos = p / cell;
+    float2 pixel = max(fwidth(cellPos), float2(1e-5, 1e-5));
+    float2 toLine = abs(frac(cellPos - 0.5) - 0.5) / pixel;
+    // Lines thinner than a pixel fade out instead of flickering.
+    return (1.0 - saturate(min(toLine.x, toLine.y) - thickness)) * saturate(0.5 / max(pixel.x, pixel.y));
+}
+
+// Shadow of the ship and an optional grid of 10 and 50 metre cells, blended over the backdrop.
+float4 FloorPixel(FloorVS i) : SV_Target
+{
+    float reach = max(Scene.w, 40.0);
+    float fade = 1.0 - smoothstep(reach * 0.55, reach * 1.35, length(i.world.xz));
+
+    float sunShadow = 1.0 - Shadow(i.light, 0.002);
+    // Soft contact shadow below the hull, from the waterline ellipse.
+    float contact = 1.0 - smoothstep(0.55, 1.45, length(i.world.xz / max(Hull.xy, float2(1.0, 1.0))));
+    float shade = saturate(sunShadow * 0.42 + contact * 0.30) * fade;
+
+    float grid = saturate(GridLine(i.world.xz, 10.0, 0.6) * 0.10 + GridLine(i.world.xz, 50.0, 0.9) * 0.16) * fade * Scene.z;
+
+    float alpha = grid + shade * (1.0 - grid);
+    float3 color = float3(0.42, 0.47, 0.54) * grid / max(alpha, 1e-4);
+    return float4(color, alpha);
 }
 
 // ---------------------------------------------------------------- ocean

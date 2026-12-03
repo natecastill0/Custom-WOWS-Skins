@@ -96,6 +96,7 @@
                                     ExtraSkins="{Binding ExtraSkins}" PickOnDrag="{Binding PickOnModel}"
                                     DeckColor="{Binding Recipe.DeckColor}" PaintDecks="{Binding Recipe.PaintDecks}"
                                     AutoRotate="{Binding AutoRotate}" SkinTarget="{Binding PreviewSkinTarget}"
+                                    Water="{Binding ShowWater}" Floor="{Binding ShowFloor}" LightAngle="{Binding LightAngle}"
                                     Visibility="{Binding Show3D, Converter={StaticResource BoolToVis}}" />
 
                     <Grid Margin="28" Visibility="{Binding ShowFlat, Converter={StaticResource BoolToVis}}">
@@ -117,6 +118,32 @@
                             Background="#E61F2730" BorderBrush="#33FFFFFF" BorderThickness="1" IsHitTestVisible="False"
                             Visibility="{Binding SkinHidden, Converter={StaticResource BoolToVis}}">
                         <TextBlock Text="Skin hidden" Foreground="#FFFFFFFF" FontSize="12" />
+                    </Border>
+
+                    <!-- Camera positions and scene options of the 3D preview -->
+                    <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="12" Padding="6" CornerRadius="6"
+                            Background="#D91A222B" BorderBrush="#33FFFFFF" BorderThickness="1"
+                            Visibility="{Binding Show3D, Converter={StaticResource BoolToVis}}">
+                        <StackPanel Width="150">
+                            <UniformGrid Rows="1" Columns="4">
+                                <Button Style="{StaticResource WosOverlayButton}" Content="Side" Command="{Binding ViewCommand}" CommandParameter="Side"
+                                        ToolTip="View from the starboard side" />
+                                <Button Style="{StaticResource WosOverlayButton}" Content="Top" Command="{Binding ViewCommand}" CommandParameter="Top"
+                                        ToolTip="View from above, bow to the right" />
+                                <Button Style="{StaticResource WosOverlayButton}" Content="Bow" Command="{Binding ViewCommand}" CommandParameter="Bow"
+                                        ToolTip="View from ahead" />
+                                <Button Style="{StaticResource WosOverlayButton}" Content="Stern" Command="{Binding ViewCommand}" CommandParameter="Stern"
+                                        ToolTip="View from astern" />
+                            </UniformGrid>
+                            <CheckBox Style="{StaticResource WosOverlayCheck}" Content="Water" IsChecked="{Binding ShowWater}" Margin="2,6,0,0"
+                                      ToolTip="Show the ship at sea. Off: open space, with the whole hull down to the keel." />
+                            <CheckBox Style="{StaticResource WosOverlayCheck}" Content="Shadow and grid" IsChecked="{Binding ShowFloor}" Margin="2,2,0,0"
+                                      IsEnabled="{Binding NoWater}"
+                                      ToolTip="Draw the shadow of the ship and a grid of 10 and 50 metre cells below it. Without the sea only." />
+                            <TextBlock Text="Light direction" Foreground="#CCFFFFFF" FontSize="12" Margin="2,6,0,0" />
+                            <Slider Minimum="-180" Maximum="180" Value="{Binding LightAngle}" Margin="0,0,0,0" SmallChange="5" LargeChange="30"
+                                    AutomationProperties.Name="Light direction" ToolTip="Turn the light around the ship" />
+                        </StackPanel>
                     </Border>
 
                     <ProgressBar IsIndeterminate="True" Height="3" VerticalAlignment="Top" Margin="8,0"

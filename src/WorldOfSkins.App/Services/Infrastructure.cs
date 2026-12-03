@@ -68,6 +68,15 @@ public sealed class AppSettings
     /// <summary>Folder that holds ship models (.glb). Null for the default folder.</summary>
     public string? ModelsFolder { get; set; }
 
+    /// <summary>True to show the ship at sea in the 3D preview. False to show it in open space.</summary>
+    public bool PreviewWater { get; set; }
+
+    /// <summary>True to draw the shadow of the ship and a grid below it in the preview without the sea.</summary>
+    public bool PreviewFloor { get; set; } = true;
+
+    /// <summary>Direction of the light in the 3D preview, in degrees around the ship.</summary>
+    public double PreviewLight { get; set; }
+
     public static AppSettings Load()
     {
         try

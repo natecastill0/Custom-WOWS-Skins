@@ -22,7 +22,9 @@ The screenshot is captured by the smoke test on a build machine without a graphi
 - Files by drag and drop: textures, a model, pattern images, stamp images, folders, and ZIP archives are sorted by their file names
 - Checks on added files: a coloured test grid in place of a game texture, and textures taken from `res_mods`, are reported
 - Ship profile for the Italian battleship Lepanto: named areas, deck outlines, a cover for the red and white marking stripes, preset stamp placements, and a default colour grade
-- 3D preview at sea with orbit, zoom, pan, and turntable, rendered with Direct3D 11: physically based shading, sun shadows, animated ocean with ship reflections, procedural sky, ambient occlusion, bloom, filmic tone mapping. Every texture of the skin shows on its part of the model.
+- 3D preview with orbit, zoom, pan, and turntable, rendered with Direct3D 11: physically based shading, sun shadows, ambient occlusion, bloom, filmic tone mapping. Every texture of the skin shows on its part of the model.
+- Two scenes for the 3D preview: open space with a plain backdrop, even light, and the whole hull down to the keel, or the sea with an animated ocean, ship reflections, and a procedural sky
+- Camera positions for the 3D preview (side, top, bow, stern), a shadow and a grid of 10 and 50 metre cells below the ship, and a slider for the direction of the light
 - **Show skin** switch above the preview: turn it off to see the ship without the skin
 - Four built-in hulls (destroyer, cruiser, battleship, carrier)
 - Import of ship textures (DDS, PNG, JPEG, BMP, TIFF)
@@ -131,6 +133,19 @@ With an imported model, a stamp is cut off at the border of the part of the ship
 
 Without a model, and with the built-in hulls, stamps are drawn whole. The colours of a texture do not show where a part ends: a striped deck is one part in several colours.
 
+### 3D preview
+
+The panel in the upper right corner of the 3D preview sets the camera and the scene. The settings are kept between sessions.
+
+| Control | Effect |
+|---|---|
+| **Side**, **Top**, **Bow**, **Stern** | Move the camera to the starboard side, above the ship (bow to the right), ahead, or astern, at a distance that shows the whole ship |
+| **Water** | Off (default): the ship in open space, in even light, with the hull visible down to the keel and from below. On: the ship at sea. |
+| **Shadow and grid** | Draw the shadow of the ship and a grid of 10 and 50 metre cells on a floor below the keel. Without the sea only. |
+| **Light direction** | Turn the light around the ship |
+
+Above the preview, the turntable button rotates the ship and the reset button returns to the three-quarter view. Drag to orbit, scroll to zoom, right-drag to pan. The far clipping plane follows the size of the ship in open space.
+
 ### Preview without the skin
 
 Turn off **Show skin** (the eye button above the preview) to see the ship without the skin. A **Skin hidden** label shows in the preview. Turn the switch on again to show the skin.
@@ -207,6 +222,7 @@ Pushing a tag named `v<version>` runs the workflow, then publishes the built exe
 - The built-in hulls are generic shapes. They do not match the UV layout of game textures; import the ship's model for that.
 - The preview does not use the game's engine. Lighting, water, and sky are separate implementations and differ from the client.
 - Ship reflections, ambient occlusion, and bloom were checked on the Windows software rasterizer with the built-in hulls. They have not been run on a graphics adapter yet.
+- The camera positions look along one axis with a perspective camera. There is no orthographic view, and the top view is tilted by one degree.
 - GLB import was checked with one WoWS Toolkit export (a battleship: 355,069 triangles, 83 materials) through the loader and the development rasterizer in `tools/RenderPreview`. The Direct3D preview has been run with the built-in hulls and with a generated model of two boxes with two textures, not with a ship export. Normal maps are read with the glTF convention (+Y up).
 - Colour areas are found by colour alone. Parts of a texture that share the colour of the hull paint are painted with it. The detection was checked with the hull and deckhouse textures of one ship.
 - Stamps are drawn in texture space. Parts of a model that use the same texels, such as mirrored port and starboard sides, all show a stamp placed on one of them.

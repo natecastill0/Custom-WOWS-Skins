@@ -469,6 +469,22 @@ public partial class App : Application
             await Task.Delay(1500);
             Capture(window, Path.Combine(folder, "Studio-model.png"));
 
+            // The fixed camera positions of the preview without the sea, then the same ship at sea.
+            foreach (var preset in new[] { Controls.ViewPreset.Side, Controls.ViewPreset.Top, Controls.ViewPreset.Bow })
+            {
+                studio.RequestView(preset);
+                await Task.Delay(1500);
+                Capture(window, Path.Combine(folder, $"Studio-view-{preset}.png"));
+            }
+            bool water = studio.ShowWater;
+            studio.ShowWater = true;
+            studio.RequestView(Controls.ViewPreset.Quarter);
+            await Task.Delay(2500);
+            Capture(window, Path.Combine(folder, "Studio-sea.png"));
+            studio.ShowWater = water;
+            studio.RequestView(Controls.ViewPreset.Quarter);
+            await Task.Delay(800);
+
             // With the skin hidden, no texture of the skin is on the model, and it shows the images stored in it.
             studio.ShowSkin = false;
             await Task.Delay(2500);
