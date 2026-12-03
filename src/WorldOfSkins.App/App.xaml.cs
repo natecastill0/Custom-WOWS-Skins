@@ -1,7 +1,9 @@
+using System.ComponentModel;
 using System.IO;
 using System.Numerics;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -25,7 +27,7 @@ public partial class App : Application
         {
             if (smokeFolder is not null) Controls.ShipViewport.FixedQuality = true;
             var settings = AppSettings.Load();
-            SettingsViewModel.ApplyTheme(smokeFolder is null ? settings.Theme : "Dark");
+            SettingsViewModel.ApplyTheme(smokeFolder is null ? settings.Look : ThemeService.Default);
             var main = new MainViewModel(settings);
             var window = new MainWindow { DataContext = main };
             MainWindow = window;
@@ -335,14 +337,42 @@ public partial class App : Application
                 await Task.Delay(900);
                 Capture(window, Path.Combine(folder, $"{page}.png"));
             }
+
+            // The App theme list on the Settings page: every look, the look of the app selected, and the open list.
+            main.Page = AppPage.Settings;
+            await Task.Delay(400);
+            var themes = FindByName<ComboBox>(window, "ThemePicker");
+            if (themes is null || themes.Items.Count != ThemeService.Looks.Count
+                || themes.SelectedItem is not string shown || !ThemeService.Looks.Contains(shown) || !LookIsApplied(ThemeService.Default))
+            {
+                Fail($"The App theme list holds {themes?.Items.Count ?? 0} of {ThemeService.Looks.Count} looks, "
+                    + $"shows {themes?.SelectedItem ?? "nothing"}; the applied look is {ThemeService.Current}, with its dictionaries last: {ThemeService.IsCustomActive}.");
+                return;
+            }
+            themes.IsDropDownOpen = true;
+            await Task.Delay(700);
+            // The list is a window of its own, so it is drawn over the capture when it has opened.
+            var themeList = (themes.Template.FindName("PART_Popup", themes) as Popup)?.Child as FrameworkElement;
+            Capture(window, Path.Combine(folder, "Settings-themes.png"), themeList);
+            themes.IsDropDownOpen = false;
+
             main.Page = AppPage.Studio;
             studio.Show3D = false;
             await Task.Delay(600);
             Capture(window, Path.Combine(folder, "Studio-texture.png"));
-            SettingsViewModel.ApplyTheme("Light");
+            SettingsViewModel.ApplyTheme(ThemeService.WindowsLight);
             studio.Show3D = true;
             await Task.Delay(2500);
             Capture(window, Path.Combine(folder, "Studio-light.png"));
+            bool light = LookIsApplied(ThemeService.WindowsLight);
+            SettingsViewModel.ApplyTheme(ThemeService.Default);
+            await Task.Delay(800);
+            if (!light || !LookIsApplied(ThemeService.Default))
+            {
+                Fail($"Windows light and then the look of the app were applied: Windows light took effect {light}, "
+                    + $"the look is now {ThemeService.Current}, theme mode {ThemeMode}, with its dictionaries last: {ThemeService.IsCustomActive}.");
+                return;
+            }
 
             // The switch above the preview hides the skin. A built-in hull without a source texture turns plain grey.
             var skinImage = studio.Texture;
@@ -672,9 +702,35 @@ public partial class App : Application
             studio.Step = StudioStep.Build;
             string output = Path.Combine(work, "out");
             string zip = Path.Combine(work, "smoke_res_mods.zip");
-            if (!await studio.BuildToFolderAsync(output) || !await studio.BuildZipAsync(zip))
+            // The build bar: its first value, whether a value went back, and one capture at the first step past the start.
+            string? buildStep = null;
+            double firstProgress = -1, lastProgress = -1;
+            bool backwards = false;
+            void WatchBuild(object? sender, PropertyChangedEventArgs e)
+            {
+                if (e.PropertyName != nameof(StudioViewModel.BuildStatus) || !studio.IsBuilding) return;
+                if (firstProgress < 0) firstProgress = studio.BuildProgress;
+                backwards |= studio.BuildProgress < lastProgress;
+                lastProgress = studio.BuildProgress;
+                if (buildStep is not null || studio.BuildProgress <= 0) return;
+                buildStep = studio.BuildStatus;
+                window.UpdateLayout();
+                Capture(window, Path.Combine(folder, "Studio-building.png"));
+            }
+            studio.PropertyChanged += WatchBuild;
+            bool savedFolder = await studio.BuildToFolderAsync(output);
+            studio.PropertyChanged -= WatchBuild;
+            if (!savedFolder || !await studio.BuildZipAsync(zip))
             {
                 Fail("The build did not finish.\n" + studio.BuildLog);
+                return;
+            }
+            if (buildStep is null || !buildStep.StartsWith("Texture ", StringComparison.Ordinal) || firstProgress != 0 || backwards
+                || studio.IsBuilding || studio.BuildProgress < 1)
+            {
+                Fail($"The build bar starts at 0, names the texture being built, never goes back, and ends full and hidden. "
+                    + $"First value {firstProgress:0.00}, step captured: {buildStep ?? "none"}, went back {backwards}, "
+                    + $"still building {studio.IsBuilding}, last value {studio.BuildProgress:0.00}.");
                 return;
             }
             foreach (var (relative, length) in originals)
@@ -772,7 +828,28 @@ public partial class App : Application
         }
     }
 
-    private static void Capture(Window window, string file)
+    /// <summary>
+    /// True when a look is the applied one: the theme mode it stands for, and the palette of the World of Skins look
+    /// present for that look only.
+    /// </summary>
+    private bool LookIsApplied(string look)
+    {
+        bool palette = TryFindResource("WosWindowBackgroundBrush") is SolidColorBrush;
+        if (ThemeService.Current != look) return false;
+        return look switch
+        {
+            ThemeService.Custom => ThemeMode == ThemeMode.Dark && ThemeService.IsCustomActive && palette,
+            ThemeService.WindowsLight => ThemeMode == ThemeMode.Light && !palette,
+            ThemeService.WindowsDark => ThemeMode == ThemeMode.Dark && !palette,
+            _ => ThemeMode == ThemeMode.System && !palette,
+        };
+    }
+
+    /// <summary>
+    /// Saves a picture of the content of the window. <paramref name="popup"/> is the content of an open drop-down
+    /// list or menu: it lives in a window of its own and is drawn at its place over the picture.
+    /// </summary>
+    private static void Capture(Window window, string file, FrameworkElement? popup = null)
     {
         if (window.Content is not FrameworkElement root) return;
         var dpi = VisualTreeHelper.GetDpi(root);
@@ -781,9 +858,18 @@ public partial class App : Application
         var visual = new DrawingVisual();
         using (var context = visual.RenderOpen())
         {
-            // The window backdrop is drawn by the system, so paint a stand-in behind the content.
-            context.DrawRectangle(new SolidColorBrush(Color.FromRgb(0x20, 0x20, 0x20)), null, new Rect(0, 0, root.ActualWidth, root.ActualHeight));
+            // The content has no background of its own. Behind it goes the colour of the window, or a stand-in
+            // when the window is see-through for a backdrop drawn by the system.
+            var backdrop = window.Background is SolidColorBrush { Color.A: 255 } solid ? solid.Color : Color.FromRgb(0x20, 0x20, 0x20);
+            context.DrawRectangle(new SolidColorBrush(backdrop), null, new Rect(0, 0, root.ActualWidth, root.ActualHeight));
             context.DrawRectangle(new VisualBrush(root), null, new Rect(0, 0, root.ActualWidth, root.ActualHeight));
+            if (popup is not null && popup.ActualWidth > 0 && PresentationSource.FromVisual(popup) is not null)
+            {
+                var origin = root.PointToScreen(new Point(0, 0));
+                var corner = popup.PointToScreen(new Point(0, 0));
+                double left = (corner.X - origin.X) / dpi.DpiScaleX, top = (corner.Y - origin.Y) / dpi.DpiScaleY;
+                context.DrawRectangle(new VisualBrush(popup), null, new Rect(left, top, popup.ActualWidth, popup.ActualHeight));
+            }
         }
         bitmap.Render(visual);
         var encoder = new PngBitmapEncoder();

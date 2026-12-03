@@ -32,12 +32,12 @@ The screenshot is captured by the smoke test on a build machine without a graphi
 - Import of a ship model (binary glTF `.glb` or Wavefront OBJ) to preview the skin on the ship's own geometry and UV layout. GLB files keep their base colour, normal, and metallic-roughness textures. The armour model of a ship export starts hidden.
 - Mesh list for GLB models: every mesh with its name, node path, triangle count, material, and texture size; flags for the armour model, meshes without a texture, levels of detail, duplicates, and overlapping meshes; show and hide per mesh or in bulk; select in the list or by a click on the ship; a copy of the model file without the hidden meshes
 - Models folder: every `.glb` file in the folder is listed in Studio. The model whose file name fits an added texture is loaded with it.
-- Build to the game's `res_mods` folder, to a ZIP file, or to a folder, with a log and a list of the files written
+- Build to the game's `res_mods` folder, to a ZIP file, or to a folder, with a progress bar that names the texture being built, a log, and a list of the files written
 - Export of one texture to DDS (BC1, BC3, uncompressed BGRA, with mipmaps) or PNG
 - Detection of the Steam install, the current build folder, and its `res_mods` folder
 - Install and removal of skins, with a backup of any file that is replaced
 - Skin library stored as `.wosskin` JSON files
-- Light, dark, and system themes using the WPF Fluent theme and the Windows accent color
+- App theme choices: World of Skins (dark, with brass and cyan accents; the default), Windows (system), Windows light, and Windows dark. The Windows choices use the WPF Fluent theme and the Windows accent color.
 
 ## Download
 
@@ -45,7 +45,7 @@ Download `WorldOfSkins.exe` from the [releases page](https://github.com/natecast
 
 ## Requirements
 
-- Windows 10 version 1809 or later. The Mica backdrop requires Windows 11.
+- Windows 10 version 1809 or later. The Mica backdrop of the Windows themes and the title bar color of the World of Skins theme require Windows 11.
 - A graphics adapter with Direct3D 11 support for the 3D preview. Without one, the preview runs on the Windows software rasterizer at reduced resolution.
 - .NET 10 SDK to build. The published executable is self-contained.
 
@@ -227,6 +227,16 @@ Do not add textures from `res_mods`. Those files may already be modified; the ap
 
 Each game update creates a new build folder. Install skins again after an update. **Game → Installed skins** lists and removes installed files.
 
+### App theme
+
+**Settings → App theme** sets the look of the app. The choice is applied at once and stored with the settings.
+
+- **World of Skins** (default): dark panels, brass for the primary actions and the selected step, cyan for the keyboard focus. Buttons, check boxes, sliders, lists, and menus are drawn by the app. The window keeps the title bar of Windows; on Windows 11 the title bar takes the color of the window.
+- **Windows (system)**: the WPF Fluent theme in the mode Windows is set to, with the Windows accent color.
+- **Windows light** and **Windows dark**: the WPF Fluent theme in that mode.
+
+The preview area of Studio is dark in every theme. A settings file written before the theme list existed starts with World of Skins.
+
 ## Data locations
 
 | Data | Location |
@@ -256,7 +266,7 @@ Do not attach textures or models unpacked from the game. Name the ship and the t
 
 ## Smoke test
 
-`WorldOfSkins.exe --smoke-test <folder>` opens each page and walks through the Studio steps with generated files: two textures of a made-up ship in an unpacked folder, a model of two boxes with an armour box around the hull, a pattern image, and a stamp image. It adds an area over the whole texture and a rectangle with a fitted image, moves and sizes the rectangle, and compares the painted texture with the image. It moves, undoes, and locks a stamp, moves the preview camera to fixed positions with and without the sea, hides a mesh in the mesh list, and saves and reloads a cleaned model. It builds the skin to a folder and to a ZIP file, compares the files with the originals by name and size, reads the image fitted to a part of a texture back from the built file, hides and shows the skin on a built-in hull and on the model, opens the skin again from its saved form, saves screenshots to the folder, writes `result.txt`, and exits with code 0 on success. The GitHub Actions workflow runs it on a Windows runner.
+`WorldOfSkins.exe --smoke-test <folder>` opens each page and walks through the Studio steps with generated files: two textures of a made-up ship in an unpacked folder, a model of two boxes with an armour box around the hull, a pattern image, and a stamp image. It adds an area over the whole texture and a rectangle with a fitted image, moves and sizes the rectangle, and compares the painted texture with the image. It moves, undoes, and locks a stamp, moves the preview camera to fixed positions with and without the sea, hides a mesh in the mesh list, and saves and reloads a cleaned model. It opens the App theme list, switches to Windows light and back to the World of Skins theme, and checks that each took effect. It builds the skin to a folder and to a ZIP file, checks that the build progress bar starts empty, names a texture, and ends full, compares the files with the originals by name and size, reads the image fitted to a part of a texture back from the built file, hides and shows the skin on a built-in hull and on the model, opens the skin again from its saved form, saves screenshots to the folder, writes `result.txt`, and exits with code 0 on success. The GitHub Actions workflow runs it on a Windows runner.
 
 ## Releases
 

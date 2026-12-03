@@ -27,6 +27,10 @@ public sealed partial class StudioViewModel
     private int _overlayVersion;
     private string _buildLog = "";
     private IReadOnlyList<BuildFileRow> _buildFiles = [];
+    private bool _isBuilding;
+    private double _buildProgress;
+    private string _buildStatus = "";
+    private int _buildId;
 
     // ---- Stamps ----
 
@@ -422,6 +426,35 @@ public sealed partial class StudioViewModel
 
     public bool HasBuildLog => _buildLog.Length > 0;
 
+    /// <summary>True from the start of a build until its files are written, installed, or the build has failed.</summary>
+    public bool IsBuilding { get => _isBuilding; private set => Set(ref _isBuilding, value); }
+
+    /// <summary>How far the build is, from 0 to 1. Painting and encoding the textures take it to 0.95.</summary>
+    public double BuildProgress { get => _buildProgress; private set => Set(ref _buildProgress, value); }
+
+    /// <summary>The step of the build that is running, such as <c>Texture 2 of 3: Hull, painting</c>.</summary>
+    public string BuildStatus { get => _buildStatus; private set => Set(ref _buildStatus, value); }
+
+    /// <summary>Share of the build bar that painting and encoding fill. The rest is writing the files.</summary>
+    private const double TextureShare = 0.95;
+
+    /// <summary>Shows a step of the running build. A step that lies before the one shown is left out.</summary>
+    private void ShowBuildStep(double progress, string status)
+    {
+        if (!_isBuilding || progress < _buildProgress) return;
+        BuildProgress = progress;
+        BuildStatus = status;
+    }
+
+    /// <summary>Ends the build bar: full, then hidden.</summary>
+    private void EndBuild()
+    {
+        if (!_isBuilding) return;
+        BuildProgress = 1;
+        BuildStatus = "";
+        IsBuilding = false;
+    }
+
     /// <summary>The files the last build wrote, with their sizes.</summary>
     public IReadOnlyList<BuildFileRow> BuildFiles { get => _buildFiles; private set { _buildFiles = value; Raise(); Raise(nameof(HasBuildFiles)); } }
 
@@ -555,17 +588,31 @@ public sealed partial class StudioViewModel
         var rows = new List<BuildFileRow>();
         var built = new List<BuiltTexture>();
         Begin();
+        BuildProgress = 0;
+        BuildStatus = "Preparing";
+        IsBuilding = true;
+        // Made here, on the thread of the window, so that the steps reported by the build arrive on it.
+        int id = ++_buildId;
+        IProgress<(double Progress, string Status)> steps = new Progress<(double Progress, string Status)>(step =>
+        {
+            if (id == _buildId) ShowBuildStep(step.Progress, step.Status);
+        });
+        bool done = false;
         try
         {
             var total = Stopwatch.StartNew();
             await Task.Run(() =>
             {
-                foreach (var job in jobs)
+                for (int index = 0; index < jobs.Count; index++)
                 {
+                    var job = jobs[index];
+                    string step = $"Texture {index + 1} of {jobs.Count}: {job.Title}";
+                    steps.Report((TextureShare * index / jobs.Count, step + ", painting"));
                     var watch = Stopwatch.StartNew();
                     var image = SkinRenderer.Render(job.Recipe, job.Width, job.Height, job.Base, 3,
                         stampImage: _stampImages.Resolve, islands: job.Islands, fillImage: _patternImages.Resolve);
                     double painted = watch.Elapsed.TotalSeconds;
+                    steps.Report((TextureShare * (index + 0.5) / jobs.Count, step + ", encoding"));
                     watch.Restart();
                     Dictionary<string, byte[]> files;
                     if (job.Plan.Any(f => f.Original is not null))
@@ -598,6 +645,8 @@ public sealed partial class StudioViewModel
             log.AppendLine($"{rows.Count} files, {Megabytes(built.Sum(b => b.Files.Values.Sum(f => f.LongLength)))}, {total.Elapsed.TotalSeconds:0.0} s");
             BuildFiles = rows;
             BuildLog = log.ToString().TrimEnd();
+            ShowBuildStep(TextureShare, "Writing the files");
+            done = true;
             return built;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or OutOfMemoryException
@@ -610,6 +659,8 @@ public sealed partial class StudioViewModel
         }
         finally
         {
+            // After a build that worked the bar stays until the files are written: the caller ends it.
+            if (!done) EndBuild();
             End();
         }
     }
@@ -645,6 +696,7 @@ public sealed partial class StudioViewModel
         }
         finally
         {
+            EndBuild();
             End();
         }
     }
@@ -686,6 +738,7 @@ public sealed partial class StudioViewModel
         }
         finally
         {
+            EndBuild();
             End();
         }
     }
@@ -709,6 +762,7 @@ public sealed partial class StudioViewModel
         }
         finally
         {
+            EndBuild();
             End();
         }
     }

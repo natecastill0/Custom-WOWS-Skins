@@ -18,7 +18,8 @@ public sealed class SettingsViewModel : ObservableObject
         OpenLibraryFolderCommand = new RelayCommand(() => OpenFolder(AppPaths.LibraryFolder));
     }
 
-    public IReadOnlyList<string> Themes { get; } = ["System", "Light", "Dark"];
+    /// <summary>The looks in the App theme list: the look of the app, then the Windows looks.</summary>
+    public IReadOnlyList<string> Themes { get; } = ThemeService.Looks;
     public ICommand OpenDataFolderCommand { get; }
     public ICommand OpenLibraryFolderCommand { get; }
     public string LibraryFolder => AppPaths.LibraryFolder;
@@ -41,29 +42,22 @@ public sealed class SettingsViewModel : ObservableObject
         return assembly.GetName().Version?.ToString(3) ?? "0.1.0";
     }
 
+    /// <summary>The look of the app, stored in the settings as <see cref="AppSettings.Look"/>.</summary>
     public string Theme
     {
-        get => _main.Settings.Theme;
+        get => ThemeService.Normalize(_main.Settings.Look);
         set
         {
-            if (value is null || value == _main.Settings.Theme) return;
-            _main.Settings.Theme = value;
+            if (value is null || value == _main.Settings.Look) return;
+            _main.Settings.Look = value;
             _main.Settings.Save();
             ApplyTheme(value);
             Raise();
         }
     }
 
-    public static void ApplyTheme(string theme)
-    {
-        if (Application.Current is null) return;
-        Application.Current.ThemeMode = theme switch
-        {
-            "Light" => ThemeMode.Light,
-            "Dark" => ThemeMode.Dark,
-            _ => ThemeMode.System,
-        };
-    }
+    /// <summary>Applies a look by its name in <see cref="ThemeService.Looks"/>. An unknown name gives the default look.</summary>
+    public static void ApplyTheme(string theme) => ThemeService.Apply(theme);
 
     private void OpenFolder(string folder)
     {

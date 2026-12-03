@@ -5,7 +5,7 @@
     <UserControl.Resources>
         <!-- Card for one entry of a list. -->
         <Style x:Key="StudioEntry" TargetType="Border">
-            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="CornerRadius" Value="{DynamicResource WosControlRadius}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Padding" Value="10,8,10,10" />
             <Setter Property="Margin" Value="0,0,0,8" />
@@ -145,6 +145,7 @@
                                       ToolTip="Draw the shadow of the ship and a grid of 10 and 50 metre cells below it. Without the sea only." />
                             <TextBlock Text="Light direction" Foreground="#CCFFFFFF" FontSize="12" Margin="2,6,0,0" />
                             <Slider Minimum="-180" Maximum="180" Value="{Binding LightAngle}" Margin="0,0,0,0" SmallChange="5" LargeChange="30"
+                                    Style="{StaticResource WosOverlaySlider}"
                                     AutomationProperties.Name="Light direction" ToolTip="Turn the light around the ship" />
                         </StackPanel>
                     </Border>
@@ -190,10 +191,20 @@
                     </Button>
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                    <Button Content="Back" Command="{Binding PreviousStepCommand}" MinWidth="72" />
-                    <Button Content="{Binding NextStepLabel}" Command="{Binding NextStepCommand}" Margin="8,0,0,0" MinWidth="132"
+                    <Button Command="{Binding PreviousStepCommand}" MinWidth="72">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Style="{StaticResource WosIcon}" Text="&#xE72B;" FontSize="12" Margin="0,0,8,0" />
+                            <TextBlock Text="Back" />
+                        </StackPanel>
+                    </Button>
+                    <Button Command="{Binding NextStepCommand}" Margin="8,0,0,0" MinWidth="132"
                             Style="{DynamicResource AccentButtonStyle}"
-                            Visibility="{Binding HasNextStep, Converter={StaticResource BoolToVis}}" />
+                            Visibility="{Binding HasNextStep, Converter={StaticResource BoolToVis}}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="{Binding NextStepLabel}" />
+                            <TextBlock Style="{StaticResource WosIcon}" Text="&#xE72A;" FontSize="12" Margin="8,0,0,0" />
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
             </Grid>
         </Grid>
@@ -207,15 +218,19 @@
                 </Grid.RowDefinitions>
 
                 <!-- Steps -->
-                <Border Style="{StaticResource WosSegmentHost}" Margin="16,16,16,0">
+                <Border Style="{DynamicResource WosStepHost}" Margin="16,16,16,0">
                     <UniformGrid Rows="1">
-                        <RadioButton Style="{StaticResource WosSegment}" Content="1  Files" GroupName="WosStep" Padding="4,5"
+                        <RadioButton Style="{DynamicResource WosStepTab}" Content="Files" GroupName="WosStep"
+                                     c:StepTab.Number="1" c:StepTab.Glyph="&#xE8B7;" AutomationProperties.Name="Step 1, Files"
                                      IsChecked="{Binding Step, Converter={StaticResource IsEqual}, ConverterParameter=Files}" />
-                        <RadioButton Style="{StaticResource WosSegment}" Content="2  Look" GroupName="WosStep" Padding="4,5"
+                        <RadioButton Style="{DynamicResource WosStepTab}" Content="Look" GroupName="WosStep"
+                                     c:StepTab.Number="2" c:StepTab.Glyph="&#xE771;" AutomationProperties.Name="Step 2, Look"
                                      IsChecked="{Binding Step, Converter={StaticResource IsEqual}, ConverterParameter=Look}" />
-                        <RadioButton Style="{StaticResource WosSegment}" Content="3  Placement" GroupName="WosStep" Padding="4,5"
+                        <RadioButton Style="{DynamicResource WosStepTab}" Content="Placement" GroupName="WosStep"
+                                     c:StepTab.Number="3" c:StepTab.Glyph="&#xE7C2;" AutomationProperties.Name="Step 3, Placement"
                                      IsChecked="{Binding Step, Converter={StaticResource IsEqual}, ConverterParameter=Placement}" />
-                        <RadioButton Style="{StaticResource WosSegment}" Content="4  Build" GroupName="WosStep" Padding="4,5"
+                        <RadioButton Style="{DynamicResource WosStepTab}" Content="Build" GroupName="WosStep"
+                                     c:StepTab.Number="4" c:StepTab.Glyph="&#xE90F;" AutomationProperties.Name="Step 4, Build"
                                      IsChecked="{Binding Step, Converter={StaticResource IsEqual}, ConverterParameter=Build}" />
                     </UniformGrid>
                 </Border>
@@ -234,8 +249,18 @@
                                     <TextBlock Style="{StaticResource WosCaption}" Margin="0,4,0,10"
                                                Text="Game textures (_a.dd0 or _a.dds), a ship model (.glb), pattern images, stamp images, a ZIP of them, or a folder. Files are sorted by their names: hull_pattern.png goes to the hull pattern, character.png becomes a stamp." />
                                     <StackPanel Orientation="Horizontal">
-                                        <Button Content="Add files" Command="{Binding AddFilesCommand}" Style="{DynamicResource AccentButtonStyle}" />
-                                        <Button Content="Add folder" Command="{Binding AddFolderCommand}" Margin="8,0,0,0" />
+                                        <Button Command="{Binding AddFilesCommand}" Style="{DynamicResource AccentButtonStyle}">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Style="{StaticResource WosIcon}" Text="&#xE8E5;" Margin="0,0,8,0" />
+                                                <TextBlock Text="Add files" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Command="{Binding AddFolderCommand}" Margin="8,0,0,0">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Style="{StaticResource WosIcon}" Text="&#xE8F4;" Margin="0,0,8,0" />
+                                                <TextBlock Text="Add folder" />
+                                            </StackPanel>
+                                        </Button>
                                     </StackPanel>
                                 </StackPanel>
                             </Grid>
@@ -966,16 +991,33 @@
 
                             <TextBlock Style="{StaticResource StudioHeading}" Text="Build" />
                             <TextBlock Style="{StaticResource WosCaption}" Text="{Binding Main.Game.StatusLine}" Margin="0,0,0,8" />
-                            <Button Command="{Binding InstallCommand}" Style="{DynamicResource AccentButtonStyle}" HorizontalAlignment="Stretch">
+                            <Button Command="{Binding InstallCommand}" Style="{DynamicResource AccentButtonStyle}" HorizontalAlignment="Stretch"
+                                    MinHeight="44" FontSize="15">
                                 <StackPanel Orientation="Horizontal">
-                                    <TextBlock Style="{StaticResource WosIcon}" Text="&#xE896;" Margin="0,0,8,0" />
+                                    <TextBlock Style="{StaticResource WosIcon}" Text="&#xE896;" FontSize="18" Margin="0,0,10,0" />
                                     <TextBlock Text="Install to game" />
                                 </StackPanel>
                             </Button>
                             <UniformGrid Rows="1" Columns="2" Margin="-3,8,-3,0">
-                                <Button Content="Save as ZIP" Command="{Binding SaveZipCommand}" HorizontalAlignment="Stretch" Margin="3,0" />
-                                <Button Content="Save to folder" Command="{Binding SaveFolderCommand}" HorizontalAlignment="Stretch" Margin="3,0" />
+                                <Button Command="{Binding SaveZipCommand}" HorizontalAlignment="Stretch" Margin="3,0">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Style="{StaticResource WosIcon}" Text="&#xE7B8;" Margin="0,0,8,0" />
+                                        <TextBlock Text="Save as ZIP" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Command="{Binding SaveFolderCommand}" HorizontalAlignment="Stretch" Margin="3,0">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Style="{StaticResource WosIcon}" Text="&#xE838;" Margin="0,0,8,0" />
+                                        <TextBlock Text="Save to folder" />
+                                    </StackPanel>
+                                </Button>
                             </UniformGrid>
+                            <StackPanel Margin="0,12,0,0" Visibility="{Binding IsBuilding, Converter={StaticResource BoolToVis}}">
+                                <ProgressBar Minimum="0" Maximum="1" Value="{Binding BuildProgress, Mode=OneWay}" Height="6"
+                                             AutomationProperties.Name="Build progress" />
+                                <TextBlock Style="{StaticResource WosCaption}" Text="{Binding BuildStatus}" Margin="0,6,0,0"
+                                           TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite" />
+                            </StackPanel>
                             <TextBlock Style="{StaticResource WosCaption}" Margin="0,8,0,0"
                                        Text="Install writes the files into the res_mods folder of the game build that was found, and keeps a copy of any file it replaces. The ZIP and the folder hold a res_mods folder: copy it into the game's build folder (bin\&lt;build number&gt;\) and merge when asked. Repeat after every game update." />
 

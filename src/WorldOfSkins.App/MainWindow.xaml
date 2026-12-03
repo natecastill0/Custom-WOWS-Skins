@@ -40,7 +40,7 @@
 
                 <!-- Message bar -->
                 <Border x:Name="Notice" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="24,0,24,76"
-                        MaxWidth="640" MinWidth="320" CornerRadius="4" BorderThickness="1" Padding="14,10,6,10"
+                        MaxWidth="640" MinWidth="320" CornerRadius="{DynamicResource WosControlRadius}" BorderThickness="1" Padding="14,10,6,10"
                         BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
                         Visibility="{Binding NoticeOpen, Converter={StaticResource BoolToVis}}">
                     <Border.Style>
