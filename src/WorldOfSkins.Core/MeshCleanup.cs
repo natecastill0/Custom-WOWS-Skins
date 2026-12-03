@@ -46,8 +46,11 @@ public static class MeshCleanup
             triangles[i] = part.Indices.Count / 3;
             var min = new Vector3(float.MaxValue);
             var max = new Vector3(float.MinValue);
-            for (int p = 0; p + 2 < part.Positions.Count; p += 3)
+            // Only the vertices the triangles use: the meshes of a file can share one vertex buffer.
+            foreach (int index in part.Indices)
             {
+                int p = index * 3;
+                if (p < 0 || p + 2 >= part.Positions.Count) continue;
                 var point = new Vector3(part.Positions[p], part.Positions[p + 1], part.Positions[p + 2]);
                 min = Vector3.Min(min, point);
                 max = Vector3.Max(max, point);

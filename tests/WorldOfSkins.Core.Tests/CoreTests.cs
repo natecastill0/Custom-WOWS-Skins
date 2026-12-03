@@ -1971,6 +1971,23 @@ public class MeshCleanupTests
     }
 
     [Fact]
+    public void Describe_MeasuresOnlyTheVerticesTheTrianglesUse()
+    {
+        // Two meshes that share one vertex buffer and use different vertices of it, as the primitives of one glTF mesh can.
+        MeshPart Shared(string name, int first)
+        {
+            var part = new MeshPart(SurfaceKind.Textured) { Name = name, NodePath = name, Material = Painted };
+            part.AddVertex(0, 0, 0, 0, 0); part.AddVertex(10, 10, 10, 1, 1); part.AddVertex(0, 10, 0, 0, 1);
+            part.AddVertex(40, 40, 40, 0, 0); part.AddVertex(42, 42, 42, 1, 1); part.AddVertex(40, 42, 40, 0, 1);
+            for (int i = 0; i < 12; i++) part.Indices.AddRange([first, first + 1, first + 2]);
+            return part;
+        }
+
+        var meshes = MeshCleanup.Describe(Model(Shared("Hull", 0), Shared("House", 3), Shared("HullCopy", 0)));
+        Assert.Equal([2, null, 0], meshes.Select(m => m.Overlaps));
+    }
+
+    [Fact]
     public void Describe_GivesRepeatedMeshesDistinctKeys()
     {
         var meshes = MeshCleanup.Describe(Model(Part("Gun", "Ship/Gun", Painted, 0, 1, 4), Part("Gun", "Ship/Gun", Painted, 5, 6, 4),

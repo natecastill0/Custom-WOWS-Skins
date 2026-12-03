@@ -555,9 +555,10 @@ public partial class App : Application
 
             // The mesh list: the deckhouse switched off, the choice kept when the model is read again, and all shown.
             var meshes = studio.MeshItems;
-            if (meshes.Count != 2 || meshes.Any(m => !m.IsVisible) || meshes.Any(m => m.Info.Untextured))
+            if (meshes.Count != 2 || meshes.Any(m => !m.IsVisible) || meshes.Any(m => m.Info.Untextured || m.Info.Overlaps is not null))
             {
-                Fail($"The generated model has 2 textured meshes, all shown; {meshes.Count} were listed, {meshes.Count(m => m.IsVisible)} shown.");
+                Fail($"The generated model has 2 textured meshes in different places, all shown; {meshes.Count} were listed, "
+                    + $"{meshes.Count(m => m.IsVisible)} shown, {meshes.Count(m => m.Info.Overlaps is not null)} marked as overlapping.");
                 return;
             }
             meshes[1].IsVisible = false;
