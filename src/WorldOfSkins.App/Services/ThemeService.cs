@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Shell;
+using System.Windows.Threading;
 
 namespace WorldOfSkins.App;
 
@@ -52,6 +53,9 @@ public static class ThemeService
 
     /// <summary>Windows that draw their own title bar in the World of Skins look.</summary>
     private static readonly ConditionalWeakTable<Window, object> Framed = new();
+
+    /// <summary>Windows whose own frame was taken off and whose system frame is not brought back yet.</summary>
+    private static readonly ConditionalWeakTable<Window, object> Unframed = new();
 
     /// <summary>
     /// True on a window that has no title bar of the system at the moment and shows its own. Set by this class;
@@ -102,6 +106,12 @@ public static class ThemeService
         if (app is null) return;
         look = Normalize(look);
         var merged = app.Resources.MergedDictionaries;
+        // A window gives up its own frame before the theme changes. A change of the theme gives the window a new
+        // template, and the frame must not be taken off between that change and the first layout of the template.
+        if (look != Custom)
+        {
+            foreach (Window window in app.Windows) RemoveFrame(window);
+        }
         if (look == Custom)
         {
             app.ThemeMode = ThemeMode.Dark;
@@ -177,7 +187,6 @@ public static class ThemeService
     {
         bool custom = Current == Custom;
         bool frame = custom && Framed.TryGetValue(window, out _);
-        bool hadFrame = GetAppFrame(window);
         if (custom)
         {
             window.SetResourceReference(Control.BackgroundProperty, WindowBackgroundKey);
@@ -190,22 +199,14 @@ public static class ThemeService
             window.ClearValue(Control.ForegroundProperty);
         }
 
-        bool frameChanges = frame != hadFrame;
-        if (frameChanges && !frame)
+        if (frame && !GetAppFrame(window))
         {
-            // Taking the frame off reads the first visual child of the window. After a change of the theme the
-            // window may not have built its new template yet: build it, or come back when it is there.
-            window.ApplyTemplate();
-            if (VisualTreeHelper.GetChildrenCount(window) == 0)
-            {
-                frameChanges = false;
-                window.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () => ApplyTo(window));
-            }
+            WindowChrome.SetWindowChrome(window, OwnFrame());
+            SetAppFrame(window, true);
         }
-        if (frameChanges)
+        else if (!frame)
         {
-            WindowChrome.SetWindowChrome(window, frame ? OwnFrame() : null);
-            SetAppFrame(window, frame);
+            RemoveFrame(window);
         }
 
         IntPtr handle = new WindowInteropHelper(window).Handle;
@@ -220,7 +221,7 @@ public static class ThemeService
         }
         try
         {
-            if (frameChanges && !frame) RestoreSystemFrame(window, handle);
+            if (!GetAppFrame(window) && Unframed.Remove(window)) RestoreSystemFrame(window, handle);
             // Results are not checked: the colour attributes are not known before Windows 11, and the title bar
             // then keeps the system colours.
             if (custom)
@@ -278,6 +279,26 @@ public static class ThemeService
             double caption = TitleBarHeight - ResizeEdge + inset.Top;
             if (Math.Abs(chrome.CaptionHeight - caption) > 0.01) chrome.CaptionHeight = caption;
         }
+    }
+
+    /// <summary>
+    /// Takes the frame of <see cref="OwnFrame"/> off a window that has it. The frame code of WPF reads the first
+    /// visual child of the window, now and in work it has put off until the next layout: that work is done first,
+    /// and a window without a visual child keeps its frame until it has one.
+    /// </summary>
+    private static void RemoveFrame(Window window)
+    {
+        if (!GetAppFrame(window)) return;
+        window.ApplyTemplate();
+        window.Dispatcher.Invoke(() => { }, DispatcherPriority.Loaded);
+        if (VisualTreeHelper.GetChildrenCount(window) == 0)
+        {
+            window.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () => ApplyTo(window));
+            return;
+        }
+        WindowChrome.SetWindowChrome(window, null);
+        SetAppFrame(window, false);
+        Unframed.AddOrUpdate(window, WindowBackgroundKey);
     }
 
     /// <summary>
