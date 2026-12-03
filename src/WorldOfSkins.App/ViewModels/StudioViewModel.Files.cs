@@ -794,7 +794,7 @@ public sealed partial class StudioViewModel
                 };
                 if (!row.IsCustom) continue;
                 var (x, y, width, height) = row.Bounds;
-                areas[i] = areas[i] with { Fit = row.Fit, Flat = !row.KeepDetail, Points = PaintArea.Rectangle(x, y, width, height).Points };
+                areas[i] = areas[i] with { Fit = row.Fit, KeepShape = row.KeepShape, Flat = !row.KeepDetail, Points = PaintArea.Rectangle(x, y, width, height).Points };
             }
             Recipe.Areas = areas;
             if (row.IsCustom) RefreshAreaOutlines();

@@ -15,7 +15,7 @@ public sealed partial class StudioViewModel
     private MeshItem? _selectedMesh;
     private string _meshFilter = "";
     private int _partsVersion;
-    private bool _changingMeshes;
+    private bool _changingMeshes, _meshesOpen;
     private ICommand? _showMeshes, _hideMeshes, _invertMeshes, _keepHighestLod, _hideDuplicateMeshes, _hideUntexturedMeshes, _soloMesh,
         _saveCleanedModel;
 
@@ -23,6 +23,12 @@ public sealed partial class StudioViewModel
     public IReadOnlyList<MeshItem> MeshItems => _meshItems;
 
     public bool HasMeshes => _allMeshItems.Count > 0;
+
+    /// <summary>
+    /// True while the mesh list of the Files step is open. It starts closed and opens when a mesh is selected by a
+    /// click on the ship.
+    /// </summary>
+    public bool MeshesOpen { get => _meshesOpen; set => Set(ref _meshesOpen, value); }
 
     /// <summary>Text that a mesh must contain in its name, node path, material, or flags to be listed.</summary>
     public string MeshFilter
@@ -162,6 +168,7 @@ public sealed partial class StudioViewModel
         if (Step != StudioStep.Files || !HasMeshes) return;
         var item = _allMeshItems.FirstOrDefault(m => m.Info.Index == partIndex);
         if (item is not null && !_meshItems.Contains(item)) MeshFilter = "";
+        if (item is not null) MeshesOpen = true;
         SelectedMesh = item;
     }
 

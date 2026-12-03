@@ -366,17 +366,55 @@ public partial class App : Application
             studio.Show3D = false;
             await Task.Delay(600);
             Capture(window, Path.Combine(folder, "Studio-texture.png"));
+            // The frame of the window. The World of Skins look has a title bar in the content of the window and
+            // none of the system; the Windows looks have the one of the system. The pictures of the screen show
+            // the frame as the desktop draws it.
+            // The window goes to the corner of the screen, so that the pictures of the screen show its top edge.
+            window.Left = 0;
+            window.Top = 0;
+            await Task.Delay(600);
+            string ownBar = OwnTitleBarFault(window);
+            ScreenShot.Save(Path.Combine(folder, "Screen-frame.png"));
             SettingsViewModel.ApplyTheme(ThemeService.WindowsLight);
             studio.Show3D = true;
             await Task.Delay(2500);
             Capture(window, Path.Combine(folder, "Studio-light.png"));
+            ScreenShot.Save(Path.Combine(folder, "Screen-windows-light.png"));
             bool light = LookIsApplied(ThemeService.WindowsLight);
+            string systemBar = SystemTitleBarFault(window);
+            SettingsViewModel.ApplyTheme(ThemeService.WindowsDark);
+            await Task.Delay(1500);
+            ScreenShot.Save(Path.Combine(folder, "Screen-windows-dark.png"));
+            bool dark = LookIsApplied(ThemeService.WindowsDark);
+            if (systemBar.Length == 0) systemBar = SystemTitleBarFault(window);
             SettingsViewModel.ApplyTheme(ThemeService.Default);
             await Task.Delay(800);
-            if (!light || !LookIsApplied(ThemeService.Default))
+            if (!light || !dark || !LookIsApplied(ThemeService.Default))
             {
-                Fail($"Windows light and then the look of the app were applied: Windows light took effect {light}, "
+                Fail($"Windows light, Windows dark, and then the look of the app were applied: Windows light took effect {light}, Windows dark {dark}, "
                     + $"the look is now {ThemeService.Current}, theme mode {ThemeMode}, with its dictionaries last: {ThemeService.IsCustomActive}.");
+                return;
+            }
+            if (ownBar.Length == 0) ownBar = OwnTitleBarFault(window);
+            // The maximize button of the title bar: the content stays inside the work area of the screen, and
+            // the same button brings the window back.
+            string maximized = "the title bar has no maximize button";
+            if (FindByName<Button>(window, "MaximizeButton") is { } maximize)
+            {
+                maximize.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                await Task.Delay(1500);
+                maximized = window.WindowState == WindowState.Maximized ? MaximizedFault(window) : "the button did not maximize the window";
+                Capture(window, Path.Combine(folder, "Window-maximized.png"));
+                ScreenShot.Save(Path.Combine(folder, "Screen-maximized.png"));
+                maximize.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                await Task.Delay(1200);
+                if (maximized.Length == 0 && window.WindowState != WindowState.Normal) maximized = "the button did not restore the window";
+                if (maximized.Length == 0 && ThemeService.GetFrameInset(window) != default) maximized = $"the restored window keeps the inset {ThemeService.GetFrameInset(window)}";
+            }
+            if (ownBar.Length > 0 || systemBar.Length > 0 || maximized.Length > 0)
+            {
+                Fail($"The frame of the window failed. World of Skins look: {(ownBar.Length > 0 ? ownBar : "passed")}. "
+                    + $"Windows looks: {(systemBar.Length > 0 ? systemBar : "passed")}. Maximized: {(maximized.Length > 0 ? maximized : "passed")}.");
                 return;
             }
 
@@ -449,7 +487,7 @@ public partial class App : Application
                 bool drew = armed && drawing && !studio.IsDrawingArea && drawn == whole + 1 && studio.CustomAreaRows.Count == 2
                     && Math.Abs(box.X - 0.125) < 0.003 && Math.Abs(box.Y - 0.125) < 0.003 && Math.Abs(box.Width - 0.25) < 0.003 && Math.Abs(box.Height - 0.25) < 0.003;
                 bool imageSet = drew && await studio.SetAreaImageAsync(drawn, art) && studio.ImageItems.Count == 2
-                    && studio.CustomAreaRows[1] is { IsImage: true, Fit: true, KeepDetail: false };
+                    && studio.CustomAreaRows[1] is { IsImage: true, Placing: AreaRow.PlaceStretch, KeepDetail: false };
                 // Move by a drag inside, then size by the lower right corner.
                 bool inside = studio.GrabArea(0.2, 0.2);
                 studio.DragArea(0.45, 0.4);
@@ -481,15 +519,37 @@ public partial class App : Application
                 var cornerColor = texture is null ? default : PixelAt(texture, 0.39, 0.39);
                 var outside = texture is null ? default : PixelAt(texture, 0.15, 0.15);
                 bool painted2 = Near(centre, new Rgb(24, 28, 36), 14) && Near(cornerColor, new Rgb(255, 255, 255), 6) && Near(outside, new Rgb(30, 110, 60), 3);
+                // The same square image kept in its proportions, in a rectangle twice as wide as it is high: it sits
+                // in the middle, and the single colour of the whole texture shows beside it inside the rectangle.
+                // Repeated, the image is no longer drawn once.
+                bool inside2 = false, repeated = false;
+                Rgb insideCentre = default, insideCorner = default, insideSide = default;
+                if (studio.CustomAreaRows.Count == 2 && studio.CustomAreaRows[1] is { } shaped)
+                {
+                    shaped.PixelHeight = (int)Math.Round(0.25 * studio.SourceHeight);
+                    shaped.Placing = AreaRow.PlaceInside;
+                    await Task.Delay(2500);
+                    Capture(window, Path.Combine(folder, "Studio-areas-inside.png"));
+                    texture = studio.Texture;
+                    insideCentre = texture is null ? default : PixelAt(texture, 0.625, 0.5);
+                    insideCorner = texture is null ? default : PixelAt(texture, 0.51, 0.39);
+                    insideSide = texture is null ? default : PixelAt(texture, 0.42, 0.5);
+                    inside2 = studio.Recipe.Areas[drawn] is { Fit: true, KeepShape: true }
+                        && Near(insideCentre, new Rgb(24, 28, 36), 14) && Near(insideCorner, new Rgb(255, 255, 255), 6)
+                        && Near(insideSide, new Rgb(30, 110, 60), 3);
+                    shaped.Placing = AreaRow.PlaceRepeat;
+                    repeated = studio.Recipe.Areas[drawn] is { Fit: false } && shaped is { Fit: false, KeepShape: false };
+                }
                 studio.RemoveArea(drawn);
                 studio.RemoveArea(whole);
                 bool removed = studio.CustomAreaRows.Count == 0 && studio.Recipe.Areas.All(a => !a.Custom);
                 studio.Show3D = was3D;
-                if (!wholeAdded || !drew || !imageSet || !movedArea || !sized || !boxes || !besideArea || !painted2 || !removed)
+                if (!wholeAdded || !drew || !imageSet || !movedArea || !sized || !boxes || !besideArea || !painted2 || !inside2 || !repeated || !removed)
                 {
                     Fail($"Areas added by hand failed. Whole texture added: {wholeAdded}. Rectangle drawn: {drew} (armed {armed}, drag started {drawing}). "
                         + $"Image set: {imageSet}. Moved: {movedArea}. Sized by a corner: {sized}. Pixel boxes: {boxes}. Press beside clears the selection: {besideArea}. "
-                        + $"Painted: {painted2} (centre {centre}, corner {cornerColor}, outside {outside}). Removed: {removed}.");
+                        + $"Painted: {painted2} (centre {centre}, corner {cornerColor}, outside {outside}). "
+                        + $"Kept in its proportions: {inside2} (centre {insideCentre}, corner {insideCorner}, beside {insideSide}). Repeated: {repeated}. Removed: {removed}.");
                     return;
                 }
                 await Task.Delay(1500);
@@ -612,13 +672,18 @@ public partial class App : Application
 
             // The mesh list of the model: hull, deckhouse, and the hidden armour box. A click in the middle of the
             // preview meets a shown mesh. With the deckhouse hidden too, the cleaned model file holds the hull alone.
-            var meshList = FindByName<ListBox>(window, "MeshList");
+            // The list is in a section that starts closed, as is the section of the models folder. The mesh
+            // section opens when a mesh is selected the way a click on the ship selects it.
+            bool folded = !studio.MeshesOpen && FindByName<Expander>(window, "MeshSection") is { IsVisible: true, IsExpanded: false }
+                && FindByName<Expander>(window, "ModelOptionsSection") is { IsVisible: true, IsExpanded: false };
             var viewport = FindByName<Controls.ShipViewport>(window, "Viewport");
             var meshes = studio.MeshItems;
-            bool listed = meshes.Count == 3 && meshes.Select(m => m.Shown).SequenceEqual([true, true, false]) && meshes[2].Info.Armor
-                && meshes.All(m => m.Info.DuplicateOf is null) && meshList is { IsVisible: true };
             int clicked = viewport is null ? -2 : viewport.PartAt(new Point(viewport.ActualWidth / 2, viewport.ActualHeight / 2));
             studio.SelectMeshOfPart(1);
+            await Task.Delay(600);
+            var meshList = FindByName<ListBox>(window, "MeshList");
+            bool listed = meshes.Count == 3 && meshes.Select(m => m.Shown).SequenceEqual([true, true, false]) && meshes[2].Info.Armor
+                && meshes.All(m => m.Info.DuplicateOf is null) && folded && studio.MeshesOpen && meshList is { IsVisible: true };
             bool selected = listed && ReferenceEquals(studio.SelectedMesh, meshes[1]) && ReferenceEquals(studio.HighlightedPart, studio.Model.Parts[1]);
             meshList?.BringIntoView();
             await Task.Delay(1500);
@@ -636,7 +701,7 @@ public partial class App : Application
             studio.SelectedMesh = null;
             if (!listed || clicked is not (0 or 1) || !selected || !cleanedSaved || !cleaned)
             {
-                Fail($"The mesh list failed. Three meshes listed with the armour box hidden: {listed} ({meshes.Count} listed). "
+                Fail($"The mesh list failed. Sections start closed: {folded}. Three meshes listed with the armour box hidden, in the opened section: {listed} ({meshes.Count} listed, open {studio.MeshesOpen}). "
                     + $"Part under the middle of the preview: {clicked}. Selected and highlighted: {selected}. "
                     + $"Cleaned model saved: {cleanedSaved}. It holds the hull alone and is smaller: {cleaned}.");
                 return;
@@ -881,6 +946,56 @@ public partial class App : Application
             ThemeService.WindowsDark => ThemeMode == ThemeMode.Dark && !palette,
             _ => ThemeMode == ThemeMode.System && !palette,
         };
+    }
+
+    /// <summary>
+    /// Distance in device pixels from the top edge of a window to the top of its content: the height of the title
+    /// bar and frame of the system, or zero for a window that draws its own title bar.
+    /// </summary>
+    private static double? TopFrame(Window window) =>
+        window.Content is FrameworkElement { IsLoaded: true } root && ThemeService.OuterBounds(window) is { } outer
+            ? root.PointToScreen(new Point(0, 0)).Y - outer.Top
+            : null;
+
+    /// <summary>Says what is wrong with the title bar the window draws in the World of Skins look, or nothing.</summary>
+    private static string OwnTitleBarFault(Window window)
+    {
+        if (!ThemeService.GetAppFrame(window)) return "the window is not marked as drawing its own title bar";
+        if (System.Windows.Shell.WindowChrome.GetWindowChrome(window) is null) return "the window still has the frame of the system";
+        if (FindByName<Grid>(window, "TitleBar") is not { IsVisible: true } bar) return "the title bar is not shown";
+        if (Math.Abs(bar.ActualHeight - ThemeService.TitleBarHeight) > 0.5) return $"the title bar is {bar.ActualHeight:0.#} high";
+        foreach (string name in new[] { "MinimizeButton", "MaximizeButton", "CloseButton" })
+        {
+            if (FindByName<Button>(window, name) is not { IsVisible: true, ActualWidth: > 30 }) return $"{name} is not shown";
+        }
+        if (FindByName<Image>(window, "TitleIcon") is not { Source: not null }) return "the title bar has no icon";
+        return TopFrame(window) is { } top && Math.Abs(top) <= 1 ? "" : $"the content starts {TopFrame(window):0.#} pixels below the top edge of the window";
+    }
+
+    /// <summary>Says what is wrong with the frame of the window in a Windows look, or nothing.</summary>
+    private static string SystemTitleBarFault(Window window)
+    {
+        if (ThemeService.GetAppFrame(window)) return "the window is still marked as drawing its own title bar";
+        if (System.Windows.Shell.WindowChrome.GetWindowChrome(window) is not null) return "the window still has no frame of the system";
+        if (FindByName<Grid>(window, "TitleBar") is { IsVisible: true }) return "the title bar of the app is still shown";
+        return TopFrame(window) is { } top && top >= 20 ? "" : $"the content starts {TopFrame(window):0.#} pixels below the top edge of the window, so the title bar of the system is missing";
+    }
+
+    /// <summary>
+    /// Says what is wrong with a maximized window that draws its own title bar, or nothing: its content has to lie
+    /// inside the work area of the screen and fill it.
+    /// </summary>
+    private static string MaximizedFault(Window window)
+    {
+        if (window.Content is not FrameworkElement root) return "the window has no content";
+        var dpi = VisualTreeHelper.GetDpi(root);
+        var area = SystemParameters.WorkArea;
+        var corner = root.PointToScreen(new Point(0, 0));
+        var far = root.PointToScreen(new Point(root.ActualWidth, root.ActualHeight));
+        double left = area.Left * dpi.DpiScaleX, top = area.Top * dpi.DpiScaleY, right = area.Right * dpi.DpiScaleX, bottom = area.Bottom * dpi.DpiScaleY;
+        bool fits = Math.Abs(corner.X - left) <= 2 && Math.Abs(corner.Y - top) <= 2 && Math.Abs(far.X - right) <= 2 && Math.Abs(far.Y - bottom) <= 2;
+        return fits ? "" : $"the content covers {corner.X:0},{corner.Y:0} to {far.X:0},{far.Y:0} and the work area is {left:0},{top:0} to {right:0},{bottom:0}, "
+            + $"with the inset {ThemeService.GetFrameInset(window)} and the window at {ThemeService.OuterBounds(window)}";
     }
 
     /// <summary>

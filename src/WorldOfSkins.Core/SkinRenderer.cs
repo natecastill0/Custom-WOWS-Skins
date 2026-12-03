@@ -125,9 +125,11 @@ public static class SkinRenderer
             return tiles[index] = tile;
         }
 
-        // A pattern image stretched over a rectangle of the texture, with its colours premultiplied by its
-        // alpha so that transparent pixels do not tint the edges when the image is reduced.
-        (PixelBuffer Image, int Left, int Top)? Fitted(int index, (double X, double Y, double Width, double Height) bounds)
+        // A pattern image drawn once in a rectangle of the texture, with its colours premultiplied by its alpha
+        // so that transparent pixels do not tint the edges when the image is reduced. The image is stretched over
+        // the rectangle, or keeps its proportions and sits in the middle of it.
+        (PixelBuffer Image, int Left, int Top)? Fitted(int index, (double X, double Y, double Width, double Height) bounds,
+            bool keepShape)
         {
             if (index < 0 || index >= recipe.Images.Length || fillImage?.Invoke(recipe.Images[index].Path) is not { } image)
                 return null;
@@ -135,6 +137,13 @@ public static class SkinRenderer
             int top = Math.Clamp((int)Math.Round(bounds.Y * height), 0, height - 1);
             int w = Math.Clamp((int)Math.Round((bounds.X + bounds.Width) * width) - left, 1, width - left);
             int h = Math.Clamp((int)Math.Round((bounds.Y + bounds.Height) * height) - top, 1, height - top);
+            if (keepShape)
+            {
+                var (inner, innerHeight) = InnerSize(image.Width, image.Height, w, h);
+                left += (w - inner) / 2;
+                top += (h - innerHeight) / 2;
+                (w, h) = (inner, innerHeight);
+            }
             var spec = recipe.Images[index];
             double mix = Math.Clamp(spec.Mix, 0, 1);
             bool opaque = true;
@@ -216,7 +225,7 @@ public static class SkinRenderer
             ct.ThrowIfCancellationRequested();
             if (!area.Paint || area.Fill == FillKind.Pattern) continue;
             bool image = area.Fill == FillKind.Image, fit = image && area.Fit;
-            var fitted = fit ? Fitted(area.Image, area.Bounds()) : null;
+            var fitted = fit ? Fitted(area.Image, area.Bounds(), area.KeepShape) : null;
             var tile = image && !fit ? Tile(area.Image) : null;
             if (image && fitted is null && tile is null) continue;
             // An area added by hand ends at its outline; the outlines of a ship profile blend over a few pixels.
@@ -225,6 +234,18 @@ public static class SkinRenderer
         }
 
         if (cover) Fill(PaintRegions.StripeMask(baseTex, recipe.Regions, ct), Tile(recipe.StripeImage), default, flat: true);
+    }
+
+    /// <summary>
+    /// The largest size with the proportions of an image that fits inside a box, in whole pixels and at least one
+    /// pixel each way.
+    /// </summary>
+    public static (int Width, int Height) InnerSize(int imageWidth, int imageHeight, int boxWidth, int boxHeight)
+    {
+        if (imageWidth <= 0 || imageHeight <= 0) return (Math.Max(1, boxWidth), Math.Max(1, boxHeight));
+        double scale = Math.Min((double)boxWidth / imageWidth, (double)boxHeight / imageHeight);
+        return (Math.Clamp((int)Math.Round(imageWidth * scale), 1, Math.Max(1, boxWidth)),
+            Math.Clamp((int)Math.Round(imageHeight * scale), 1, Math.Max(1, boxHeight)));
     }
 
     /// <summary>Renders the generated pattern with its weathering, composited onto the source texture when there is one.</summary>
