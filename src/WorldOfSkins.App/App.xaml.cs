@@ -382,18 +382,32 @@ public partial class App : Application
                 Fail("The generated stamp image did not load.");
                 return;
             }
-            // A press beside the stamp moves it there. A press on it keeps its distance to the pointer during the drag.
-            studio.GrabStamp(0.8, 0.8);
+            // A press beside the stamp clears the selection and moves nothing. A press on the stamp selects it,
+            // and the drag keeps its distance to the pointer. Undo and redo step over the drag as a whole.
             var placed = studio.StampItems[^1];
-            bool jumped = Math.Abs(placed.X - 0.8) < 1e-6 && Math.Abs(placed.Y - 0.8) < 1e-6;
-            studio.GrabStamp(0.81, 0.8);
-            bool held = Math.Abs(placed.X - 0.8) < 1e-6 && Math.Abs(placed.Y - 0.8) < 1e-6;
+            bool beside = studio.GrabStamp(0.9, 0.9);
+            studio.DragStamp(0.7, 0.7);
+            studio.EndStampDrag();
+            bool stayed = !beside && !studio.HasActiveStamp && Math.Abs(placed.X - 0.5) < 1e-6 && Math.Abs(placed.Y - 0.5) < 1e-6;
+            bool grabbed = studio.GrabStamp(0.51, 0.5);
+            studio.DragStamp(0.41, 0.4);
             studio.DragStamp(0.31, 0.3);
-            if (!jumped || !held || Math.Abs(placed.X - 0.3) > 1e-6 || Math.Abs(placed.Y - 0.3) > 1e-6)
+            studio.EndStampDrag();
+            bool moved = grabbed && placed.IsActive && Math.Abs(placed.X - 0.3) < 1e-6 && Math.Abs(placed.Y - 0.3) < 1e-6;
+            bool undone = studio.UndoStamps() && Math.Abs(studio.StampItems[^1].X - 0.5) < 1e-6;
+            bool redone = studio.RedoStamps() && Math.Abs(studio.StampItems[^1].X - 0.3) < 1e-6;
+            placed = studio.StampItems[^1];
+            placed.Locked = true;
+            bool locked = !studio.GrabStamp(0.3, 0.3);
+            placed.Locked = false;
+            if (!stayed || !moved || !undone || !redone || !locked)
             {
-                Fail($"A drag in the Texture view left the stamp at {placed.X:0.###}, {placed.Y:0.###}. Moved by a press beside it: {jumped}. Kept by a press on it: {held}.");
+                Fail($"Stamp editing in the Texture view failed. Press beside the stamp left it alone: {stayed}. Drag moved it: {moved}. "
+                    + $"Undo: {undone}. Redo: {redone}. A locked stamp is passed over: {locked}.");
                 return;
             }
+            studio.GrabStamp(0.3, 0.3);
+            studio.EndStampDrag();
             studio.Recipe.Saturation = 1.3;
             studio.Recipe.Gamma = 0.8;
             studio.Step = StudioStep.Placement;

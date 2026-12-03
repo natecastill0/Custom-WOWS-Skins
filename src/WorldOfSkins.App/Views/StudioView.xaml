@@ -101,7 +101,8 @@
                     <Grid Margin="28" Visibility="{Binding ShowFlat, Converter={StaticResource BoolToVis}}">
                         <Viewbox Stretch="Uniform">
                             <Border Background="{StaticResource WosChecker}">
-                                <Grid Background="Transparent" MouseLeftButtonDown="OnTexturePointer" MouseMove="OnTexturePointer">
+                                <Grid Background="Transparent" MouseLeftButtonDown="OnTexturePointer" MouseMove="OnTexturePointer"
+                                      MouseLeftButtonUp="OnTextureReleased" LostMouseCapture="OnTextureReleased">
                                     <Image Source="{Binding Texture}" Stretch="None" RenderOptions.BitmapScalingMode="HighQuality" />
                                     <c:TextureOverlay Stamps="{Binding StampItems}" ShowGrid="{Binding ShowGrid}"
                                                       SourceWidth="{Binding SourceWidth}" SourceHeight="{Binding SourceHeight}"
@@ -121,7 +122,7 @@
                     <ProgressBar IsIndeterminate="True" Height="3" VerticalAlignment="Top" Margin="8,0"
                                  Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" />
 
-                    <TextBlock Text="Drag to orbit  ·  Scroll to zoom  ·  Right-drag to pan  ·  Shift-drag to move a stamp"
+                    <TextBlock Text="Drag to orbit  ·  Scroll to zoom  ·  Right-drag to pan  ·  Shift-drag a stamp to move it"
                                Foreground="#B3FFFFFF" FontSize="12" HorizontalAlignment="Left" VerticalAlignment="Bottom"
                                Margin="16,0,16,12" IsHitTestVisible="False" TextTrimming="CharacterEllipsis"
                                Visibility="{Binding Show3D, Converter={StaticResource BoolToVis}}" />
@@ -288,8 +289,27 @@
 
                             <TextBlock Style="{StaticResource StudioHeading}" Text="Stamp images" />
                             <TextBlock Style="{StaticResource WosCaption}" Margin="0,0,0,8"
-                                       Text="Images placed once, such as a character or an emblem. Move and size them in Placement." />
-                            <Button Content="Add stamp image" Command="{Binding AddStampCommand}" HorizontalAlignment="Left" />
+                                       Text="Images such as a character or an emblem, in any number. Place, move, and size them in Placement." />
+                            <ItemsControl ItemsSource="{Binding StampImages}" Focusable="False">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,0,0,6" ToolTip="{Binding Path}">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Width="32" Height="32" CornerRadius="3" Margin="0,0,10,0" Background="{StaticResource WosChecker}">
+                                                <Image Source="{Binding Thumbnail}" Stretch="Uniform" />
+                                            </Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Style="{StaticResource WosCaption}" Text="{Binding Detail}" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <Button Content="Add stamp images" Command="{Binding AddStampCommand}" HorizontalAlignment="Left" />
 
                             <Border Height="1" Background="{DynamicResource DividerStrokeColorDefaultBrush}" Margin="0,16,0,14" />
 
@@ -583,17 +603,62 @@
 
                         <!-- 3 Placement -->
                         <StackPanel Visibility="{Binding Step, Converter={StaticResource IsEqual}, ConverterParameter=Placement}">
-                            <TextBlock Style="{StaticResource StudioHeading}" Text="Stamps" />
+                            <TextBlock Style="{StaticResource StudioHeading}" Text="Stamp images" />
                             <TextBlock Style="{StaticResource WosCaption}" Margin="0,0,0,8"
-                                       Text="Images drawn once on the texture being edited, such as a character or an emblem. Click a stamp below or in the Texture view to select it, then drag it. A click beside the stamps moves the selected stamp there. With a ship model loaded, a stamp stays on the part of the ship under its center." />
-                            <Button Content="Add stamp image" Command="{Binding AddStampCommand}" HorizontalAlignment="Left" />
+                                       Text="Images such as a character or an emblem. Add any number of them, here or by dropping files on the window. Place adds a stamp of an image to the texture being edited; an image can be placed any number of times." />
+                            <ItemsControl ItemsSource="{Binding StampImages}" Focusable="False">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <WrapPanel />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Style="{StaticResource StudioEntry}" Width="116" Margin="0,0,8,8" Padding="8">
+                                            <StackPanel ToolTip="{Binding Path}">
+                                                <Border Height="64" CornerRadius="3" Background="{StaticResource WosChecker}">
+                                                    <Image Source="{Binding Thumbnail}" Stretch="Uniform" />
+                                                </Border>
+                                                <TextBlock Text="{Binding Name}" FontSize="12" Margin="0,6,0,0" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Style="{StaticResource WosCaption}" Text="{Binding Detail}" />
+                                                <Button Content="Place" Command="{Binding PlaceCommand}" HorizontalAlignment="Stretch" Margin="0,6,0,0"
+                                                        AutomationProperties.Name="{Binding Name, StringFormat=Place a stamp of {0}}" />
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <Button Content="Add stamp images" Command="{Binding AddStampCommand}" HorizontalAlignment="Left" />
+
+                            <Border Height="1" Background="{DynamicResource DividerStrokeColorDefaultBrush}" Margin="0,16,0,14" />
+
+                            <TextBlock Style="{StaticResource StudioHeading}" Text="Stamps on this texture" />
+                            <TextBlock Style="{StaticResource WosCaption}" Margin="0,0,0,8"
+                                       Text="Click a stamp in the Texture view or in the list to select it. Only the selected stamp moves: drag it, drag a corner to size it, or drag the round handle to turn it. A click beside the stamps, or Escape, clears the selection. With a ship model loaded, a stamp stays on the part of the ship under its center." />
+                            <StackPanel Orientation="Horizontal">
+                                <Button Command="{Binding UndoStampsCommand}" ToolTip="Undo the last change to the stamps (Ctrl+Z)">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Style="{StaticResource WosIcon}" Text="&#xE7A7;" Margin="0,0,8,0" />
+                                        <TextBlock Text="Undo" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Command="{Binding RedoStampsCommand}" Margin="8,0,0,0" ToolTip="Redo (Ctrl+Y)">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Style="{StaticResource WosIcon}" Text="&#xE7A6;" Margin="0,0,8,0" />
+                                        <TextBlock Text="Redo" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Content="Deselect" Command="{Binding DeselectStampCommand}" Margin="8,0,0,0" ToolTip="Clear the selection (Escape)" />
+                            </StackPanel>
                             <CheckBox IsChecked="{Binding ShowGrid}" Margin="0,10,0,0">
-                                <TextBlock Text="Show the pixel grid and stamp numbers in the Texture view" TextWrapping="Wrap" />
+                                <TextBlock Text="Show the pixel grid and the outlines of all stamps in the Texture view" TextWrapping="Wrap" />
                             </CheckBox>
                             <CheckBox IsChecked="{Binding PickOnDrag}" Margin="0,2,0,0"
-                                      ToolTip="A drag that starts on a stamp selects and moves it. A drag that starts elsewhere on the texture being edited moves the selected stamp. A drag that starts anywhere else turns the view. Holding Shift does the same in any step.">
-                                <TextBlock Text="Move stamps by dragging on the ship in 3D" TextWrapping="Wrap" />
+                                      ToolTip="A drag that starts on a stamp selects and moves it. A drag that starts anywhere else turns the view. Holding Shift does the same in any step.">
+                                <TextBlock Text="Move stamps by dragging them on the ship in 3D" TextWrapping="Wrap" />
                             </CheckBox>
+                            <TextBlock Style="{StaticResource WosCaption}" Margin="0,12,0,0" Text="No stamps on this texture. Place one from the images above."
+                                       Visibility="{Binding HasStamps, Converter={StaticResource BoolToVis}, ConverterParameter=invert}" />
                             <ItemsControl ItemsSource="{Binding StampItems}" Focusable="False" Margin="0,12,0,0">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
@@ -610,13 +675,39 @@
                                                     <TextBlock Style="{StaticResource WosBodyStrong}" Text="{Binding Title}" TextTrimming="CharacterEllipsis"
                                                                VerticalAlignment="Center" ToolTip="{Binding FileName}" />
                                                     <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                                        <Button Content="Duplicate" Command="{Binding DuplicateCommand}" Margin="8,0,0,0" />
-                                                        <Button Content="Remove" Command="{Binding RemoveCommand}" Margin="6,0,0,0" />
+                                                        <ToggleButton Style="{StaticResource WosSubtleButton}" IsChecked="{Binding Shown}"
+                                                                      ToolTip="Show the stamp. Turn off to leave it out of the texture and keep its placement."
+                                                                      AutomationProperties.Name="Show stamp">
+                                                            <TextBlock Style="{StaticResource WosIcon}" Text="&#xE890;" />
+                                                        </ToggleButton>
+                                                        <ToggleButton Style="{StaticResource WosSubtleButton}" IsChecked="{Binding Locked}"
+                                                                      ToolTip="Lock the stamp: the pointer passes over it and its placement controls are turned off."
+                                                                      AutomationProperties.Name="Lock stamp">
+                                                            <TextBlock Style="{StaticResource WosIcon}" Text="&#xE72E;" />
+                                                        </ToggleButton>
+                                                        <Button Style="{StaticResource WosSubtleButton}" Command="{Binding BackwardCommand}"
+                                                                ToolTip="Draw one place earlier, under the stamp before it" AutomationProperties.Name="Move stamp back">
+                                                            <TextBlock Style="{StaticResource WosIcon}" Text="&#xE74A;" />
+                                                        </Button>
+                                                        <Button Style="{StaticResource WosSubtleButton}" Command="{Binding ForwardCommand}"
+                                                                ToolTip="Draw one place later, over the stamp after it" AutomationProperties.Name="Move stamp forward">
+                                                            <TextBlock Style="{StaticResource WosIcon}" Text="&#xE74B;" />
+                                                        </Button>
                                                     </StackPanel>
                                                 </Grid>
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                                    <Button Content="Duplicate" Command="{Binding DuplicateCommand}" />
+                                                    <Button Content="Remove" Command="{Binding RemoveCommand}" Margin="6,0,0,0" />
+                                                </StackPanel>
                                                 <TextBlock Text="Name" Margin="0,0,0,4" />
                                                 <TextBox Text="{Binding Name, UpdateSourceTrigger=LostFocus}" MaxLength="60" Margin="0,0,0,10"
                                                          AutomationProperties.Name="Stamp name" />
+                                                <StackPanel Visibility="{Binding HasSheets, Converter={StaticResource BoolToVis}}" Margin="0,0,0,10">
+                                                    <TextBlock Text="Texture" Margin="0,0,0,4" />
+                                                    <ComboBox ItemsSource="{Binding Sheets}" SelectedIndex="{Binding Sheet, Mode=TwoWay}"
+                                                              HorizontalAlignment="Stretch" AutomationProperties.Name="Texture the stamp is on" />
+                                                </StackPanel>
+                                                <StackPanel IsEnabled="{Binding CanEdit}">
                                                 <StackPanel Visibility="{Binding HasPresets, Converter={StaticResource BoolToVis}}" Margin="0,0,0,10">
                                                     <TextBlock Text="Place at" Margin="0,0,0,4" />
                                                     <ComboBox ItemsSource="{Binding Presets}" SelectedItem="{Binding Preset}" DisplayMemberPath="Name"
@@ -647,6 +738,7 @@
                                                 <CheckBox Content="Remove white background" IsChecked="{Binding RemoveBackground}" />
                                                 <CheckBox Content="Keep on one part of the ship" IsChecked="{Binding Clip}"
                                                           ToolTip="With a ship model loaded, cuts the stamp off at the border of the part under its center. On a known ship without a model, at the border of the outlined area. Otherwise the stamp is drawn whole." />
+                                                </StackPanel>
                                             </StackPanel>
                                         </Border>
                                     </DataTemplate>

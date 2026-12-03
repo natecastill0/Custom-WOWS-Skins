@@ -8,15 +8,30 @@ namespace WorldOfSkins.App.Views;
 public partial class StudioView : UserControl
 {
     private StudioViewModel? _viewModel;
+    private Window? _window;
     private bool _textureDrag;
 
     public StudioView()
     {
         InitializeComponent();
-        Viewport.SurfacePicked += (u, v, start) =>
+        Viewport.SurfacePicked = (u, v, start) =>
         {
-            if (start) _viewModel?.GrabStamp(u, v);
-            else _viewModel?.DragStamp(u, v);
+            if (_viewModel is null) return false;
+            // The handles are drawn in the Texture view only.
+            if (start) return _viewModel.GrabStamp(u, v, handles: false);
+            _viewModel.DragStamp(u, v);
+            return true;
+        };
+        Viewport.PickEnded += () => _viewModel?.EndStampDrag();
+        Loaded += (_, _) =>
+        {
+            _window = Window.GetWindow(this);
+            if (_window is not null) _window.PreviewKeyDown += OnWindowKey;
+        };
+        Unloaded += (_, _) =>
+        {
+            if (_window is not null) _window.PreviewKeyDown -= OnWindowKey;
+            _window = null;
         };
         DataContextChanged += (_, e) =>
         {
@@ -62,24 +77,67 @@ public partial class StudioView : UserControl
     private void OnModelListOpened(object? sender, EventArgs e) => _ = _viewModel?.RefreshModelFilesAsync();
 
     /// <summary>
-    /// A press in the Texture view selects the stamp under the pointer, and a drag moves it. A press beside the
-    /// stamps moves the selected stamp there.
+    /// Keys of the Placement step: Escape clears the stamp selection, Ctrl+Z and Ctrl+Y undo and redo changes to
+    /// the stamps. A text box keeps its own undo.
+    /// </summary>
+    private void OnWindowKey(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (_viewModel is not { Step: StudioStep.Placement } studio || !IsVisible) return;
+        if (System.Windows.Input.Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase) return;
+        var modifiers = System.Windows.Input.Keyboard.Modifiers;
+        bool control = modifiers.HasFlag(System.Windows.Input.ModifierKeys.Control);
+        bool shift = modifiers.HasFlag(System.Windows.Input.ModifierKeys.Shift);
+        if (e.Key == System.Windows.Input.Key.Escape && studio.HasActiveStamp)
+        {
+            studio.DeselectStamp();
+            e.Handled = true;
+        }
+        else if (control && e.Key == System.Windows.Input.Key.Z)
+        {
+            e.Handled = shift ? studio.RedoStamps() : studio.UndoStamps();
+        }
+        else if (control && e.Key == System.Windows.Input.Key.Y)
+        {
+            e.Handled = studio.RedoStamps();
+        }
+    }
+
+    /// <summary>
+    /// A press in the Texture view selects the stamp under the pointer, and a drag moves it. A press on a handle
+    /// of the selected stamp sizes or turns it. A press beside the stamps clears the selection.
     /// </summary>
     private void OnTexturePointer(object sender, System.Windows.Input.MouseEventArgs e)
     {
+        if (sender is not FrameworkElement image || image.ActualWidth <= 0 || image.ActualHeight <= 0) return;
         if (e.LeftButton != System.Windows.Input.MouseButtonState.Pressed)
         {
-            _textureDrag = false;
+            EndTextureDrag(image);
             return;
         }
-        if (sender is not FrameworkElement image || image.ActualWidth <= 0 || image.ActualHeight <= 0) return;
         var point = e.GetPosition(image);
         double x = point.X / image.ActualWidth, y = point.Y / image.ActualHeight;
-        // A press, or a drag that comes in from outside the texture, starts a new drag.
-        bool start = !_textureDrag || e is System.Windows.Input.MouseButtonEventArgs;
-        _textureDrag = true;
-        if (start) _viewModel?.GrabStamp(x, y);
-        else _viewModel?.DragStamp(x, y);
+        if (e is System.Windows.Input.MouseButtonEventArgs)
+        {
+            // The pointer stays with the texture until the button is released, so a drag can leave its edge.
+            _textureDrag = _viewModel?.GrabStamp(x, y) == true && image.CaptureMouse();
+        }
+        else if (_textureDrag)
+        {
+            _viewModel?.DragStamp(x, y);
+        }
+    }
+
+    private void OnTextureReleased(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (sender is FrameworkElement image) EndTextureDrag(image);
+    }
+
+    private void EndTextureDrag(FrameworkElement image)
+    {
+        if (!_textureDrag) return;
+        _textureDrag = false;
+        if (image.IsMouseCaptured) image.ReleaseMouseCapture();
+        _viewModel?.EndStampDrag();
     }
 
     // A Border does not clip children to its rounded corners, so clip the content explicitly.

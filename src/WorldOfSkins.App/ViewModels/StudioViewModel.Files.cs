@@ -180,6 +180,7 @@ public sealed partial class StudioViewModel
         }
         _loading = false;
         _activeStampIndex = -1;
+        ClearStampHistory();
         Texture = Shown(Active);
         AssignTargets();
         RebuildAllItems();

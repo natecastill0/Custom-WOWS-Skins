@@ -737,6 +737,8 @@ public sealed partial class StudioViewModel : ObservableObject
         foreach (var state in _states) state.IslandsCts?.Cancel();
         _states.Clear();
         for (int i = 0; i < Recipe.SheetCount; i++) _states.Add(new SheetState());
+        ClearStampHistory();
+        _activeStampIndex = -1;
         // A new or opened skin is shown.
         if (!_showSkin)
         {

@@ -15,8 +15,9 @@ The screenshot is captured by the smoke test on a build machine without a graphi
 - Skins of several textures: the hull, the superstructure, and the guns of a ship each keep their own areas, stamps, and path in the game. The generated pattern and the colour grade are shared.
 - Fill by colour area: each area of a source texture takes the generated pattern, a pattern image, a single colour, or stays as it is. Panel lines and weathering of the texture show through a fill.
 - Pattern images: images that repeat over an area, each with a size and a mix toward a colour.
-- Stamps: images such as an emblem or a character, placed with position, size, rotation, and mirror controls, by pixel values, by dragging in the Texture view, or by dragging on the ship in 3D. A white background is cut away. Stamps have names and can be duplicated. With a ship model loaded, a stamp is cut off at the border of the part of the ship under its centre.
-- Texture view with a pixel grid and a numbered outline for each stamp
+- Stamps: images such as an emblem or a character, in any number. Each image can be placed any number of times, on any texture of the skin. A stamp has position, size, rotation, and mirror controls, by pixel values, by dragging in the Texture view, or by dragging on the ship in 3D. A white background is cut away. With a ship model loaded, a stamp is cut off at the border of the part of the ship under its centre.
+- Stamp editing: a click selects the stamp under the pointer, and only the selected stamp moves. Corner handles size it and a round handle turns it. Stamps can be locked, hidden, named, duplicated, moved in the drawing order, and moved to another texture. Undo and redo cover every change to the stamps.
+- Texture view with a pixel grid, a numbered outline for each stamp, and handles on the selected stamp
 - Colour grade of every finished texture: saturation, gamma, contrast
 - Files by drag and drop: textures, a model, pattern images, stamp images, folders, and ZIP archives are sorted by their file names
 - Checks on added files: a coloured test grid in place of a game texture, and textures taken from `res_mods`, are reported
@@ -91,7 +92,7 @@ Studio has four steps: **Files**, **Look**, **Placement**, and **Build**. **Next
    | `.wosskin` | Opened as a saved skin |
 
 3. **Look**: pick the texture to edit in the list above the preview. Each colour area of the texture has a fill: **Keep the original**, **Generated pattern**, **Single color**, or one of the pattern images. Sizes and colour mixes of the pattern images are under **Pattern images**. **Color grade** applies to every texture.
-4. **Placement**: select **Add stamp image**. Move a stamp with the sliders or the pixel boxes, or switch the preview to **Texture** and drag it: a press on a stamp selects it, and a press beside the stamps moves the selected stamp there. In 3D, hold Shift and drag on the ship in the same way, or turn on **Move stamps by dragging on the ship in 3D**. Where stamps overlap, the selected one is taken, then the one with the highest number. Clear **Keep on one part of the ship** to let a stamp run over neighbouring parts.
+4. **Placement**: select **Add stamp images**, then **Place** under an image to put a stamp of it on the texture being edited. Switch the preview to **Texture** and click a stamp to select it; drag it to move it, drag a corner to size it, drag the round handle above it to turn it. A click beside the stamps, or Escape, clears the selection, and nothing moves until a stamp is selected again. In 3D, hold Shift and drag a stamp on the ship, or turn on **Move stamps by dragging them on the ship in 3D**. The sliders and pixel boxes of each stamp do the same by numbers. Clear **Keep on one part of the ship** to let a stamp run over neighbouring parts.
 5. **Build**: check the path of each texture, then select **Install to game**, **Save as ZIP**, or **Save to folder**. The ZIP and the folder hold a `res_mods` folder. Copy it into the game's build folder (`bin\<build number>\`) and merge when asked.
 
 A model is optional. [WoWS Toolkit](https://github.com/landaire/wows-toolkit) exports ships as GLB files with their textures. Each texture of the skin shows on the texture of the model with the same name (`ISB007_Lepanto_1945_a.dds` on `ISB007_Lepanto_1945`); **Show the texture being edited on** in **Files** changes the choice.
@@ -108,6 +109,21 @@ The folder holds ship models as binary glTF (`.glb`) files, in any number. Subfo
 2. Pick a model from the list under **Models folder**. The list is read again each time it opens.
 
 When textures are added and no model is loaded, the model whose file name fits the texture name is loaded: `Lepanto.glb` fits `ISB007_Lepanto_1945_a.dds`. Letters and digits are compared, and the longest fitting name wins.
+
+### Editing stamps
+
+| Action | How |
+|---|---|
+| Select | Click the stamp in the Texture view, on the ship (with Shift or the 3D option), or in the list. Where stamps overlap, the selected one is taken, then the one drawn last. |
+| Deselect | Click beside the stamps, press Escape, or select **Deselect** |
+| Move, size, turn | Drag the stamp, a corner handle, or the round handle. The handles show in the Texture view. |
+| Lock | The lock button of a stamp. The pointer passes over a locked stamp and its placement controls are turned off. |
+| Hide | The eye button of a stamp. A hidden stamp is left out of the texture and of a build; its placement is kept. |
+| Drawing order | The up and down buttons of a stamp. Later stamps are drawn over earlier ones. |
+| Another texture | **Texture** in the stamp's entry, when the skin has several textures. The stamp keeps its relative position. |
+| Undo, redo | **Undo** and **Redo**, or Ctrl+Z and Ctrl+Y, in the Placement step. One drag is one step. Moving a stamp to another texture clears the steps. |
+
+The starboard strips of a hull texture can be mirrored in the texture. Turn on **Mirror** for a stamp there.
 
 ### Stamps and ship parts
 
@@ -198,7 +214,8 @@ Pushing a tag named `v<version>` runs the workflow, then publishes the built exe
 - The models folder lists `.glb` files only, at most 2,000. A model is matched to a texture by file name alone.
 - The colour grade applies to every texture of the skin as a whole, including areas that keep the original and the gun textures.
 - The ship profile covers one ship. Areas of other ships are found by colour and have no names, outlines, or preset placements.
-- Drag and drop, and dragging a stamp on the ship in 3D, are not part of the smoke test. The smoke test calls the code behind them with file paths and texture positions.
+- Drag and drop, pointer input in the Texture view, the keys of the Placement step, and dragging a stamp on the ship in 3D are not part of the smoke test. The smoke test calls the code behind them with file paths and texture positions.
+- The stamp handles are hit-tested in the Texture view only. On the ship in 3D a stamp can be selected and moved, not sized or turned.
 - A stamp dragged on the ship follows the texture position under the pointer. Where two parts of the model use the same texels, the stamp shows on both.
 - Patterns are generated in texture space. On a ship model they break at the borders of the texture's UV islands.
 - The scale of game model exports is estimated at 13.5 metres per unit.

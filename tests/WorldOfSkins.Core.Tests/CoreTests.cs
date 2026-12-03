@@ -1032,6 +1032,108 @@ public class StampTests
     }
 
     [Fact]
+    public void HitTest_passes_over_locked_and_hidden_stamps()
+    {
+        SkinStamp[] stamps =
+        [
+            new("a.png", 0.3, 0.5, Size: 0.4),
+            new("b.png", 0.3, 0.5, Size: 0.4, Locked: true),
+            new("c.png", 0.3, 0.5, Size: 0.4, Hidden: true),
+        ];
+        static double Square(SkinStamp stamp) => 1;
+
+        // The stamps drawn over the first one cannot be picked, so the click reaches it.
+        Assert.Equal(0, Stamps.HitTest(stamps, Square, 0.3, 0.5, 100, 100));
+        Assert.Equal(0, Stamps.HitTest(stamps, Square, 0.3, 0.5, 100, 100, preferred: 1));
+        Assert.Equal(-1, Stamps.HitTest(stamps[1..], Square, 0.3, 0.5, 100, 100, preferred: 0));
+    }
+
+    [Fact]
+    public void HandleAt_finds_the_corners_the_rotation_handle_and_the_body()
+    {
+        // 200 pixels high and wide on a 1000-pixel texture, centred: corners at 400 and 600.
+        var stamp = new SkinStamp("stamp.png", 0.5, 0.5, Size: 0.2);
+        double above = 0.4 - Stamps.RotateOffset;
+        Assert.Equal(StampHandle.Body, Stamps.HandleAt(stamp, 1, 0.5, 0.5, 1000, 1000));
+        Assert.Equal(StampHandle.Corner, Stamps.HandleAt(stamp, 1, 0.4, 0.4, 1000, 1000));
+        Assert.Equal(StampHandle.Corner, Stamps.HandleAt(stamp, 1, 0.605, 0.595, 1000, 1000));
+        Assert.Equal(StampHandle.Rotate, Stamps.HandleAt(stamp, 1, 0.5, above, 1000, 1000));
+        Assert.Equal(StampHandle.None, Stamps.HandleAt(stamp, 1, 0.5, above - 0.03, 1000, 1000));
+        Assert.Equal(StampHandle.None, Stamps.HandleAt(stamp, 1, 0.7, 0.5, 1000, 1000));
+
+        // A quarter turn clockwise puts the rotation handle to the right of the stamp.
+        var turned = stamp with { Rotation = 90 };
+        Assert.Equal(StampHandle.Rotate, Stamps.HandleAt(turned, 1, 0.6 + Stamps.RotateOffset, 0.5, 1000, 1000));
+        Assert.Equal(StampHandle.None, Stamps.HandleAt(turned, 1, 0.5, above, 1000, 1000));
+        Assert.Equal(StampHandle.None, Stamps.HandleAt(stamp, 1, 0.5, 0.5, 0, 0));
+    }
+
+    [Fact]
+    public void SizeToward_and_RotationToward_follow_the_pointer()
+    {
+        var stamp = new SkinStamp("stamp.png", 0.5, 0.5, Size: 0.2);
+        // A corner dragged to 300 pixels left and above the centre of a square stamp: 600 pixels high.
+        Assert.Equal(0.6, Stamps.SizeToward(stamp, 1, 0.2, 0.2, 1000, 1000), 6);
+        // Twice as wide as high: the corner lies 2 across and 1 down from the centre.
+        Assert.Equal(0.2, Stamps.SizeToward(stamp, 2, 0.7, 0.6, 1000, 1000), 6);
+        Assert.Equal(0.005, Stamps.SizeToward(stamp, 1, 0.5, 0.5, 1000, 1000), 6);
+
+        Assert.Equal(0, Stamps.RotationToward(stamp, 0.5, 0.1, 1000, 1000), 6);
+        Assert.Equal(90, Stamps.RotationToward(stamp, 0.9, 0.5, 1000, 1000), 6);
+        Assert.Equal(180, Math.Abs(Stamps.RotationToward(stamp, 0.5, 0.9, 1000, 1000)), 6);
+        Assert.Equal(-90, Stamps.RotationToward(stamp, 0.1, 0.5, 1000, 1000), 6);
+        // The texture is twice as wide as high: equal fractions are not equal distances.
+        Assert.Equal(Math.Atan2(2, 1) * 180 / Math.PI, Stamps.RotationToward(stamp, 0.6, 0.4, 2000, 1000), 6);
+        Assert.Equal(15, Stamps.RotationToward(stamp with { Rotation = 15 }, 0.5, 0.5, 1000, 1000), 6);
+    }
+
+    [Fact]
+    public void Handles_lie_where_Contains_ends()
+    {
+        var stamp = new SkinStamp("stamp.png", 0.4, 0.6, Size: 0.2, Rotation: 30);
+        var handles = Stamps.Handles(stamp, 1.5, 800, 400);
+        Assert.Equal(5, handles.Length);
+        for (int i = 0; i < 4; i++)
+        {
+            // A little toward the centre from a corner is inside the stamp; a little away is outside.
+            double cx = 0.4 * 800, cy = 0.6 * 400;
+            double inX = (handles[i].X * 0.98 + cx * 0.02) / 800, inY = (handles[i].Y * 0.98 + cy * 0.02) / 400;
+            double outX = (handles[i].X * 1.02 - cx * 0.02) / 800, outY = (handles[i].Y * 1.02 - cy * 0.02) / 400;
+            Assert.True(Stamps.Contains(stamp, 1.5, inX, inY, 800, 400));
+            Assert.False(Stamps.Contains(stamp, 1.5, outX, outY, 800, 400));
+        }
+        Assert.False(Stamps.Contains(stamp, 1.5, handles[4].X / 800, handles[4].Y / 400, 800, 400));
+    }
+
+    [Fact]
+    public void Render_leaves_hidden_stamps_out()
+    {
+        var recipe = new SkinRecipe
+        {
+            Pattern = PatternKind.Solid, Color1 = Grey, Fade = 0, Rust = 0, Grime = 0, Plating = 0,
+            Stamps = [new SkinStamp("a.png", 0.25, 0.5, Size: 0.3), new SkinStamp("a.png", 0.75, 0.5, Size: 0.3, Hidden: true)],
+        };
+        var cut = Filled(16, 16, Red);
+        var image = SkinRenderer.Render(recipe, 128, 64, null, 1, stampImage: _ => cut);
+        Assert.Equal(Red, At(image, 32, 32));
+        Assert.True(At(image, 96, 32).G > 100);
+    }
+
+    [Fact]
+    public void Locked_and_hidden_are_saved_with_a_stamp_and_default_to_off()
+    {
+        var recipe = new SkinRecipe { Stamps = [new SkinStamp("a.png", Locked: true), new SkinStamp("b.png", Hidden: true)] };
+        var loaded = SkinRecipe.FromJson(recipe.ToJson());
+        Assert.True(loaded.Stamps[0].Locked);
+        Assert.False(loaded.Stamps[0].Hidden);
+        Assert.True(loaded.Stamps[1].Hidden);
+
+        var old = SkinRecipe.FromJson("""{"Stamps":[{"ImagePath":"a.png","X":0.2,"Y":0.3,"Size":0.1}]}""");
+        Assert.False(old.Stamps[0].Locked);
+        Assert.False(old.Stamps[0].Hidden);
+    }
+
+    [Fact]
     public void Render_draws_stamps_through_the_resolver_and_skips_missing_images()
     {
         var recipe = new SkinRecipe
@@ -1917,5 +2019,78 @@ public class SkinFilesTests : IDisposable
         Assert.Equal("IGM068_381mm_50_quad_OTTO_skinned", ModelCatalog.TextureKey(keys, "IGM068_381mm_50_quad_OTTO_a.dd0"));
         Assert.Null(ModelCatalog.TextureKey(keys, "IGS014_152mm55_barrels_3_M1936_a.dds"));
         Assert.Null(ModelCatalog.TextureKey(keys, null));
+    }
+}
+
+public class EditHistoryTests
+{
+    [Fact]
+    public void Undo_and_redo_walk_the_stored_states()
+    {
+        var history = new EditHistory<string>();
+        Assert.False(history.CanUndo);
+        Assert.False(history.TryUndo("a", out _));
+
+        history.Record("a");
+        history.Record("b");
+        Assert.True(history.TryUndo("c", out string state));
+        Assert.Equal("b", state);
+        Assert.True(history.TryUndo("b", out state));
+        Assert.Equal("a", state);
+        Assert.False(history.CanUndo);
+        Assert.True(history.TryRedo("a", out state));
+        Assert.Equal("b", state);
+        Assert.True(history.TryRedo("b", out state));
+        Assert.Equal("c", state);
+        Assert.False(history.CanRedo);
+    }
+
+    [Fact]
+    public void A_new_change_drops_the_states_kept_for_redo()
+    {
+        var history = new EditHistory<int>();
+        history.Record(1);
+        Assert.True(history.TryUndo(2, out _));
+        Assert.True(history.CanRedo);
+        history.Record(1);
+        Assert.False(history.CanRedo);
+    }
+
+    [Fact]
+    public void Changes_of_one_group_are_one_step()
+    {
+        var history = new EditHistory<int>();
+        history.Record(1, "drag1");
+        history.Record(2, "drag1");
+        history.Record(3, "drag1");
+        Assert.True(history.TryUndo(4, out int state));
+        Assert.Equal(1, state);
+        Assert.False(history.CanUndo);
+
+        // A pause longer than the window, another group, or a sealed group starts a new step.
+        history.Clear();
+        history.Record(1, "edit0", now: 0, window: 800);
+        history.Record(2, "edit0", now: 500, window: 800);
+        history.Record(3, "edit0", now: 2000, window: 800);
+        history.Record(4, "edit1", now: 2100, window: 800);
+        history.Seal();
+        history.Record(5, "edit1", now: 2200, window: 800);
+        int steps = 0;
+        var seen = new List<int>();
+        while (history.TryUndo(0, out state)) { steps++; seen.Add(state); }
+        Assert.Equal(4, steps);
+        Assert.Equal([5, 4, 3, 1], seen);
+    }
+
+    [Fact]
+    public void The_oldest_states_are_dropped_past_the_limit()
+    {
+        var history = new EditHistory<int>(limit: 3);
+        for (int i = 0; i < 5; i++) history.Record(i);
+        var seen = new List<int>();
+        while (history.TryUndo(9, out int state)) seen.Add(state);
+        Assert.Equal([4, 3, 2], seen);
+        Assert.True(history.TryPeekRedo(out int next));
+        Assert.Equal(9, next);
     }
 }

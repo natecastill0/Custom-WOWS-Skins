@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.IO;
 using System.Text;
+using System.Windows.Input;
+using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 using WorldOfSkins.Core;
 
@@ -13,7 +15,13 @@ public sealed partial class StudioViewModel
     private StampItem? _activeStamp;
     private int _activeStampIndex = -1;
     private double _grabX, _grabY;
+    private StampHandle _gesture;
+    private int _gestureId;
+    private bool _dragging;
     private bool _syncingStamps;
+    private IReadOnlyList<StampImageItem> _stampImageItems = [];
+    private readonly Dictionary<string, BitmapSource> _stampThumbs = new(StringComparer.OrdinalIgnoreCase);
+    private readonly EditHistory<(int Sheet, SkinStamp[] Stamps)> _stampHistory = new();
     private bool _showGrid = true;
     private bool _pickOnDrag;
     private int _overlayVersion;
@@ -30,7 +38,7 @@ public sealed partial class StudioViewModel
     /// <summary>True to draw the pixel grid and the numbered outlines of the stamps over the Texture view.</summary>
     public bool ShowGrid { get => _showGrid; set => Set(ref _showGrid, value); }
 
-    /// <summary>True to move the selected stamp by dragging on the ship in the 3D view while Placement is open.</summary>
+    /// <summary>True to select and move stamps by dragging on the ship in the 3D view while Placement is open.</summary>
     public bool PickOnDrag { get => _pickOnDrag; set { if (Set(ref _pickOnDrag, value)) Raise(nameof(PickOnModel)); } }
 
     public bool PickOnModel => _pickOnDrag && _showSkin && Step == StudioStep.Placement;
@@ -44,20 +52,62 @@ public sealed partial class StudioViewModel
 
     private (int Width, int Height) SourceSize() => FinalSize(Active);
 
+    /// <summary>The stamp images read so far. Each can be placed any number of times.</summary>
+    public IReadOnlyList<StampImageItem> StampImages => _stampImageItems;
+
+    public bool HasStampImages => _stampImageItems.Count > 0;
+
+    public bool HasActiveStamp => _activeStamp is not null;
+
+    public ICommand UndoStampsCommand => _undoStamps ??= new RelayCommand(() => UndoStamps(), () => _stampHistory.CanUndo);
+    public ICommand RedoStampsCommand => _redoStamps ??= new RelayCommand(() => RedoStamps(), () => _stampHistory.CanRedo);
+    public ICommand DeselectStampCommand => _deselectStamp ??= new RelayCommand(DeselectStamp, () => _activeStamp is not null);
+    private ICommand? _undoStamps, _redoStamps, _deselectStamp;
+
+    private IReadOnlyList<string> SheetTitles() => Enumerable.Range(0, Recipe.SheetCount).Select(SheetTitle).ToList();
+
     private void RebuildStampItems()
     {
         var presets = ShipProfiles.ForTexture(Recipe.BaseTexturePath)?.Sheet.Presets ?? [];
-        int number = 1;
-        _stampItems = Recipe.Stamps.Select(s => new StampItem(s, number++, presets, SourceSize, _stampImages.Aspect,
-            OnStampChanged, RemoveStamp, DuplicateStamp, SetActiveStamp)).ToList();
+        var sheets = SheetTitles();
+        int count = Recipe.Stamps.Length, number = 1;
+        _stampItems = Recipe.Stamps.Select(s => new StampItem(s, number++, count, presets, sheets, ActiveIndex, SourceSize,
+            _stampImages.Aspect, OnStampChanged, RemoveStamp, DuplicateStamp, SetActiveStamp, MoveStamp, MoveStampToSheet)).ToList();
+        // -1 keeps the selection empty; a number past the end selects the last stamp.
+        int index = Math.Min(_activeStampIndex, _stampItems.Count - 1);
         _activeStamp = null;
-        int index = _activeStampIndex >= 0 && _activeStampIndex < _stampItems.Count ? _activeStampIndex : _stampItems.Count - 1;
+        _activeStampIndex = -1;
         SetActiveStamp(index >= 0 ? _stampItems[index] : null);
         Raise(nameof(StampItems));
         Raise(nameof(HasStamps));
+        Raise(nameof(HasActiveStamp));
         Raise(nameof(SourceWidth));
         Raise(nameof(SourceHeight));
+        RebuildStampImages();
         OverlayVersion++;
+    }
+
+    /// <summary>Lists the stamp images: those of the skin, then the others read in this session.</summary>
+    private void RebuildStampImages()
+    {
+        var used = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < Recipe.SheetCount; i++)
+        {
+            foreach (var stamp in i == ActiveIndex ? Recipe.Stamps : Recipe.SheetAt(i).Stamps)
+                used[stamp.ImagePath] = used.GetValueOrDefault(stamp.ImagePath) + 1;
+        }
+        var items = new List<StampImageItem>();
+        foreach (string path in _stampImages.Paths)
+        {
+            if (!_stampThumbs.TryGetValue(path, out var thumb) && _stampImages.Thumbnail(path, 96) is { } small)
+                thumb = _stampThumbs[path] = ImageIO.ToBitmap(small);
+            int placed = used.GetValueOrDefault(path);
+            items.Add(new StampImageItem(path, thumb, placed == 0 ? "Not placed" : placed == 1 ? "Placed once" : $"Placed {placed} times",
+                PlaceStamp));
+        }
+        _stampImageItems = items;
+        Raise(nameof(StampImages));
+        Raise(nameof(HasStampImages));
     }
 
     private void SetActiveStamp(StampItem? item)
@@ -67,12 +117,60 @@ public sealed partial class StudioViewModel
         _activeStamp = item;
         _activeStampIndex = item is null ? -1 : _stampItems.IndexOf(item);
         if (item is not null) item.IsActive = true;
+        Raise(nameof(HasActiveStamp));
         OverlayVersion++;
+        CommandManager.InvalidateRequerySuggested();
+    }
+
+    /// <summary>Clears the selection. Nothing moves until a stamp is selected again.</summary>
+    public void DeselectStamp() => SetActiveStamp(null);
+
+    /// <summary>
+    /// Stores the stamps of the texture being edited before a change, for undo. Changes with the same group
+    /// name that follow each other count as one.
+    /// </summary>
+    private void RecordStamps(string? group = null, long window = 0)
+    {
+        _stampHistory.Record((ActiveIndex, Recipe.Stamps), group, Environment.TickCount64, window);
+        CommandManager.InvalidateRequerySuggested();
+    }
+
+    private void ClearStampHistory()
+    {
+        _stampHistory.Clear();
+        CommandManager.InvalidateRequerySuggested();
+    }
+
+    /// <summary>Takes back the last change to the stamps. Returns false when there is none.</summary>
+    public bool UndoStamps() => StepStamps(undo: true);
+
+    /// <summary>Applies again the change that the last undo took back.</summary>
+    public bool RedoStamps() => StepStamps(undo: false);
+
+    private bool StepStamps(bool undo)
+    {
+        if (!(undo ? _stampHistory.TryPeekUndo(out var next) : _stampHistory.TryPeekRedo(out next))) return false;
+        if (next.Sheet < 0 || next.Sheet >= Recipe.SheetCount)
+        {
+            ClearStampHistory();
+            return false;
+        }
+        // The change shows on the texture it was made on.
+        if (next.Sheet != ActiveIndex) SelectSheet(next.Sheet);
+        var current = (ActiveIndex, Recipe.Stamps);
+        if (!(undo ? _stampHistory.TryUndo(current, out next) : _stampHistory.TryRedo(current, out next))) return false;
+        _gesture = StampHandle.None;
+        Recipe.Stamps = next.Stamps;
+        CommandManager.InvalidateRequerySuggested();
+        return true;
     }
 
     private void OnStampChanged(StampItem item)
     {
         SetActiveStamp(item);
+        // One pointer drag is one step. Edits in the side panel to one stamp join while they follow each other closely.
+        if (_dragging) RecordStamps($"drag{_gestureId}");
+        else RecordStamps($"edit{_stampItems.IndexOf(item)}", 800);
         _syncingStamps = true;
         Recipe.Stamps = _stampItems.Select(i => i.ToStamp()).ToArray();
         _syncingStamps = false;
@@ -82,7 +180,10 @@ public sealed partial class StudioViewModel
     private void RemoveStamp(StampItem item)
     {
         int at = _stampItems.IndexOf(item);
-        _activeStampIndex = Math.Max(0, at - 1);
+        if (at < 0) return;
+        RecordStamps();
+        // The selection follows the stamp it was on, or is cleared with it.
+        _activeStampIndex = _activeStampIndex == at ? -1 : _activeStampIndex > at ? _activeStampIndex - 1 : _activeStampIndex;
         Recipe.Stamps = _stampItems.Where(i => !ReferenceEquals(i, item)).Select(i => i.ToStamp()).ToArray();
     }
 
@@ -90,40 +191,136 @@ public sealed partial class StudioViewModel
     {
         int at = _stampItems.IndexOf(item);
         if (at < 0) return;
+        RecordStamps();
         var stamps = _stampItems.Select(i => i.ToStamp()).ToList();
         var copy = stamps[at];
-        // The copy sits a little down and to the right, so both can be seen.
-        stamps.Insert(at + 1, copy with { X = Math.Min(1, copy.X + 0.03), Y = Math.Min(1, copy.Y + 0.03) });
+        // The copy sits a little down and to the right, so both can be seen. It is free to move.
+        stamps.Insert(at + 1, copy with { X = Math.Min(1, copy.X + 0.03), Y = Math.Min(1, copy.Y + 0.03), Locked = false });
         _activeStampIndex = at + 1;
         Recipe.Stamps = [.. stamps];
     }
 
+    /// <summary>Moves a stamp one place in the drawing order. Later stamps are drawn over earlier ones.</summary>
+    private void MoveStamp(StampItem item, int delta)
+    {
+        int at = _stampItems.IndexOf(item), to = at + delta;
+        if (at < 0 || to < 0 || to >= _stampItems.Count) return;
+        RecordStamps();
+        var stamps = _stampItems.Select(i => i.ToStamp()).ToList();
+        (stamps[at], stamps[to]) = (stamps[to], stamps[at]);
+        _activeStampIndex = to;
+        Recipe.Stamps = [.. stamps];
+    }
+
+    /// <summary>Moves a stamp to another texture of the skin, at the same relative position.</summary>
+    private void MoveStampToSheet(StampItem item, int sheetIndex)
+    {
+        int at = _stampItems.IndexOf(item);
+        if (at < 0 || sheetIndex < 0 || sheetIndex >= Recipe.SheetCount || sheetIndex == ActiveIndex) return;
+        // The change covers two textures, which one undo step cannot hold.
+        ClearStampHistory();
+        var moved = item.ToStamp();
+        var target = Recipe.SheetAt(sheetIndex);
+        target.Stamps = [.. target.Stamps, moved];
+        _loading = true;
+        Recipe.SetSheet(sheetIndex, target);
+        _loading = false;
+        _states[sheetIndex].Dirty = true;
+        _activeStampIndex = -1;
+        Recipe.Stamps = _stampItems.Where(i => !ReferenceEquals(i, item)).Select(i => i.ToStamp()).ToArray();
+        _main.Notify(NoticeKind.Info, "Stamp moved", $"{item.Title} is now on {SheetTitle(sheetIndex)}.");
+    }
+
+    /// <summary>Adds a stamp of an image that was read before, at the centre of the texture being edited.</summary>
+    public void PlaceStamp(string path)
+    {
+        RecordStamps();
+        // A new stamp does not cover one that already sits at the centre.
+        double offset = 0.03 * Recipe.Stamps.Count(s => Math.Abs(s.X - 0.5) < 0.2 && Math.Abs(s.Y - 0.5) < 0.2) % 0.3;
+        _activeStampIndex = int.MaxValue;
+        Recipe.Stamps = [.. Recipe.Stamps, new SkinStamp(path, 0.5 + offset, 0.5 + offset, Size: 0.16)];
+    }
+
     /// <summary>Moves the selected stamp to a point of the texture, given as fractions of its width and height.</summary>
-    public void MoveActiveStamp(double x, double y) => _activeStamp?.MoveTo(Math.Clamp(x, 0, 1), Math.Clamp(y, 0, 1));
+    public void MoveActiveStamp(double x, double y)
+    {
+        if (_activeStamp is { Locked: false } stamp) stamp.MoveTo(Math.Clamp(x, 0, 1), Math.Clamp(y, 0, 1));
+    }
 
     /// <summary>
-    /// Starts a drag at a point of the texture, given as fractions of its width and height. A stamp under the
-    /// point becomes the selected stamp and stays where it is. Without one, the selected stamp moves to the point.
+    /// Starts a drag at a point of the texture, given as fractions of its width and height. A handle of the
+    /// selected stamp under the point starts sizing or turning it. A stamp under the point becomes the selected
+    /// stamp and stays where it is. A point beside the stamps clears the selection, so nothing moves.
+    /// Returns true when the drag changes a stamp.
     /// </summary>
-    public void GrabStamp(double x, double y)
+    /// <param name="handles">False where the handles are not shown, as on the ship in 3D.</param>
+    public bool GrabStamp(double x, double y, bool handles = true)
     {
+        _gestureId++;
+        _gesture = StampHandle.None;
         _grabX = _grabY = 0;
         var (width, height) = SourceSize();
         var stamps = _stampItems.Select(i => i.ToStamp()).ToArray();
+        // The handles of the selected stamp come first: they lie on and outside its border.
+        if (handles && _activeStamp is { Locked: false, Hidden: false } active && _activeStampIndex < stamps.Length)
+        {
+            var handle = Stamps.HandleAt(stamps[_activeStampIndex], active.Aspect, x, y, width, height);
+            if (handle is StampHandle.Corner or StampHandle.Rotate)
+            {
+                _gesture = handle;
+                return true;
+            }
+        }
         int hit = Stamps.HitTest(stamps, _stampImages.Aspect, x, y, width, height, _activeStampIndex);
         if (hit < 0)
         {
-            MoveActiveStamp(x, y);
-            return;
+            SetActiveStamp(null);
+            return false;
         }
         SetActiveStamp(_stampItems[hit]);
+        _gesture = StampHandle.Body;
         // The stamp keeps its distance to the pointer, so it does not jump when the drag starts.
         _grabX = stamps[hit].X - x;
         _grabY = stamps[hit].Y - y;
+        return true;
     }
 
-    /// <summary>Continues a drag started with <see cref="GrabStamp"/>: the selected stamp follows the point.</summary>
-    public void DragStamp(double x, double y) => MoveActiveStamp(x + _grabX, y + _grabY);
+    /// <summary>
+    /// Continues a drag started with <see cref="GrabStamp"/>: the selected stamp follows the point, or is sized
+    /// or turned toward it.
+    /// </summary>
+    public void DragStamp(double x, double y)
+    {
+        if (_activeStamp is not { Locked: false } stamp || _gesture == StampHandle.None) return;
+        var (width, height) = SourceSize();
+        _dragging = true;
+        try
+        {
+            switch (_gesture)
+            {
+                case StampHandle.Body:
+                    stamp.MoveTo(Math.Clamp(x + _grabX, 0, 1), Math.Clamp(y + _grabY, 0, 1));
+                    break;
+                case StampHandle.Corner:
+                    stamp.Size = Math.Clamp(Stamps.SizeToward(stamp.ToStamp(), stamp.Aspect, x, y, width, height), 0.005, 1);
+                    break;
+                case StampHandle.Rotate:
+                    stamp.Rotation = Math.Round(Stamps.RotationToward(stamp.ToStamp(), x, y, width, height));
+                    break;
+            }
+        }
+        finally
+        {
+            _dragging = false;
+        }
+    }
+
+    /// <summary>Ends a drag. The next drag is a step of its own for undo.</summary>
+    public void EndStampDrag()
+    {
+        _gesture = StampHandle.None;
+        _stampHistory.Seal();
+    }
 
     private async void AddStamp()
     {
@@ -137,6 +334,7 @@ public sealed partial class StudioViewModel
         try
         {
             await Task.Run(() => _stampImages.Load(path));
+            _stampThumbs.Remove(path);
             return true;
         }
         catch (Exception ex) when (IsReadError(ex))
@@ -172,6 +370,7 @@ public sealed partial class StudioViewModel
         if (route is not null && index >= 0)
         {
             var sheet = Recipe.SheetAt(index);
+            _stampHistory.Record((index, index == ActiveIndex ? Recipe.Stamps : sheet.Stamps));
             bool placed = sheet.Stamps.Any(s => ReferenceEquals(StampRoute(s.ImagePath), route));
             // Placements made from an earlier image of this kind stay and take the new image.
             sheet.Stamps = placed
@@ -182,11 +381,11 @@ public sealed partial class StudioViewModel
             _loading = false;
             _states[index].Dirty = true;
             if (index == ActiveIndex) RebuildStampItems();
+            else RebuildStampImages();
             ScheduleRender();
             return true;
         }
-        _activeStampIndex = int.MaxValue;
-        Recipe.Stamps = [.. Recipe.Stamps, new SkinStamp(path, Size: 0.16)];
+        PlaceStamp(path);
         return true;
     }
 
@@ -209,6 +408,8 @@ public sealed partial class StudioViewModel
             _states[i].Dirty = true;
         }
         if (image is null) return;
+        // Stamps moved between textures: earlier undo steps no longer fit.
+        ClearStampHistory();
         var target = Recipe.SheetAt(index);
         target.Stamps = [.. target.Stamps, .. profile.Stamps.Select(p => p.ToStamp(image))];
         Recipe.SetSheet(index, target);

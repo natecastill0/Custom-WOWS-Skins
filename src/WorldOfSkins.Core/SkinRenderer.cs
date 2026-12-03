@@ -64,7 +64,7 @@ public static class SkinRenderer
             foreach (var stamp in recipe.Stamps)
             {
                 ct.ThrowIfCancellationRequested();
-                if (stampImage(stamp) is not { } image) continue;
+                if (stamp.Hidden || stampImage(stamp) is not { } image) continue;
                 Stamps.Draw(output, image, stamp, stamp.AcrossParts ? null : Clip(stamp));
             }
         }

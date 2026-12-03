@@ -101,9 +101,13 @@ public partial class ShipViewport : UserControl
 
     /// <summary>
     /// Raised with a point of the skin texture, as fractions of its width and height, while the pointer is dragged
-    /// over the surface that shows it. The last value is true for the point a drag starts at.
+    /// over the surface that shows it. The last value is true for the point a drag starts at; the handler then
+    /// returns true to take the drag, or false to leave it to the camera.
     /// </summary>
-    public event Action<double, double, bool>? SurfacePicked;
+    public Func<double, double, bool, bool>? SurfacePicked { get; set; }
+
+    /// <summary>Raised when a drag that a <see cref="SurfacePicked"/> handler took ends.</summary>
+    public event Action? PickEnded;
 
     private void Attach()
     {
@@ -278,8 +282,7 @@ public partial class ShipViewport : UserControl
 
         var hit = ModelPicker.Pick(model, Shows, Hides, Vector3.Transform(position, toModel), Vector3.TransformNormal(direction, toModel));
         if (hit is not { } uv) return false;
-        SurfacePicked?.Invoke(uv.U, uv.V, start);
-        return true;
+        return SurfacePicked?.Invoke(uv.U, uv.V, start) ?? false;
     }
 
     private void Fail(Exception ex)
@@ -330,7 +333,7 @@ public partial class ShipViewport : UserControl
             return;
         }
         _lastMouse = e.GetPosition(Surface);
-        // A drag that starts on the skin moves a stamp; one that starts elsewhere turns the view.
+        // A drag that starts on a stamp moves it; one that starts elsewhere turns the view.
         _picking = e.ChangedButton == MouseButton.Left && SurfacePicked is not null
                    && (PickOnDrag || Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) && Pick(_lastMouse, start: true);
         Surface.CaptureMouse();
@@ -370,7 +373,11 @@ public partial class ShipViewport : UserControl
 
     private void OnMouseUp(object sender, MouseButtonEventArgs e)
     {
-        if (e.LeftButton == MouseButtonState.Released) _picking = false;
+        if (e.LeftButton == MouseButtonState.Released && _picking)
+        {
+            _picking = false;
+            PickEnded?.Invoke();
+        }
         if (e.LeftButton == MouseButtonState.Released && e.RightButton == MouseButtonState.Released &&
             e.MiddleButton == MouseButtonState.Released) Surface.ReleaseMouseCapture();
     }

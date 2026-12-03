@@ -195,34 +195,56 @@ public sealed class PatternImageItem : ObservableObject
     public override string ToString() => Title;
 }
 
+/// <summary>One stamp image that was read, with a command that places a stamp of it.</summary>
+public sealed class StampImageItem(string path, BitmapSource? thumbnail, string detail, Action<string> place)
+{
+    public string Path { get; } = path;
+    public string Name { get; } = System.IO.Path.GetFileName(path);
+    public BitmapSource? Thumbnail { get; } = thumbnail;
+
+    /// <summary>Says how often the image is placed on the skin.</summary>
+    public string Detail { get; } = detail;
+
+    public ICommand PlaceCommand { get; } = new RelayCommand(() => place(path));
+}
+
 /// <summary>Placement controls of one stamp.</summary>
 public sealed class StampItem : ObservableObject
 {
     private readonly Action<StampItem> _changed;
+    private readonly Action<StampItem, int> _toSheet;
     private readonly Func<(int Width, int Height)> _sourceSize;
     private readonly Func<SkinStamp, double> _aspect;
     private readonly string _path;
+    private readonly int _sheet;
     private string _name;
     private double _x, _y, _size, _rotation;
-    private bool _flip, _removeBackground, _clip, _isActive;
+    private bool _flip, _removeBackground, _clip, _isActive, _locked, _hidden;
     private StampPreset? _preset;
 
-    public StampItem(SkinStamp stamp, int number, IReadOnlyList<StampPreset> presets, Func<(int Width, int Height)> sourceSize,
-        Func<SkinStamp, double> aspect, Action<StampItem> changed, Action<StampItem> remove, Action<StampItem> duplicate,
-        Action<StampItem> activate)
+    public StampItem(SkinStamp stamp, int number, int count, IReadOnlyList<StampPreset> presets, IReadOnlyList<string> sheets,
+        int sheet, Func<(int Width, int Height)> sourceSize, Func<SkinStamp, double> aspect, Action<StampItem> changed,
+        Action<StampItem> remove, Action<StampItem> duplicate, Action<StampItem> activate, Action<StampItem, int> move,
+        Action<StampItem, int> toSheet)
     {
         _changed = changed;
+        _toSheet = toSheet;
         _sourceSize = sourceSize;
         _aspect = aspect;
         _path = stamp.ImagePath;
         _name = stamp.Name ?? "";
+        _sheet = sheet;
         Number = number;
         Presets = presets;
+        Sheets = sheets;
         _x = stamp.X; _y = stamp.Y; _size = stamp.Size; _rotation = stamp.Rotation;
         _flip = stamp.Flip; _removeBackground = stamp.RemoveBackground; _clip = !stamp.AcrossParts;
+        _locked = stamp.Locked; _hidden = stamp.Hidden;
         RemoveCommand = new RelayCommand(() => remove(this));
         DuplicateCommand = new RelayCommand(() => duplicate(this));
         ActivateCommand = new RelayCommand(() => activate(this));
+        ForwardCommand = new RelayCommand(() => move(this, 1), () => Number < count);
+        BackwardCommand = new RelayCommand(() => move(this, -1), () => Number > 1);
     }
 
     /// <summary>Number of the stamp in the list and in the grid of the Texture view, starting at 1.</summary>
@@ -244,13 +266,25 @@ public sealed class StampItem : ObservableObject
 
     public bool HasPresets => Presets.Count > 0;
 
+    /// <summary>Titles of the textures of the skin.</summary>
+    public IReadOnlyList<string> Sheets { get; }
+
+    public bool HasSheets => Sheets.Count > 1;
+
+    /// <summary>Texture the stamp is on. Setting another one moves the stamp there.</summary>
+    public int Sheet
+    {
+        get => _sheet;
+        set { if (value >= 0 && value != _sheet) _toSheet(this, value); }
+    }
+
     /// <summary>Preset applied last. Setting it moves the stamp there.</summary>
     public StampPreset? Preset
     {
         get => _preset;
         set
         {
-            if (value is null || value == _preset) return;
+            if (value is null || value == _preset || _locked) return;
             _preset = value;
             _x = value.X; _y = value.Y; _size = value.Size; _rotation = value.Rotation; _flip = value.Flip;
             if (_name.Length == 0 || Presets.Any(p => p.Name == _name)) _name = value.Name;
@@ -263,6 +297,12 @@ public sealed class StampItem : ObservableObject
     public ICommand RemoveCommand { get; }
     public ICommand DuplicateCommand { get; }
     public ICommand ActivateCommand { get; }
+
+    /// <summary>Draws the stamp one place later, over the stamp that follows it.</summary>
+    public ICommand ForwardCommand { get; }
+
+    /// <summary>Draws the stamp one place earlier, under the stamp before it.</summary>
+    public ICommand BackwardCommand { get; }
 
     public double X { get => _x; set { if (Set(ref _x, value)) Moved(nameof(PixelX)); } }
     public double Y { get => _y; set { if (Set(ref _y, value)) Moved(nameof(PixelY)); } }
@@ -298,7 +338,22 @@ public sealed class StampItem : ObservableObject
     /// <summary>True to keep the stamp on the part of the ship under its centre.</summary>
     public bool Clip { get => _clip; set { if (Set(ref _clip, value)) _changed(this); } }
 
-    /// <summary>True for the stamp that a click in the Texture view or a drag on the ship moves.</summary>
+    /// <summary>True to keep the pointer and the placement controls from changing the stamp.</summary>
+    public bool Locked
+    {
+        get => _locked;
+        set { if (Set(ref _locked, value)) { Raise(nameof(CanEdit)); _changed(this); } }
+    }
+
+    /// <summary>False while the stamp is locked: its placement controls are turned off.</summary>
+    public bool CanEdit => !_locked;
+
+    /// <summary>True to leave the stamp out of the texture and keep its placement.</summary>
+    public bool Hidden { get => _hidden; set { if (Set(ref _hidden, value)) { Raise(nameof(Shown)); _changed(this); } } }
+
+    public bool Shown { get => !_hidden; set => Hidden = !value; }
+
+    /// <summary>True for the selected stamp: the one a drag in the Texture view or on the ship changes.</summary>
     public bool IsActive { get => _isActive; set => Set(ref _isActive, value); }
 
     private void Moved(string pixelProperty)
@@ -323,7 +378,7 @@ public sealed class StampItem : ObservableObject
     }
 
     public SkinStamp ToStamp() =>
-        new(_path, _x, _y, _size, _rotation, _flip, _removeBackground, !_clip, _name.Length > 0 ? _name : null);
+        new(_path, _x, _y, _size, _rotation, _flip, _removeBackground, !_clip, _name.Length > 0 ? _name : null, _locked, _hidden);
 }
 
 /// <summary>One file a build wrote.</summary>
@@ -336,6 +391,7 @@ public sealed class StampLibrary
     private readonly object _gate = new();
     private readonly Dictionary<string, PixelBuffer> _images = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<(string Path, bool Removed), PixelBuffer> _prepared = [];
+    private readonly List<string> _order = [];
 
     /// <summary>Reads an image file, replacing an earlier copy of the same path.</summary>
     public void Load(string path)
@@ -345,10 +401,29 @@ public sealed class StampLibrary
         if (longest > MaxSide) image = image.Resize(Math.Max(1, image.Width * MaxSide / longest), Math.Max(1, image.Height * MaxSide / longest));
         lock (_gate)
         {
+            if (!_images.ContainsKey(path)) _order.Add(path);
             _images[path] = image;
             foreach (var key in _prepared.Keys.Where(k => string.Equals(k.Path, path, StringComparison.OrdinalIgnoreCase)).ToList())
                 _prepared.Remove(key);
         }
+    }
+
+    /// <summary>Paths of the images read so far, in the order they were first read.</summary>
+    public IReadOnlyList<string> Paths
+    {
+        get { lock (_gate) return [.. _order]; }
+    }
+
+    /// <summary>The image of a path reduced to fit a square of the given side, or null when it was not read.</summary>
+    public PixelBuffer? Thumbnail(string path, int side)
+    {
+        PixelBuffer? image;
+        lock (_gate)
+        {
+            if (!_images.TryGetValue(path, out image)) return null;
+        }
+        int longest = Math.Max(image.Width, image.Height);
+        return longest <= side ? image : image.Resize(Math.Max(1, image.Width * side / longest), Math.Max(1, image.Height * side / longest));
     }
 
     /// <summary>Returns the image of a stamp, cut out as the stamp asks, or null when its file was not loaded.</summary>

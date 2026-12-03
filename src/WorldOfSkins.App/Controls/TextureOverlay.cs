@@ -6,8 +6,8 @@ using WorldOfSkins.App.ViewModels;
 namespace WorldOfSkins.App.Controls;
 
 /// <summary>
-/// Drawn over the Texture view: grid lines with their pixel positions in the source texture, and a numbered
-/// outline for each stamp.
+/// Drawn over the Texture view: grid lines with their pixel positions in the source texture, a numbered outline
+/// for each stamp, and the handles of the selected stamp.
 /// </summary>
 public sealed class TextureOverlay : FrameworkElement
 {
@@ -35,6 +35,7 @@ public sealed class TextureOverlay : FrameworkElement
     private static readonly Brush Shade = Frozen(Color.FromArgb(0xB0, 0x10, 0x14, 0x18));
     private static readonly Brush ActiveBrush = Frozen(Color.FromRgb(0xFF, 0xD4, 0x3B));
     private static readonly Brush StampBrush = Frozen(Color.FromRgb(0xFF, 0xFF, 0xFF));
+    private static readonly Brush MutedBrush = Frozen(Color.FromRgb(0xA9, 0xB4, 0xC0));
 
     public TextureOverlay() => IsHitTestVisible = false;
 
@@ -67,18 +68,13 @@ public sealed class TextureOverlay : FrameworkElement
     protected override void OnRender(DrawingContext dc)
     {
         double width = ActualWidth, height = ActualHeight;
-        if (!ShowGrid || width < 8 || height < 8) return;
+        if (width < 8 || height < 8) return;
+        bool grid = ShowGrid;
         int sourceWidth = SourceWidth > 0 ? SourceWidth : (int)width, sourceHeight = SourceHeight > 0 ? SourceHeight : (int)height;
         double longest = Math.Max(width, height);
         // The view scales the overlay with the image, so sizes are fractions of the image.
         double thin = longest / 1400, fontSize = longest / 56;
         double dip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-
-        // Eight cells along the longer side: 512 pixels on a 4096-pixel texture.
-        int step = 16;
-        while (step * 8 < Math.Max(sourceWidth, sourceHeight)) step *= 2;
-        var dark = Line(Frozen(Color.FromArgb(0x66, 0, 0, 0)), thin * 2.4);
-        var light = Line(Frozen(Color.FromArgb(0x99, 0xFF, 0xFF, 0xFF)), thin);
 
         void Label(string text, double x, double y, Brush brush, double scale = 1)
         {
@@ -88,33 +84,60 @@ public sealed class TextureOverlay : FrameworkElement
             dc.DrawText(formatted, new Point(x + pad, y + pad / 2));
         }
 
-        for (int x = step; x < sourceWidth; x += step)
+        if (grid)
         {
-            double at = x * width / sourceWidth;
-            dc.DrawLine(dark, new Point(at, 0), new Point(at, height));
-            dc.DrawLine(light, new Point(at, 0), new Point(at, height));
-            Label(x.ToString(CultureInfo.InvariantCulture), at + thin * 2, thin * 2, Brushes.White);
-        }
-        for (int y = step; y < sourceHeight; y += step)
-        {
-            double at = y * height / sourceHeight;
-            dc.DrawLine(dark, new Point(0, at), new Point(width, at));
-            dc.DrawLine(light, new Point(0, at), new Point(width, at));
-            Label(y.ToString(CultureInfo.InvariantCulture), thin * 2, at + thin * 2, Brushes.White);
+            // Eight cells along the longer side: 512 pixels on a 4096-pixel texture.
+            int step = 16;
+            while (step * 8 < Math.Max(sourceWidth, sourceHeight)) step *= 2;
+            var dark = Line(Frozen(Color.FromArgb(0x66, 0, 0, 0)), thin * 2.4);
+            var light = Line(Frozen(Color.FromArgb(0x99, 0xFF, 0xFF, 0xFF)), thin);
+            for (int x = step; x < sourceWidth; x += step)
+            {
+                double at = x * width / sourceWidth;
+                dc.DrawLine(dark, new Point(at, 0), new Point(at, height));
+                dc.DrawLine(light, new Point(at, 0), new Point(at, height));
+                Label(x.ToString(CultureInfo.InvariantCulture), at + thin * 2, thin * 2, Brushes.White);
+            }
+            for (int y = step; y < sourceHeight; y += step)
+            {
+                double at = y * height / sourceHeight;
+                dc.DrawLine(dark, new Point(0, at), new Point(width, at));
+                dc.DrawLine(light, new Point(0, at), new Point(width, at));
+                Label(y.ToString(CultureInfo.InvariantCulture), thin * 2, at + thin * 2, Brushes.White);
+            }
         }
 
         if (Stamps is null) return;
+        var shadow = Line(Frozen(Color.FromArgb(0x99, 0, 0, 0)), thin * 4);
         foreach (var stamp in Stamps)
         {
+            // Without the grid, only the selected stamp is marked.
+            if (!grid && !stamp.IsActive) continue;
             double h = stamp.Size * height, w = h * Math.Clamp(stamp.Aspect, 0.05, 20);
             var centre = new Point(stamp.X * width, stamp.Y * height);
-            var brush = stamp.IsActive ? ActiveBrush : StampBrush;
+            var brush = stamp.IsActive ? ActiveBrush : stamp.Locked || stamp.Hidden ? MutedBrush : StampBrush;
+            var outline = new Pen(brush, thin * (stamp.IsActive ? 3 : 2));
+            if (stamp.Hidden) outline.DashStyle = new DashStyle([4, 3], 0);
+            outline.Freeze();
             dc.PushTransform(new RotateTransform(stamp.Rotation, centre.X, centre.Y));
             var box = new Rect(centre.X - w / 2, centre.Y - h / 2, w, h);
-            dc.DrawRectangle(null, Line(Frozen(Color.FromArgb(0x99, 0, 0, 0)), thin * 4), box);
-            dc.DrawRectangle(null, Line(brush, thin * 2), box);
+            dc.DrawRectangle(null, shadow, box);
+            dc.DrawRectangle(null, outline, box);
+            if (stamp.IsActive && stamp.CanEdit && !stamp.Hidden)
+            {
+                // Corner handles size the stamp; the handle above the top edge turns it.
+                double reach = Core.Stamps.HandleReach * longest * 0.62;
+                var top = new Point(centre.X, box.Top);
+                var turn = new Point(centre.X, box.Top - Core.Stamps.RotateOffset * longest);
+                dc.DrawLine(shadow, top, turn);
+                dc.DrawLine(outline, top, turn);
+                foreach (var corner in new[] { box.TopLeft, box.TopRight, box.BottomRight, box.BottomLeft })
+                    dc.DrawRectangle(Brushes.White, outline, new Rect(corner.X - reach, corner.Y - reach, reach * 2, reach * 2));
+                dc.DrawEllipse(Brushes.White, outline, turn, reach * 1.15, reach * 1.15);
+            }
             dc.Pop();
-            Label(stamp.Number.ToString(CultureInfo.InvariantCulture), centre.X - fontSize * 0.8, centre.Y - fontSize * 1.1, brush, 1.6);
+            string mark = stamp.Number.ToString(CultureInfo.InvariantCulture) + (stamp.Locked ? " locked" : "") + (stamp.Hidden ? " hidden" : "");
+            Label(mark, centre.X - fontSize * 0.8, centre.Y - fontSize * 1.1, brush, stamp.Locked || stamp.Hidden ? 1.1 : 1.6);
         }
     }
 }
