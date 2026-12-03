@@ -39,6 +39,9 @@ public static class AppPaths
 
     public static string SettingsFile => Path.Combine(DataFolder, "settings.json");
     public static string ManifestFile => Path.Combine(DataFolder, "installed.json");
+
+    /// <summary>Hidden meshes of each model file.</summary>
+    public static string MeshVisibilityFile => Path.Combine(DataFolder, "meshes.json");
     public static string LogFile => Path.Combine(DataFolder, "error.log");
 
     public static void Log(Exception ex)

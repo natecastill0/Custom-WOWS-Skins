@@ -660,6 +660,29 @@ public class GltfLoaderTests
         """;
 
     [Fact]
+    public void Parse_NamesMeshesByNodeAndKeepsTheTextureSize()
+    {
+        var model = GltfLoader.Parse(BuildGlb(TriangleJson, TriangleBin()), _ => new PixelBuffer(4, 2));
+        var part = Assert.Single(model.Parts);
+        Assert.Equal("Node 1", part.Name);
+        Assert.Equal("Node 0/Node 1", part.NodePath);
+        Assert.False(part.Hidden);
+        Assert.Equal((4, 2), part.Material!.BaseColorSize);
+
+        string named = TriangleJson
+            .Replace("{ \"children\": [1],", "{ \"name\": \"Ship\", \"children\": [1],")
+            .Replace("{ \"mesh\": 0,", "{ \"name\": \"Hull_LOD1\", \"mesh\": 0,")
+            .Replace("\"meshes\": [ {", "\"meshes\": [ { \"name\": \"HullMesh\",");
+        part = Assert.Single(GltfLoader.Parse(BuildGlb(named, TriangleBin()), _ => null).Parts);
+        Assert.Equal("HullMesh", part.Name);
+        Assert.Equal("Ship/Hull_LOD1", part.NodePath);
+        Assert.Null(part.Material!.BaseColorSize);
+        var info = Assert.Single(MeshCleanup.Describe(new ShipModel { Parts = { part } }));
+        Assert.Equal(1, info.Lod);
+        Assert.False(info.Untextured);
+    }
+
+    [Fact]
     public void Parse_ReadsGeometryTransformsAndMaterial()
     {
         byte[]? decoded = null;
@@ -1877,5 +1900,138 @@ public class SkinFilesTests : IDisposable
         Assert.Equal("IGM068_381mm_50_quad_OTTO_skinned", ModelCatalog.TextureKey(keys, "IGM068_381mm_50_quad_OTTO_a.dd0"));
         Assert.Null(ModelCatalog.TextureKey(keys, "IGS014_152mm55_barrels_3_M1936_a.dds"));
         Assert.Null(ModelCatalog.TextureKey(keys, null));
+    }
+}
+
+public class MeshCleanupTests
+{
+    private static readonly PartMaterial Painted = new() { Name = "Hull", BaseColorImage = "Ship_a", BaseColorSize = (2048, 1024) };
+    private static readonly PartMaterial Plain = new() { Name = "Plain" };
+
+    /// <summary>A part whose bounding box runs from <paramref name="min"/> to <paramref name="max"/> on every axis.</summary>
+    private static MeshPart Part(string name, string path, PartMaterial material, float min, float max, int triangles)
+    {
+        var part = new MeshPart(SurfaceKind.Textured) { Name = name, NodePath = path, Material = material };
+        part.AddVertex(min, min, min, 0, 0);
+        part.AddVertex(max, max, max, 1, 1);
+        part.AddVertex(min, max, min, 0, 1);
+        for (int i = 0; i < triangles; i++) part.Indices.AddRange([0, 1, 2]);
+        return part;
+    }
+
+    private static ShipModel Model(params MeshPart[] parts)
+    {
+        var model = new ShipModel();
+        model.Parts.AddRange(parts);
+        return model;
+    }
+
+    [Theory]
+    [InlineData("Ship/LOD1/Hull", 1)]
+    [InlineData("hull_lod_02", 2)]
+    [InlineData("Deck lod 3", 3)]
+    [InlineData("ISB007_Lepanto_1945", null)]
+    [InlineData("exploder1/payload2", null)]
+    public void LodOf_FindsTheNumberAfterLod(string text, int? expected) => Assert.Equal(expected, MeshCleanup.LodOf(text));
+
+    [Fact]
+    public void Describe_ListsNameTrianglesMaterialAndFlags()
+    {
+        var meshes = MeshCleanup.Describe(Model(
+            Part("Hull", "Ship/Hull", Painted, 0, 10, 100),
+            Part("Shell", "Ship/Shell", Plain, 0.1f, 10.1f, 90),
+            Part("Hull", "Ship/LOD1/Hull", Painted, 0, 10, 10),
+            Part("Mast", "Ship/Mast", Painted, 40, 50, 100)));
+
+        Assert.Equal(["Hull", "Shell", "Hull", "Mast"], meshes.Select(m => m.Name));
+        Assert.Equal([100, 90, 10, 100], meshes.Select(m => m.Triangles));
+        Assert.Equal("Ship/Hull", meshes[0].NodePath);
+        Assert.Equal("Hull", meshes[0].Material);
+        Assert.Equal((2048, 1024), meshes[0].TextureSize);
+        Assert.Null(meshes[1].TextureSize);
+        Assert.Equal([false, true, false, false], meshes.Select(m => m.Untextured));
+        Assert.Equal([null, null, 1, null], meshes.Select(m => m.Lod));
+        // The shell lies on the hull with a similar triangle count. The lower level of detail has too few triangles,
+        // and the mast is elsewhere.
+        Assert.Equal([1, 0, null, null], meshes.Select(m => m.Overlaps));
+    }
+
+    [Fact]
+    public void Describe_OverlapNeedsBoxAndTriangleCountWithinTolerance()
+    {
+        // The diagonal of a 10-unit cube is 17.3 units, so the limit for size and centre is 0.52 units.
+        int? Overlap(float min, float max, int triangles) =>
+            MeshCleanup.Describe(Model(Part("A", "A", Painted, 0, 10, 100), Part("B", "B", Painted, min, max, triangles)))[1].Overlaps;
+
+        Assert.Equal(0, Overlap(0, 10, 100));
+        Assert.Equal(0, Overlap(0.2f, 10.2f, 75));
+        Assert.Null(Overlap(0, 10, 74));
+        Assert.Null(Overlap(0.5f, 10.5f, 100));
+        Assert.Null(Overlap(0, 11, 100));
+    }
+
+    [Fact]
+    public void Describe_GivesRepeatedMeshesDistinctKeys()
+    {
+        var meshes = MeshCleanup.Describe(Model(Part("Gun", "Ship/Gun", Painted, 0, 1, 4), Part("Gun", "Ship/Gun", Painted, 5, 6, 4),
+            Part("", "", Painted, 9, 10, 4)));
+        Assert.Equal(3, meshes.Select(m => m.Key).Distinct().Count());
+        Assert.Equal("Mesh 3", meshes[2].Name);
+        var again = MeshCleanup.Describe(Model(Part("Gun", "Ship/Gun", Painted, 0, 1, 4), Part("Gun", "Ship/Gun", Painted, 5, 6, 4),
+            Part("", "", Painted, 9, 10, 4)));
+        Assert.Equal(meshes.Select(m => m.Key), again.Select(m => m.Key));
+    }
+
+    [Fact]
+    public void BulkSelections_PickUntexturedLowerLodsAndDuplicates()
+    {
+        var meshes = MeshCleanup.Describe(Model(
+            Part("Shell", "Ship/Shell", Plain, 0, 10, 100),          // 0: untextured, under the hull
+            Part("Hull", "Ship/LOD0/Hull", Painted, 0, 10, 100),     // 1
+            Part("Hull", "Ship/LOD0/HullCopy", Painted, 0, 10, 100), // 2: copy of 1
+            Part("Hull", "Ship/LOD1/Hull", Painted, 0, 10, 30),      // 3
+            Part("Hull", "Ship/LOD2/Hull", Painted, 0, 10, 8),       // 4
+            Part("Mast", "Ship/Mast", Painted, 40, 50, 100)));       // 5
+
+        Assert.Equal([0], MeshCleanup.Untextured(meshes).Order());
+        Assert.Equal([3, 4], MeshCleanup.LowerLods(meshes).Order());
+        // Meshes 0, 1, and 2 lie in the same place. Mesh 1 is the first one with a texture and stays.
+        Assert.Equal([0, 2], MeshCleanup.Duplicates(meshes).Order());
+
+        var plain = MeshCleanup.Describe(Model(Part("A", "A", Painted, 0, 1, 4), Part("B", "B", Painted, 5, 6, 4)));
+        Assert.Empty(MeshCleanup.Untextured(plain));
+        Assert.Empty(MeshCleanup.LowerLods(plain));
+        Assert.Empty(MeshCleanup.Duplicates(plain));
+    }
+
+    [Fact]
+    public void VisibilityStore_KeepsHiddenMeshesPerModelFile()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "WorldOfSkins-tests-" + Guid.NewGuid().ToString("N"));
+        string file = Path.Combine(folder, "data", "meshes.json");
+        string first = Path.Combine(folder, "Lepanto.glb"), second = Path.Combine(folder, "Other.glb");
+        try
+        {
+            Assert.Empty(MeshVisibilityStore.Load(file, first));
+            MeshVisibilityStore.Save(file, first, ["Ship/Shell|Shell#0", "Ship/Gun|Gun#1", "Ship/Shell|Shell#0"]);
+            MeshVisibilityStore.Save(file, second, ["Ship/Mast|Mast#0"]);
+
+            Assert.Equal(["Ship/Gun|Gun#1", "Ship/Shell|Shell#0"], MeshVisibilityStore.Load(file, first).Order(StringComparer.Ordinal));
+            Assert.Equal(["Ship/Mast|Mast#0"], MeshVisibilityStore.Load(file, second).ToArray());
+            Assert.Equal(2, MeshVisibilityStore.Load(file, first.ToUpperInvariant()).Count);
+
+            MeshVisibilityStore.Save(file, first, []);
+            Assert.Empty(MeshVisibilityStore.Load(file, first));
+            Assert.Single(MeshVisibilityStore.Load(file, second));
+
+            File.WriteAllText(file, "not json");
+            Assert.Empty(MeshVisibilityStore.Load(file, second));
+            MeshVisibilityStore.Save(file, second, ["Ship/Mast|Mast#0"]);
+            Assert.Single(MeshVisibilityStore.Load(file, second));
+        }
+        finally
+        {
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+        }
     }
 }

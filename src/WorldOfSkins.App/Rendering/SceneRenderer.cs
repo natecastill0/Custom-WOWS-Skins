@@ -41,7 +41,7 @@ public sealed unsafe class SceneRenderer : IDisposable
         public Vector4 BaseColor, Finish, Flags;
     }
 
-    private sealed record ShipPart(ID3D11Buffer Vertices, uint VertexCount, SurfaceKind Kind, PartMaterial? Material);
+    private sealed record ShipPart(ID3D11Buffer Vertices, uint VertexCount, SurfaceKind Kind, PartMaterial? Material, MeshPart Source);
 
     private sealed class GpuMaterial : IDisposable
     {
@@ -322,7 +322,7 @@ public sealed unsafe class SceneRenderer : IDisposable
             if (part.Indices.Count == 0) continue;
             float[] vertices = MeshBaker.Bake(part);
             _parts.Add(new ShipPart(_device.CreateBuffer(vertices, BindFlags.VertexBuffer), (uint)(vertices.Length / MeshBaker.Stride),
-                part.Kind, part.Material));
+                part.Kind, part.Material, part));
             if (part.Material is { } source && !_materials.ContainsKey(source)) _materials[source] = Upload(source);
         }
 
@@ -459,7 +459,7 @@ public sealed unsafe class SceneRenderer : IDisposable
         _context.UpdateSubresource(in shadowObject, _objectBuffer);
         foreach (var part in _parts)
         {
-            if (part.Material is { Blend: true }) continue;
+            if (part.Material is { Blend: true } || part.Source.Hidden) continue;
             _context.IASetVertexBuffer(0, part.Vertices, MeshBaker.Stride * sizeof(float));
             _context.Draw(part.VertexCount, 0);
         }
@@ -578,7 +578,7 @@ public sealed unsafe class SceneRenderer : IDisposable
     {
         foreach (var part in _parts)
         {
-            if ((part.Material?.Blend ?? false) != blended) continue;
+            if ((part.Material?.Blend ?? false) != blended || part.Source.Hidden) continue;
             var constants = Material(part.Kind);
             var albedo = _albedoSrv!;
             ID3D11ShaderResourceView normalMap = _neutralSrv, metalRoughMap = _neutralSrv;

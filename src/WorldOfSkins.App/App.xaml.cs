@@ -316,6 +316,9 @@ public partial class App : Application
         {
             var studio = main.Studio;
             Directory.CreateDirectory(folder);
+            // Keep the hidden meshes of the generated model out of the settings of the user.
+            studio.MeshVisibilityFile = Path.Combine(folder, "meshes.json");
+            if (File.Exists(studio.MeshVisibilityFile)) File.Delete(studio.MeshVisibilityFile);
             await Task.Delay(9000);
             foreach (var page in Enum.GetValues<AppPage>())
             {
@@ -549,6 +552,35 @@ public partial class App : Application
                 return;
             }
             Capture(window, Path.Combine(folder, "Studio-reopened.png"));
+
+            // The mesh list: the deckhouse switched off, the choice kept when the model is read again, and all shown.
+            var meshes = studio.MeshItems;
+            if (meshes.Count != 2 || meshes.Any(m => !m.IsVisible) || meshes.Any(m => m.Info.Untextured))
+            {
+                Fail($"The generated model has 2 textured meshes, all shown; {meshes.Count} were listed, {meshes.Count(m => m.IsVisible)} shown.");
+                return;
+            }
+            meshes[1].IsVisible = false;
+            FindByName<ScrollViewer>(window, "OptionsScroll")?.ScrollToEnd();
+            await Task.Delay(2500);
+            Capture(window, Path.Combine(folder, "Studio-meshes.png"));
+            studio.ReloadModel();
+            await Task.Delay(4000);
+            var reloaded = studio.MeshItems;
+            if (ReferenceEquals(reloaded, meshes) || reloaded.Count != 2 || !reloaded[0].IsVisible || reloaded[1].IsVisible
+                || studio.Model.Parts[0].Hidden || !studio.Model.Parts[1].Hidden)
+            {
+                Fail("The hidden mesh did not stay hidden after the model was read again: "
+                    + $"listed {reloaded.Count}, shown {reloaded.Count(m => m.IsVisible)}, list replaced {!ReferenceEquals(reloaded, meshes)}.");
+                return;
+            }
+            studio.ShowAllMeshesCommand.Execute(null);
+            if (studio.Model.Parts.Any(p => p.Hidden) || studio.Recipe.ModelPath is not { } meshModel
+                || MeshVisibilityStore.Load(studio.MeshVisibilityFile, meshModel).Count != 0)
+            {
+                Fail("Show all did not bring back the hidden mesh or left it in the stored list.");
+                return;
+            }
 
             if (Controls.ShipViewport.LastError is { } error)
             {

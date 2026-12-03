@@ -27,6 +27,7 @@ The screenshot is captured by the smoke test on a build machine without a graphi
 - Import of ship textures (DDS, PNG, JPEG, BMP, TIFF)
 - Import of a ship model (binary glTF `.glb` or Wavefront OBJ) to preview the skin on the ship's own geometry and UV layout. GLB files keep their base colour, normal, and metallic-roughness textures. The armour model of a ship export is left out.
 - Models folder: every `.glb` file in the folder is listed in Studio. The model whose file name fits an added texture is loaded with it.
+- Mesh list for GLB models: each mesh can be switched off in the preview. Meshes without a texture, with a level-of-detail number, or in the same place as another mesh are marked and can be switched off together. The choice is kept per model file.
 - Build to the game's `res_mods` folder, to a ZIP file, or to a folder, with a log and a list of the files written
 - Export of one texture to DDS (BC1, BC3, uncompressed BGRA, with mipmaps) or PNG
 - Detection of the Steam install, the current build folder, and its `res_mods` folder
@@ -109,6 +110,26 @@ The folder holds ship models as binary glTF (`.glb`) files, in any number. Subfo
 
 When textures are added and no model is loaded, the model whose file name fits the texture name is loaded: `Lepanto.glb` fits `ISB007_Lepanto_1945_a.dds`. Letters and digits are compared, and the longest fitting name wins.
 
+### Meshes
+
+A ship export can hold meshes that cover the ship in the preview, for example as white patches: meshes without a texture, lower levels of detail, and copies of a mesh in the same place. With a GLB model loaded, **Meshes** in **Files** lists every mesh with its name, node path, triangle count, material name, and texture size. Clear the checkbox of a mesh to leave it out of the preview.
+
+| Mark | Meaning |
+| --- | --- |
+| no texture | The material has no base colour image. |
+| LOD n | The node path or the name holds `lod` followed by a number. |
+| overlaps #n | The bounding box of mesh n has nearly the same size and centre (within 3% of the larger box diagonal), and the triangle counts differ by 25% at most. |
+
+| Button | Effect |
+| --- | --- |
+| **Show all**, **Hide all**, **Invert** | Change every mesh. |
+| **Hide untextured** | Hides the meshes marked no texture. |
+| **Hide duplicates** | Of each group of overlapping meshes, keeps the first one with a texture and hides the others. |
+| **Keep highest LOD only** | Hides the meshes with a LOD number above the lowest one in the model. The lowest number is the most detailed level. |
+| **Solo selected** | Shows the mesh selected in the list alone. |
+
+The hidden meshes are stored per model file in `%AppData%\WorldOfSkins\meshes.json` and are hidden again the next time the file is loaded. Hidden meshes are not removed from the file, and they still count for the parts that cut off stamps. The armour model is left out before the list is made.
+
 ### Stamps and ship parts
 
 With an imported model, a stamp is cut off at the border of the part of the ship under its centre, so an emblem on the hull side does not spill onto the deck or the superstructure. The parts come from the model's texture layout: triangles that share a corner or use the same texels form one part.
@@ -157,7 +178,7 @@ Each game update creates a new build folder. Install skins again after an update
 | Skin library | `Documents\World of Skins` |
 | Files unpacked from added ZIP archives | `Documents\World of Skins\Imports` |
 | Ship models (`.glb`) | `Documents\World of Skins\Models`, or the folder chosen in Studio |
-| Settings, install records, error log | `%AppData%\WorldOfSkins` |
+| Settings, install records, hidden meshes of models, error log | `%AppData%\WorldOfSkins` |
 
 ## Bugs and feature requests
 
@@ -179,7 +200,7 @@ Do not attach textures or models unpacked from the game. Name the ship and the t
 
 ## Smoke test
 
-`WorldOfSkins.exe --smoke-test <folder>` opens each page and walks through the Studio steps with generated files: two textures of a made-up ship in an unpacked folder, a model of two boxes with an armour box around the hull, a pattern image, and a stamp image. It builds the skin to a folder and to a ZIP file, compares the files with the originals by name and size, hides and shows the skin on a built-in hull and on the model, opens the skin again from its saved form, saves screenshots to the folder, writes `result.txt`, and exits with code 0 on success. The GitHub Actions workflow runs it on a Windows runner.
+`WorldOfSkins.exe --smoke-test <folder>` opens each page and walks through the Studio steps with generated files: two textures of a made-up ship in an unpacked folder, a model of two boxes with an armour box around the hull, a pattern image, and a stamp image. It builds the skin to a folder and to a ZIP file, compares the files with the originals by name and size, hides and shows the skin on a built-in hull and on the model, opens the skin again from its saved form, hides a mesh of the model and reads the model again, saves screenshots to the folder, writes `result.txt`, and exits with code 0 on success. The GitHub Actions workflow runs it on a Windows runner.
 
 ## Releases
 
@@ -204,6 +225,7 @@ Pushing a tag named `v<version>` runs the workflow, then publishes the built exe
 - The scale of game model exports is estimated at 13.5 metres per unit.
 - Embedded model textures are reduced to 2048 pixels on the longer side.
 - Game models are not read from the game files.
+- The mesh list was run with the generated model of the smoke test only, not with a ship export. Meshes cannot be selected in the 3D view, a cleaned GLB file cannot be saved, and there is no wireframe or colour-per-mesh view. The texture size in the list is the size after the reduction to 2048 pixels.
 - The armour model of a ship export is recognised by its materials: see-through, without a texture, and named `armor_…`. This was checked with one WoWS Toolkit export (12 armour meshes, 6,616 triangles). An armour model with other material names is drawn as an opaque shell over the ship.
 - The file layout was checked against the colour, ambient occlusion, and metal-gloss textures of one ship and its guns. Generated headers equal the headers of that ship's eight colour texture files byte for byte; other ships were not compared. Normal maps use BC7 and cannot be read or written.
 - Installed files have not been loaded in the game client yet.

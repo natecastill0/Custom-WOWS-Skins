@@ -12,6 +12,9 @@ public sealed class PartMaterial
     public string? BaseColorImage { get; init; }
 
     public PixelBuffer? BaseColor { get; set; }
+
+    /// <summary>Size of the base colour image as it was loaded, or null without one.</summary>
+    public (int Width, int Height)? BaseColorSize { get; init; }
     public PixelBuffer? Normal { get; set; }
 
     /// <summary>Roughness in green and metallic in blue, as in glTF.</summary>
@@ -45,6 +48,15 @@ public sealed class MeshPart(SurfaceKind kind)
 
     public PartMaterial? Material { get; init; }
     public List<int> Indices { get; } = [];
+
+    /// <summary>Name of the mesh in the model file. Empty for built-in hulls and OBJ models.</summary>
+    public string Name { get; init; } = "";
+
+    /// <summary>Names of the nodes from the root of the model file to the mesh, joined with slashes.</summary>
+    public string NodePath { get; init; } = "";
+
+    /// <summary>True to leave the part out of the preview and out of picking.</summary>
+    public bool Hidden { get; set; }
 
     public int VertexCount => Positions.Count / 3;
 

@@ -86,26 +86,31 @@ public static class GltfLoader
                 : null;
             if (nodes is { ValueKind: JsonValueKind.Array } list)
             {
-                foreach (var node in list.EnumerateArray()) Visit(node.GetInt32(), Matrix4x4.Identity);
+                foreach (var node in list.EnumerateArray()) Visit(node.GetInt32(), Matrix4x4.Identity, "");
             }
             else if (Get(root, "nodes") is { ValueKind: JsonValueKind.Array } all)
             {
-                for (int i = 0; i < all.GetArrayLength(); i++) Visit(i, Matrix4x4.Identity);
+                for (int i = 0; i < all.GetArrayLength(); i++) Visit(i, Matrix4x4.Identity, "");
             }
             if (_model.TriangleCount == 0) throw new InvalidDataException("The model contains no triangles.");
             _model.ComputeBounds();
             return _model;
         }
 
-        private void Visit(int index, Matrix4x4 parent)
+        private static string? Name(JsonElement element) =>
+            Get(element, "name") is { ValueKind: JsonValueKind.String } name && name.GetString() is { Length: > 0 } text ? text : null;
+
+        private void Visit(int index, Matrix4x4 parent, string parentPath)
         {
             if (++_depth > 64) throw new InvalidDataException("The node hierarchy is too deep.");
             var node = Item(Get(root, "nodes"), index, "node");
             var world = Local(node) * parent;
-            if (Get(node, "mesh") is { } mesh) AddMesh(Item(Get(root, "meshes"), mesh.GetInt32(), "mesh"), world);
+            string nodeName = Name(node) ?? $"Node {index}";
+            string path = parentPath.Length == 0 ? nodeName : parentPath + "/" + nodeName;
+            if (Get(node, "mesh") is { } mesh) AddMesh(Item(Get(root, "meshes"), mesh.GetInt32(), "mesh"), world, nodeName, path);
             if (Get(node, "children") is { ValueKind: JsonValueKind.Array } children)
             {
-                foreach (var child in children.EnumerateArray()) Visit(child.GetInt32(), world);
+                foreach (var child in children.EnumerateArray()) Visit(child.GetInt32(), world, path);
             }
             _depth--;
         }
@@ -128,11 +133,14 @@ public static class GltfLoader
                    * Matrix4x4.CreateTranslation(t[0], t[1], t[2]);
         }
 
-        private void AddMesh(JsonElement mesh, Matrix4x4 world)
+        private void AddMesh(JsonElement mesh, Matrix4x4 world, string nodeName, string nodePath)
         {
             if (Get(mesh, "primitives") is not { ValueKind: JsonValueKind.Array } primitives) return;
+            string meshName = Name(mesh) ?? nodeName;
+            int number = 0;
             foreach (var primitive in primitives.EnumerateArray())
             {
+                number++;
                 if (Int(primitive, "mode", 4) != 4) continue;
                 if (Get(primitive, "attributes") is not { } attributes || Get(attributes, "POSITION") is not { } positionAccessor) continue;
                 var material = Material(Int(primitive, "material", -1));
@@ -145,7 +153,12 @@ public static class GltfLoader
                 if (normals is not null && normals.Length != positions.Length) normals = null;
                 if (uvs is not null && uvs.Length != count * 2) uvs = null;
 
-                var part = new MeshPart(SurfaceKind.Textured) { Material = material };
+                var part = new MeshPart(SurfaceKind.Textured)
+                {
+                    Material = material,
+                    Name = primitives.GetArrayLength() > 1 ? $"{meshName} [{number}]" : meshName,
+                    NodePath = nodePath,
+                };
                 for (int i = 0; i < count; i++)
                 {
                     var p = Vector3.Transform(new Vector3(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]), world);
@@ -264,11 +277,13 @@ public static class GltfLoader
                     ? f.EnumerateArray().Select(e => e.GetSingle()).ToArray()
                     : [1, 1, 1, 1];
                 int baseImage = ImageIndex(Get(pbr, "baseColorTexture"));
+                var baseColor = Image(baseImage);
                 material = new PartMaterial
                 {
                     Name = Get(m, "name")?.GetString() is { Length: > 0 } name ? name : $"Material {index + 1}",
                     BaseColorImage = ImageName(baseImage),
-                    BaseColor = Image(baseImage),
+                    BaseColor = baseColor,
+                    BaseColorSize = baseColor is null ? null : (baseColor.Width, baseColor.Height),
                     Normal = Image(ImageIndex(Get(m, "normalTexture"))),
                     MetallicRoughness = Image(ImageIndex(Get(pbr, "metallicRoughnessTexture"))),
                     BaseColorFactor = (factor[0], factor[1], factor[2]),

@@ -193,6 +193,7 @@ public sealed partial class StudioViewModel : ObservableObject
             AssignTargets(reset: true);
             SyncSelectedModelFile();
             RebuildSheetItems();
+            RebuildMeshItems();
             RaiseSourceState();
         }
     }

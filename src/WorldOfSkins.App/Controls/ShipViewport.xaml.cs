@@ -271,10 +271,10 @@ public partial class ShipViewport : UserControl
         string? target = SkinTarget;
         bool byTexture = model.Parts.Any(part => part.Material is not null);
         bool paintDecks = PaintDecks;
-        bool Shows(MeshPart part) => byTexture
+        bool Shows(MeshPart part) => !part.Hidden && (byTexture
             ? part.Material is { Blend: false } material && string.Equals(material.TextureKey, target, StringComparison.Ordinal)
-            : part.Kind is SurfaceKind.Camo or SurfaceKind.Textured || (part.Kind == SurfaceKind.Deck && paintDecks);
-        static bool Hides(MeshPart part) => part.Material is not { Blend: true };
+            : part.Kind is SurfaceKind.Camo or SurfaceKind.Textured || (part.Kind == SurfaceKind.Deck && paintDecks));
+        static bool Hides(MeshPart part) => !part.Hidden && part.Material is not { Blend: true };
 
         var hit = ModelPicker.Pick(model, Shows, Hides, Vector3.Transform(position, toModel), Vector3.TransformNormal(direction, toModel));
         if (hit is not { } uv) return false;
