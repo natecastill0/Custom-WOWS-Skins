@@ -600,8 +600,7 @@
                                                             <ColumnDefinition />
                                                             <ColumnDefinition Width="Auto" />
                                                         </Grid.ColumnDefinitions>
-                                                        <TextBlock Style="{StaticResource WosCaption}" VerticalAlignment="Center"
-                                                                   Text="Pixels of the texture file. In the Texture view, drag the area to move it and a corner to size it." />
+                                                        <TextBlock Style="{StaticResource WosCaption}" VerticalAlignment="Center" Text="{Binding PlaceHint}" />
                                                         <Button Grid.Column="1" Content="Draw again" Command="{Binding RedrawCommand}" Margin="8,0,0,0"
                                                                 ToolTip="Draw the rectangle of this area again in the Texture view" />
                                                     </Grid>

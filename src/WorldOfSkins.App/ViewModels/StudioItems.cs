@@ -209,6 +209,11 @@ public sealed class AreaRow : ObservableObject
         }
     }
 
+    /// <summary>Says what the pixel boxes hold and how the area is changed in the Texture view.</summary>
+    public string PlaceHint => PixelLeft == 0 && PixelTop == 0 && PixelWidth == _sourceWidth && PixelHeight == _sourceHeight
+        ? "Pixels of the texture file. Other values turn the area into a rectangle."
+        : "Pixels of the texture file. In the Texture view, drag the area to move it and a corner to size it.";
+
     /// <summary>The rectangle of the area in fractions of the texture: left, top, width, height.</summary>
     public (double X, double Y, double Width, double Height) Bounds => (_left, _top, _width, _height);
 
@@ -247,7 +252,8 @@ public sealed class AreaRow : ObservableObject
         _left = (double)left / _sourceWidth; _top = (double)top / _sourceHeight;
         _width = (double)width / _sourceWidth; _height = (double)height / _sourceHeight;
         // Raised also when nothing changed, so a box that held a value out of range shows the kept one.
-        foreach (string property in new[] { nameof(PixelLeft), nameof(PixelTop), nameof(PixelWidth), nameof(PixelHeight) }) Raise(property);
+        foreach (string property in new[] { nameof(PixelLeft), nameof(PixelTop), nameof(PixelWidth), nameof(PixelHeight), nameof(PlaceHint) })
+            Raise(property);
         if (!same) _changed(this);
     }
 }
