@@ -14,6 +14,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         TitleVersion.Text = SettingsViewModel.ReadVersion(Assembly.GetExecutingAssembly());
         TitleIcon.Source = IconFrame(TitleIcon.Width);
+        SnapLayouts.Attach(this, MaximizeButton);
         ThemeService.Attach(this, ownTitleBar: true);
     }
 

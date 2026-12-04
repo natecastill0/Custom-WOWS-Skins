@@ -239,6 +239,8 @@ public static class ThemeService
             RemoveFrame(window);
         }
 
+        // After the frame is set or taken off: the maximize button is reported to Windows with the own frame only.
+        SnapLayouts.Refresh(window);
         IntPtr handle = new WindowInteropHelper(window).Handle;
         if (handle == IntPtr.Zero) return;
         uint caption = DwmDefaultColor, text = DwmDefaultColor, edge = DwmDefaultColor;
