@@ -169,7 +169,8 @@ public sealed class ModelsViewModel : ObservableObject
         {
             if (_mod is null) return "—";
             int hosts = _mod.Models.Count(m => m.CanHost), unread = _mod.Models.Count(m => m.GeometryPath is null);
-            return $"{_mod.Models.Count} models, {hosts} can take parts" + (unread > 0 ? $", {unread} without a readable geometry file" : "");
+            return $"{_mod.Models.Count} model{(_mod.Models.Count == 1 ? "" : "s")}, {hosts} can take parts"
+                   + (unread > 0 ? $", {unread} without a readable geometry file" : "");
         }
     }
 
@@ -383,7 +384,7 @@ public sealed class ModelsViewModel : ObservableObject
         var host = mod.Models.FirstOrDefault(m => m.Key == item.Host?.Key && m.CanHost) ?? (item.Center is { } center ? mod.HostFor(center) : null);
         bool own = keep && item.Surface?.Key == AddedPartItem.OwnSurface;
         item.Surfaces.Clear();
-        if (item.HasOwnSurface) item.Surfaces.Add(new ModChoice(AddedPartItem.OwnSurface, "Image or colour of the part file"));
+        if (item.HasOwnSurface) item.Surfaces.Add(new ModChoice(AddedPartItem.OwnSurface, "Image or color of the part file"));
         foreach (var material in host?.Materials ?? [])
         {
             item.Surfaces.Add(new ModChoice(material.Mfm, "Ship material: " + Path.GetFileNameWithoutExtension(material.FileName)));
