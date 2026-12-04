@@ -128,6 +128,12 @@ public sealed partial class StudioViewModel : ObservableObject
     ];
 
     public MainViewModel Main => _main;
+
+    /// <summary>True to show the explanations under the headings. Set in Settings as <see cref="AppSettings.StudioHelp"/>.</summary>
+    public bool ShowHelp => _main.Settings.StudioHelp;
+
+    /// <summary>Tells the panels that <see cref="ShowHelp"/> changed.</summary>
+    public void HelpChanged() => Raise(nameof(ShowHelp));
     public ICommand RandomizeCommand { get; }
     public ICommand NewSeedCommand { get; }
     public ICommand NewCommand { get; }

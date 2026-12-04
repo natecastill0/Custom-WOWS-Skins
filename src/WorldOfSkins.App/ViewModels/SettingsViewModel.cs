@@ -56,6 +56,20 @@ public sealed class SettingsViewModel : ObservableObject
         }
     }
 
+    /// <summary>True to show the explanations under the headings of the Studio, stored as <see cref="AppSettings.StudioHelp"/>.</summary>
+    public bool StudioHelp
+    {
+        get => _main.Settings.StudioHelp;
+        set
+        {
+            if (value == _main.Settings.StudioHelp) return;
+            _main.Settings.StudioHelp = value;
+            _main.Settings.Save();
+            _main.Studio.HelpChanged();
+            Raise();
+        }
+    }
+
     /// <summary>Applies a look by its name in <see cref="ThemeService.Looks"/>. An unknown name gives the default look.</summary>
     public static void ApplyTheme(string theme) => ThemeService.Apply(theme);
 

@@ -108,7 +108,15 @@ public sealed partial class StudioViewModel
         Raise(nameof(SelectedSheetIndex));
         Raise(nameof(AreasTitle));
         Raise(nameof(HasTextures));
+        Raise(nameof(PathsNeedCheck));
     }
+
+    /// <summary>
+    /// True when the path of a texture inside res_mods was not read from the folder of an unpacked game file: it was
+    /// guessed from the file name, or the texture has no source file. The Build step then opens the list of paths.
+    /// </summary>
+    public bool PathsNeedCheck =>
+        Enumerable.Range(0, Recipe.SheetCount).Any(i => ModInstaller.DeriveRelativePath(Recipe.SheetAt(i).BaseTexturePath) is null);
 
     private void OnSheetTargetChanged(SheetItem item)
     {
@@ -761,7 +769,9 @@ public sealed partial class StudioViewModel
             var first = regions[indices[0]];
             double share = indices.Sum(i => regions[i].Share);
             string detail = share > 0 ? $"{Math.Max(1, Math.Round(share * 100)):0}% of the texture" : "";
-            rows.Add(new AreaRow(label ?? first.Color.ToHex(), detail, indices.Select(i => regions[i].Color).ToList(), indices, false,
+            // An area without a name of its own is called by its colour. The hex value follows in the detail line.
+            if (label is null) detail = detail.Length > 0 ? $"{detail} · {first.Color.ToHex()}" : first.Color.ToHex();
+            rows.Add(new AreaRow(label ?? ColorNames.Describe(first.Color), detail, indices.Select(i => regions[i].Color).ToList(), indices, false,
                 options, Pick(options, first.Paint, first.Fill, first.Image), first.Tint, _swatches, OnAreaChanged));
         }
 
