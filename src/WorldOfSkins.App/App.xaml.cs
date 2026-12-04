@@ -4,6 +4,7 @@ using System.Numerics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -26,6 +27,8 @@ public partial class App : Application
         try
         {
             if (smokeFolder is not null) Controls.ShipViewport.FixedQuality = true;
+            // The runner may be a Windows version without the snap layouts menu; the messages are tested on it all the same.
+            if (smokeFolder is not null) SnapLayouts.Enabled = true;
             var settings = AppSettings.Load();
             SettingsViewModel.ApplyTheme(smokeFolder is null ? settings.Look : ThemeService.Default);
             var main = new MainViewModel(settings);
@@ -485,6 +488,9 @@ public partial class App : Application
             window.Top = 0;
             await Task.Delay(600);
             string ownBar = OwnTitleBarFault(window);
+            // The maximize button as Windows sees it. Windows 11 opens the snap layouts menu on the place a window
+            // reports as its maximize button; the runner has no pointer, so the messages are sent to the window.
+            string snap = SnapLayoutsFault(window);
             // The fonts. The World of Skins look sets its text in the Roboto files built into the app; the Windows
             // looks keep the font of Windows.
             string ownFont = BundledFontFault(window);
@@ -496,6 +502,7 @@ public partial class App : Application
             ScreenShot.Save(Path.Combine(folder, "Screen-windows-light.png"));
             bool light = LookIsApplied(ThemeService.WindowsLight);
             string systemBar = SystemTitleBarFault(window);
+            if (systemBar.Length == 0 && SnapLayouts.IsActive(window)) systemBar = "the maximize button of the app is still reported to Windows";
             string systemFont = SystemFontFault(window);
             SettingsViewModel.ApplyTheme(ThemeService.WindowsDark);
             await Task.Delay(1500);
@@ -511,6 +518,8 @@ public partial class App : Application
                 return;
             }
             if (ownBar.Length == 0) ownBar = OwnTitleBarFault(window);
+            // Once more after the frame was taken off and set again: the frame reads the messages of the window too.
+            if (snap.Length == 0) snap = SnapLayoutsFault(window);
             if (ownFont.Length == 0) ownFont = BundledFontFault(window);
             if (ownFont.Length > 0 || systemFont.Length > 0)
             {
@@ -519,24 +528,30 @@ public partial class App : Application
                 return;
             }
             // The maximize button of the title bar: the content stays inside the work area of the screen, and
-            // the same button brings the window back.
+            // the same button brings the window back. The button is pressed and released the way Windows tells
+            // the window about it. The picture of the window shows it as it is drawn with the pointer over it.
             string maximized = "the title bar has no maximize button";
             if (FindByName<Button>(window, "MaximizeButton") is { } maximize)
             {
-                maximize.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                PressMaximize(window, maximize);
                 await Task.Delay(1500);
                 maximized = window.WindowState == WindowState.Maximized ? MaximizedFault(window) : "the button did not maximize the window";
+                SnapLayouts.SetHover(maximize, true);
+                window.UpdateLayout();
                 Capture(window, Path.Combine(folder, "Window-maximized.png"));
                 ScreenShot.Save(Path.Combine(folder, "Screen-maximized.png"));
-                maximize.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                PressMaximize(window, maximize);
                 await Task.Delay(1200);
                 if (maximized.Length == 0 && window.WindowState != WindowState.Normal) maximized = "the button did not restore the window";
                 if (maximized.Length == 0 && ThemeService.GetFrameInset(window) != default) maximized = $"the restored window keeps the inset {ThemeService.GetFrameInset(window)}";
+                SendMessage(new WindowInteropHelper(window).Handle, SnapLayouts.PointerLeaveMessage, IntPtr.Zero, IntPtr.Zero);
+                if (maximized.Length == 0 && SnapLayouts.GetHover(maximize)) maximized = "the button is drawn with the pointer over it after the pointer left";
             }
-            if (ownBar.Length > 0 || systemBar.Length > 0 || maximized.Length > 0)
+            if (ownBar.Length > 0 || systemBar.Length > 0 || maximized.Length > 0 || snap.Length > 0)
             {
                 Fail($"The frame of the window failed. World of Skins look: {(ownBar.Length > 0 ? ownBar : "passed")}. "
-                    + $"Windows looks: {(systemBar.Length > 0 ? systemBar : "passed")}. Maximized: {(maximized.Length > 0 ? maximized : "passed")}.");
+                    + $"Windows looks: {(systemBar.Length > 0 ? systemBar : "passed")}. Maximized: {(maximized.Length > 0 ? maximized : "passed")}. "
+                    + $"Maximize button for the snap layouts menu: {(snap.Length > 0 ? snap : "passed")}.");
                 return;
             }
 
@@ -1377,6 +1392,54 @@ public partial class App : Application
         if (FindByName<TextBlock>(window, "TitleVersion") is { } version && version.FontFamily.Source != system) return $"the text of the window has the font {version.FontFamily.Source}";
         return "";
     }
+
+    /// <summary>
+    /// Says what is wrong with the maximize button as Windows sees it in the World of Skins look, or nothing.
+    /// Windows asks a window what lies under the pointer; the answer over the button has to be the maximize
+    /// button, and over the button beside it something else. The pointer messages Windows sends for that place
+    /// then have to show on the button, because WPF sends it none.
+    /// </summary>
+    private static string SnapLayoutsFault(Window window)
+    {
+        if (FindByName<Button>(window, "MaximizeButton") is not { IsVisible: true } maximize
+            || FindByName<Button>(window, "MinimizeButton") is not { IsVisible: true } minimize) return "the title bar has no maximize or minimize button";
+        if (!SnapLayouts.IsActive(window)) return "the messages of the window are not read";
+        IntPtr handle = new WindowInteropHelper(window).Handle, on = new(SnapLayouts.HitMaximize), at = Centre(maximize);
+        long hit = SendMessage(handle, SnapLayouts.HitTestMessage, IntPtr.Zero, at).ToInt64();
+        if (hit != SnapLayouts.HitMaximize) return $"the window answers {hit} for the place of the maximize button, not {SnapLayouts.HitMaximize}";
+        long beside = SendMessage(handle, SnapLayouts.HitTestMessage, IntPtr.Zero, Centre(minimize)).ToInt64();
+        if (beside == SnapLayouts.HitMaximize) return "the window answers with the maximize button for the place of the minimize button";
+        SendMessage(handle, SnapLayouts.PointerMoveMessage, on, at);
+        if (!SnapLayouts.GetHover(maximize) || SnapLayouts.GetPressed(maximize)) return "the button does not show the pointer over it";
+        SendMessage(handle, SnapLayouts.ButtonDownMessage, on, at);
+        if (!SnapLayouts.GetPressed(maximize)) return "the button does not show that it is held down";
+        // The pointer leaves with the button held down: the release that follows is no click.
+        SendMessage(handle, SnapLayouts.PointerLeaveMessage, IntPtr.Zero, IntPtr.Zero);
+        if (SnapLayouts.GetHover(maximize) || SnapLayouts.GetPressed(maximize)) return "the button keeps its state after the pointer left";
+        var state = window.WindowState;
+        SendMessage(handle, SnapLayouts.ButtonUpMessage, on, at);
+        if (window.WindowState != state) return "a release without a press changed the window";
+        SendMessage(handle, SnapLayouts.PointerLeaveMessage, IntPtr.Zero, IntPtr.Zero);
+        return SnapLayouts.GetHover(maximize) ? "the button keeps its state after the pointer left a second time" : "";
+    }
+
+    /// <summary>Presses and releases the maximize button with the messages Windows sends for the place it is reported at.</summary>
+    private static void PressMaximize(Window window, Button maximize)
+    {
+        IntPtr handle = new WindowInteropHelper(window).Handle, on = new(SnapLayouts.HitMaximize), at = Centre(maximize);
+        SendMessage(handle, SnapLayouts.ButtonDownMessage, on, at);
+        SendMessage(handle, SnapLayouts.ButtonUpMessage, on, at);
+    }
+
+    /// <summary>The middle of an element on the screen, packed as a window message holds a point.</summary>
+    private static IntPtr Centre(FrameworkElement element)
+    {
+        var point = element.PointToScreen(new Point(element.ActualWidth / 2, element.ActualHeight / 2));
+        return new IntPtr(((int)point.Y << 16) | ((int)point.X & 0xFFFF));
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
 
     /// <summary>Says what is wrong with the frame of the window in a Windows look, or nothing.</summary>
     private static string SystemTitleBarFault(Window window)
