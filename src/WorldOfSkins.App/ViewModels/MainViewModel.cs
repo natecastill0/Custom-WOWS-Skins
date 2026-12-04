@@ -5,7 +5,7 @@ using WorldOfSkins.Core;
 
 namespace WorldOfSkins.App.ViewModels;
 
-public enum AppPage { Studio, Library, Game, Settings }
+public enum AppPage { Studio, Library, Models, Game, Settings }
 
 public enum NoticeKind { Info, Success, Warning, Error }
 
@@ -24,6 +24,7 @@ public sealed class MainViewModel : ObservableObject
         Game = new GameViewModel(this);
         Library = new LibraryViewModel(this);
         Studio = new StudioViewModel(this);
+        Models = new ModelsViewModel(this);
         SettingsPage = new SettingsViewModel(this);
         CloseNoticeCommand = new RelayCommand(() => NoticeOpen = false);
         _noticeTimer.Tick += (_, _) => { _noticeTimer.Stop(); NoticeOpen = false; };
@@ -33,6 +34,7 @@ public sealed class MainViewModel : ObservableObject
     public StudioViewModel Studio { get; }
     public LibraryViewModel Library { get; }
     public GameViewModel Game { get; }
+    public ModelsViewModel Models { get; }
     public SettingsViewModel SettingsPage { get; }
     public ICommand CloseNoticeCommand { get; }
 
@@ -44,6 +46,7 @@ public sealed class MainViewModel : ObservableObject
             if (!Set(ref _page, value)) return;
             if (value == AppPage.Library) Library.Refresh();
             if (value == AppPage.Game) Game.RefreshInstalled();
+            if (value == AppPage.Models) Models.OpenRemembered();
         }
     }
 

@@ -658,7 +658,7 @@ public class GltfLoaderTests
         return ms.ToArray();
     }
 
-    private const string TriangleJson = """
+    internal const string TriangleJson = """
         {
           "asset": { "version": "2.0" },
           "scene": 0,

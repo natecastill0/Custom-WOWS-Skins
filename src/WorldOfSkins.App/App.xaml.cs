@@ -281,6 +281,70 @@ public partial class App : Application
         return file.ToArray();
     }
 
+    /// <summary>
+    /// Writes a ship mod folder of the kind the game extracts: the bow of a ship with a hull and a deckhouse part,
+    /// two levels of detail, two materials, and the maps of the hull material. Returns the mod folder.
+    /// </summary>
+    private static string SmokeMod(string work)
+    {
+        const string res = "PnFMods/SmokeMod/SMK001_Smoke/ship/";
+        string root = Path.Combine(work, "res_mods", "PnFMods", "SmokeMod");
+        string ship = Path.Combine(root, "SMK001_Smoke", "ship");
+        Directory.CreateDirectory(ship);
+
+        var geometry = new GameGeometry();
+        foreach (var (name, z) in new[] { ("BowShape", 4f), ("Bow_lod1Shape", 4f), ("Bow_DeckHouseShape", 5f) })
+        {
+            var mesh = new GameMesh
+            {
+                Positions = [new(-1, 0, z), new(1, 0, z), new(1, 2, z), new(-1, 2, z)],
+                Normals = [Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ],
+                Uvs = [new(0, 1), new(1, 1), new(1, 0), new(0, 0)],
+                Indices = name == "BowShape" ? [0, 1, 2, 0, 2, 3, 0, 1, 2, 0, 2, 3] : [0, 1, 2, 0, 2, 3],
+            };
+            geometry.AddMesh(name, GameVertices.Encode(mesh), mesh.Positions.Length, mesh.Indices);
+        }
+        File.WriteAllBytes(Path.Combine(ship, "SMK001_Smoke_Bow.geometry"), geometry.ToArray());
+
+        const string rows = "<row0>1.000000 0.000000 0.000000</row0><row1>0.000000 1.000000 0.000000</row1>"
+                            + "<row2>0.000000 0.000000 1.000000</row2><row3>0.000000 0.000000 0.000000</row3>";
+        static string Set(string name, string material) =>
+            $"<renderSet><name>{name}</name><treatAsWorldSpaceObject>false</treatAsWorldSpaceObject><nodes><node>Bow</node></nodes>"
+            + $"<material><identifier>SHIPMAT_{material}</identifier><mfm>{res}Smoke_{material}.mfm</mfm></material></renderSet>";
+        string visual = "<SMK001_Smoke_Bow.visual><skeleton><node><identifier>Scene Root</identifier><transform>" + rows + "</transform>"
+                        + "<node><identifier>Bow</identifier><transform>" + rows + "</transform></node></node></skeleton>"
+                        + "<boundingBox><min>-1.000000 0.000000 3.000000</min><max>1.000000 2.000000 6.000000</max></boundingBox>"
+                        + "<renderSets>" + Set("BowShape", "Hull") + Set("Bow_lod1Shape", "Hull") + Set("Bow_DeckHouseShape", "DeckHouse") + "</renderSets>"
+                        + "<lods><lod><extent>10.000000</extent><castsShadow>true</castsShadow><renderSets><renderSet>BowShape</renderSet>"
+                        + "<renderSet>Bow_DeckHouseShape</renderSet></renderSets></lod><lod><extent>400.000000</extent><castsShadow>false</castsShadow>"
+                        + "<renderSets><renderSet>Bow_lod1Shape</renderSet></renderSets></lod></lods></SMK001_Smoke_Bow.visual>";
+        // Parsed and written again, the description has the line and tab layout of the game's files.
+        File.WriteAllBytes(Path.Combine(ship, "SMK001_Smoke_Bow.visual"), BwXml.Parse(System.Text.Encoding.UTF8.GetBytes(visual)).ToArray());
+
+        static PixelBuffer Solid(byte blue, byte green, byte red)
+        {
+            var image = new PixelBuffer(16, 16);
+            for (int i = 0; i < image.Data.Length; i += 4)
+            {
+                image.Data[i] = blue; image.Data[i + 1] = green; image.Data[i + 2] = red; image.Data[i + 3] = 255;
+            }
+            return image;
+        }
+        foreach (string material in new[] { "Hull", "DeckHouse" })
+        {
+            static string Map(string property, string file) => $"<property>{property}<Texture>{res}{file}</Texture></property>";
+            string mfm = $"<Smoke_{material}.mfm><fx>shaders/std_effects/PBS_ship.fx</fx>" + Map("diffuseMap", $"Smoke_{material}_a.dds")
+                         + Map("normalMap", $"Smoke_{material}_n.dds") + Map("metallicGlossMap", $"Smoke_{material}_mg.dds")
+                         + Map("ambientOcclusionMap", $"Smoke_{material}_ao.dds") + $"</Smoke_{material}.mfm>";
+            File.WriteAllBytes(Path.Combine(ship, $"Smoke_{material}.mfm"), BwXml.Parse(System.Text.Encoding.UTF8.GetBytes(mfm)).ToArray());
+            File.WriteAllBytes(Path.Combine(ship, $"Smoke_{material}_a.dds"), Dds.Encode(Solid(120, 120, 120), DdsFormat.Bc1));
+            File.WriteAllBytes(Path.Combine(ship, $"Smoke_{material}_n.dds"), Dds.Encode(Solid(0, 128, 128), DdsFormat.Bc1));
+            File.WriteAllBytes(Path.Combine(ship, $"Smoke_{material}_mg.dds"), Dds.Encode(Solid(0, 40, 150), DdsFormat.Bc1));
+            File.WriteAllBytes(Path.Combine(ship, $"Smoke_{material}_ao.dds"), Dds.Encode(Solid(255, 255, 255), DdsFormat.Bc1));
+        }
+        return root;
+    }
+
     /// <summary>True when the centre of the image has the colour of a hull without a skin or a source texture.</summary>
     private static bool IsBareHull(BitmapSource image)
     {
@@ -1114,6 +1178,87 @@ public partial class App : Application
             }
             Capture(window, Path.Combine(folder, "Studio-reopened.png"));
 
+            // The Models page with a generated ship mod folder: a part is hidden, two part files are added, and
+            // the mod is written, read back, opened again, and restored.
+            var mods = main.Models;
+            string modRoot = SmokeMod(work);
+            string bowVisual = Path.Combine(modRoot, "SMK001_Smoke", "ship", "SMK001_Smoke_Bow.visual");
+            string bowGeometry = Path.ChangeExtension(bowVisual, ".geometry");
+            byte[] gameVisual = File.ReadAllBytes(bowVisual), gameGeometry = File.ReadAllBytes(bowGeometry);
+            string plate = Path.Combine(work, "plate.obj");
+            File.WriteAllText(plate, "v -0.5 1 -4\nv 0.5 1 -4\nv 0.5 2 -4\nv -0.5 2 -4\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nf 1/1 2/2 3/3 4/4\n");
+            main.Page = AppPage.Models;
+            bool modOpened = mods.Open(modRoot, announce: false);
+            await Task.Delay(500);
+            var deckHouse = mods.SelectedModel?.Parts.FirstOrDefault(p => p.Name == "Bow_DeckHouse");
+            bool modListed = modOpened && mods.Models.Count == 1 && mods.SelectedModel is { Parts.Count: 2 } && deckHouse is not null && !mods.IsDirty
+                          && FindByName<ItemsControl>(window, "PartList") is { IsVisible: true, Items.Count: 2 };
+            if (deckHouse is not null) deckHouse.Hidden = true;
+            bool addedShip = mods.AddPartFile(Path.Combine(models, "SmokeShip.glb")), addedPlate = mods.AddPartFile(plate);
+            await Task.Delay(500);
+            bool modChoices = mods.Added.Count == 2 && mods.IsDirty
+                           && mods.Added[0].Hosts.Count == 2 && mods.Added[0].Host?.Label == "Automatic: SMK001_Smoke_Bow"
+                           && mods.Added[0].Surface?.Key == AddedPartItem.OwnSurface && mods.Added[0].Surfaces.Count == 3
+                           && mods.Added[1].Surfaces.Count == 2 && mods.Added[1].Surface?.Key.EndsWith("Smoke_Hull.mfm", StringComparison.Ordinal) == true;
+            Capture(window, Path.Combine(folder, "Models-mod.png"));
+            FindByName<ScrollViewer>(window, "ModelsScroll")?.ScrollToEnd();
+            await Task.Delay(300);
+            Capture(window, Path.Combine(folder, "Models-parts.png"));
+            if (!modListed || !addedShip || !addedPlate || !modChoices)
+            {
+                Fail($"The Models page failed before the write. Mod opened with its model and two parts listed: {modListed} (opened {modOpened}, models {mods.Models.Count}). "
+                    + $"Part files added: {addedShip} and {addedPlate}. Lists of the part files filled: {modChoices} "
+                    + $"({mods.Added.Count} parts, goes on {mods.Added.FirstOrDefault()?.Host?.Label}, drawn with {mods.Added.FirstOrDefault()?.Surface?.Label}; dirty {mods.IsDirty}).");
+                return;
+            }
+
+            bool modWrote = await mods.WriteAsync();
+            await Task.Delay(400);
+            FindByName<ScrollViewer>(window, "ModelsScroll")?.ScrollToEnd();
+            await Task.Delay(300);
+            Capture(window, Path.Combine(folder, "Models-written.png"));
+            var writtenVisual = GameVisual.Load(bowVisual);
+            var writtenGeometry = GameGeometry.Load(bowGeometry);
+            var addedSets = writtenVisual.RenderSets.Where(r => r.Name.StartsWith("WoS_", StringComparison.Ordinal)).ToList();
+            bool partGone = writtenVisual.RenderSets.All(r => GameVisual.PartName(r.Name) != "Bow_DeckHouse");
+            bool modMeshes = addedSets.Count == 3 && addedSets.All(r => writtenGeometry.ReadIndices(r.Name) is { Length: > 0 }
+                                                                    && writtenVisual.Lods.All(lod => lod.RenderSets.Contains(r.Name)));
+            string shipFolder = Path.GetDirectoryName(bowVisual)!;
+            var ownMaterials = addedSets.Select(r => r.Mfm).Where(m => m.Contains("/wos_", StringComparison.Ordinal)).Distinct().ToList();
+            bool modMaterials = ownMaterials.Count == 2 && ownMaterials.All(m =>
+            {
+                string stem = Path.Combine(shipFolder, Path.GetFileNameWithoutExtension(m));
+                return File.Exists(stem + ".mfm") && File.Exists(stem + "_a.dds") && Dds.Decode(File.ReadAllBytes(stem + "_a.dds")).Width >= 4
+                       && File.Exists(stem + "_n.dds") && File.Exists(stem + "_mg.dds") && File.Exists(stem + "_ao.dds");
+            }) && addedSets.Any(r => r.Mfm.EndsWith("Smoke_Hull.mfm", StringComparison.Ordinal));
+            string mainScript = Path.Combine(modRoot, "Main.py");
+            bool modScripts = File.Exists(mainScript) && File.ReadAllText(mainScript).Contains("contentSdk.registerShipMod('SMK001_Smoke')", StringComparison.Ordinal)
+                           && File.Exists(Path.Combine(work, "res_mods", "PnFModsLoader.py"));
+            if (!modWrote || !partGone || !modMeshes || !modMaterials || !modScripts || mods.IsDirty || mods.Log.Count < 3)
+            {
+                Fail($"The write of the Models page failed: modWrote {modWrote}. Hidden part out of the description: {partGone}. "
+                    + $"Three added meshes at every level of detail: {modMeshes} ({addedSets.Count} added). Materials and textures of the part with images: {modMaterials} ({ownMaterials.Count} materials). "
+                    + $"Main.py and PnFModsLoader.py: {modScripts}. Shown as written: {!mods.IsDirty}.\n" + string.Join('\n', mods.Log));
+                return;
+            }
+            string modLog = string.Join('\n', mods.Log);
+
+            bool modReopened = mods.Open(modRoot, announce: false);
+            bool modRemembered = modReopened && !mods.IsDirty && mods.Added.Count == 2
+                              && mods.SelectedModel?.Parts.FirstOrDefault(p => p.Name == "Bow_DeckHouse") is { Hidden: true }
+                              && mods.Added[0].Surface?.Key == AddedPartItem.OwnSurface;
+            bool modRestored = await mods.RestoreAsync();
+            bool asTheGame = gameVisual.AsSpan().SequenceEqual(File.ReadAllBytes(bowVisual)) && gameGeometry.AsSpan().SequenceEqual(File.ReadAllBytes(bowGeometry))
+                             && !Directory.EnumerateFiles(shipFolder, "wos_*").Any() && !Directory.Exists(Path.Combine(modRoot, ModelMod.WorkFolder));
+            if (!modRemembered || !modRestored || !asTheGame || !mods.IsDirty)
+            {
+                Fail($"The Models page failed after the write. The modOpened mod shows the written changes: {modRemembered}. "
+                    + $"Restore ran: {modRestored}, the files are those of the game again: {asTheGame}, the changes show as not written: {mods.IsDirty}.");
+                return;
+            }
+            main.Page = AppPage.Studio;
+            await Task.Delay(400);
+
             if (Controls.ShipViewport.LastError is { } error)
             {
                 Fail("3D preview: " + error);
@@ -1127,7 +1272,8 @@ public partial class App : Application
             WriteSmokeResult(folder, "OK\n" + Controls.ShipViewport.Status + $"\nregions {regionCount}, painted {painted}"
                 + $"\nmodels {studio.ModelFiles.Count}, hull parts {hullParts}, deckhouse parts {houseParts}"
                 + $"\n{meshViews}"
-                + $"\nbuilt {builtFiles} files\n" + buildLog);
+                + $"\nbuilt {builtFiles} files\n" + buildLog
+                + "\nmodel mod\n" + modLog);
             Shutdown(0);
         }
         catch (Exception ex)
