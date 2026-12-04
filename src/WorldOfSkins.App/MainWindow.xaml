@@ -77,6 +77,8 @@
                              IsChecked="{Binding Page, Converter={StaticResource IsEqual}, ConverterParameter=Studio}" />
                 <RadioButton Style="{StaticResource WosNavItem}" Tag="&#xE8F1;" Content="Library"
                              IsChecked="{Binding Page, Converter={StaticResource IsEqual}, ConverterParameter=Library}" />
+                <RadioButton Style="{StaticResource WosNavItem}" Tag="&#xE7B8;" Content="Models"
+                             IsChecked="{Binding Page, Converter={StaticResource IsEqual}, ConverterParameter=Models}" />
                 <RadioButton Style="{StaticResource WosNavItem}" Tag="&#xE7FC;" Content="Game"
                              IsChecked="{Binding Page, Converter={StaticResource IsEqual}, ConverterParameter=Game}" />
             </StackPanel>
@@ -91,6 +93,8 @@
                                   Visibility="{Binding DataContext.Page, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource IsEqual}, ConverterParameter=Studio}" />
                 <views:LibraryView DataContext="{Binding Library}"
                                    Visibility="{Binding DataContext.Page, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource IsEqual}, ConverterParameter=Library}" />
+                <views:ModelsView DataContext="{Binding Models}"
+                                  Visibility="{Binding DataContext.Page, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource IsEqual}, ConverterParameter=Models}" />
                 <views:GameView DataContext="{Binding Game}"
                                 Visibility="{Binding DataContext.Page, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource IsEqual}, ConverterParameter=Game}" />
                 <views:SettingsView DataContext="{Binding SettingsPage}"

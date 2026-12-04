@@ -32,6 +32,7 @@ The screenshot is captured by the smoke test on a build machine without a graphi
 - Import of a ship model (binary glTF `.glb` or Wavefront OBJ) to preview the skin on the ship's own geometry and UV layout. GLB files keep their base colour, normal, and metallic-roughness textures. The armour model of a ship export starts hidden.
 - Mesh list for GLB models: every mesh with its name, node path, triangle count, material, and texture size; flags for the armour model, meshes without a texture, levels of detail, duplicates, and overlapping meshes; show and hide per mesh or in bulk; select in the list or by a click on the ship; views of the preview with a colour per mesh and with the triangles as lines; a copy of the model file without the hidden meshes
 - Models folder: every `.glb` file in the folder is listed in Studio. The model whose file name fits an added texture is loaded with it.
+- Ship model mods (experimental, not checked in the game): opens a ship mod folder the game extracted, hides parts of the ship, adds parts from `.glb` or `.obj` files, and writes the `.visual`, `.geometry`, `.mfm`, and texture files of the mod, with the files of the game kept for a restore
 - Build to the game's `res_mods` folder, to a ZIP file, or to a folder, with a progress bar that names the texture being built, a log, and a list of the files written
 - Export of one texture to DDS (BC1, BC3, uncompressed BGRA, with mipmaps) or PNG
 - Detection of the Steam install, the current build folder, and its `res_mods` folder
@@ -231,6 +232,70 @@ Do not add textures from `res_mods`. Those files may already be modified; the ap
 
 Each game update creates a new build folder. Install skins again after an update. **Game → Installed skins** lists and removes installed files.
 
+### Ship models (experimental)
+
+The **Models** page changes the 3D model of a ship: it hides parts and adds parts from model files. It works on a ship mod folder that the game writes, as described under *Ship modification* in [Wargaming's Mods API documentation](https://github.com/wgmods/Mods-API-Documentation/blob/main/docs/ShipModification/ShipModification.md). The app does not read models from the game's packages.
+
+No file written by this page has been loaded in the game. Test in this order, so that a failure shows which step causes it:
+
+1. Write the mod without changes and start the game. The ship must look as before.
+2. Hide one part, write, and start the game.
+3. Add one part file drawn with a ship material, write, and start the game. Then try a part drawn with its own image.
+
+#### Get the mod folder
+
+1. In `<game>\bin\<newest build>\res_mods`, create the folder `PnFMods` and an empty file `PnFModsLoader.py`.
+2. Download the ModSDK from [wgmods/ModSDK](https://github.com/wgmods/ModSDK). Create the folder `PnFMods\ModsSDK.zip` and copy the folder of the ship from the SDK into it. The folder name is the ship ID, for example `ISB109_Lepanto`.
+3. Create `PnFMods\ModsSDKExport\Main.py`:
+
+   ```python
+   API_VERSION = 'API_v1.0'
+
+   contentSdk.extractSources('MyMod', 'ISB109_Lepanto')
+   ```
+
+4. Start the game. It stops at the login screen while it writes `PnFMods\MyMod`. Close it with the Task Manager.
+5. Delete the folders `ModsSDKExport` and `ModsSDK.zip`. While `ModsSDKExport` exists, the game stops at the login screen.
+6. On the **Models** page, select **Choose folder** and pick `PnFMods\MyMod`.
+
+The page lists the ship IDs and models of the folder. The first write adds `Main.py` to the mod folder, with one `contentSdk.registerShipMod('<ship ID>')` line per ship folder, and `PnFModsLoader.py` beside `PnFMods` if it is missing. Files with these names that exist are left as they are.
+
+#### Hide parts
+
+Pick a model under **Parts of the ship**. The hull is split into the sections `_Bow`, `_MidFront`, `_MidBack`, and `_Stern`; guns, radars, and directors are models of their own. Each part is listed with its triangle count, levels of detail, and material. Tick **Hide** and select **Write to the mod folder**.
+
+A hidden part is taken out of the `.visual` file of its model at every level of detail. Its mesh stays in the `.geometry` file. The armour and collision models do not change.
+
+#### Add parts
+
+A part file is a `.glb` or `.obj` file modelled in place on the ship: same position, scale, and axes as the ship export shown in Studio (Y up, bow towards -Z). Load the ship export into a 3D program, model the part where it belongs, and export the part alone.
+
+1. Select **Add part files**.
+2. **Goes on** names the model that takes the part. **Automatic** picks the hull section whose bounding box holds the middle of the part, or the nearest one. A part for a gun or radar model is modelled in the coordinates of that model and needs the model picked by hand.
+3. **Drawn with** names the surface: a material of the ship, or the image or colour of the part file.
+4. Select **Write to the mod folder**.
+
+The meshes of the part are added to the `.geometry` file of the model as new vertex and index buffers, and to the `.visual` file as render sets named `WoS_<file>_<n>Shape`, at every level of detail. Triangles are mirrored into the game's left-handed coordinates. Normals are taken from the file or worked out from the triangles; tangents are worked out from the texture layout. A mesh with more than 65,534 vertices or triangles is cut into several.
+
+A part drawn with its own surface gets a copy of the `.mfm` file of a ship material, named `wos_<file>_<n>.mfm`, with these textures beside it:
+
+| File | Content |
+|---|---|
+| `_a.dds` | The base colour image of the part file, or its colour. BC1, or BC3 with transparency. |
+| `_n.dds` | The normal map of the part file, or a level map |
+| `_mg.dds` | Gloss and metal from the metal-roughness map of the part file, or the values the ship's map holds most often. The blue channel is the value the ship's map holds most often. |
+| `_ao.dds` | White |
+
+Images of a part file are reduced to 2048 pixels on the longer side and sized to powers of two.
+
+#### Restore
+
+Before the first change to a file of the game, the file is copied to `_worldofskins\original` in the mod folder. Every write starts from these copies, so a write never builds on the one before. `_worldofskins\edits.json` holds the hidden parts and the part files of the last write, and the page shows them when the folder is opened again.
+
+**Restore the game's files** puts the copies back and deletes the files the app created. `Main.py` and `PnFModsLoader.py` stay. The lists of the page keep their entries, so the changes can be written again.
+
+A part file that cannot be read stops a write before any file changes.
+
 ### Explanations in the Studio
 
 **Settings → Explanations in the Studio** shows or hides the line of text under each heading of the Studio that says what the section is for. Tooltips, warnings, and file details stay. The choice is applied at once and stored with the settings.
@@ -269,14 +334,14 @@ Do not attach textures or models unpacked from the game. Name the ship and the t
 
 | Path | Contents |
 | --- | --- |
-| `src/WorldOfSkins.Core` | Pattern rendering, DDS and PNG codecs, game detection, mod installer, hull meshes. No Windows dependencies. |
+| `src/WorldOfSkins.Core` | Pattern rendering, DDS and PNG codecs, game detection, mod installer, hull meshes, readers and writers for the game's `.geometry` and `.visual` files. No Windows dependencies. |
 | `src/WorldOfSkins.App` | WPF app: views, view models, controls |
 | `tests/WorldOfSkins.Core.Tests` | xUnit tests for the core library |
 | `tools/RenderPreview` | Console tool that renders pattern sheets, hull previews, and the app icon, and checks the mesh list and the cleaned copy of a model file (`meshes <file.glb> <folder>`) |
 
 ## Smoke test
 
-`WorldOfSkins.exe --smoke-test <folder>` opens each page and walks through the Studio steps with generated files: two textures of a made-up ship in an unpacked folder, a model of two boxes with an armour box around the hull, a pattern image, and a stamp image. It adds an area over the whole texture and a rectangle with an image stretched over it, moves and sizes the rectangle, compares the painted texture with the image, and does the same with the image kept in its proportions. It checks that areas are named by their colour and that the sections of the Look and Build steps start closed or open as described above. It moves, undoes, and locks a stamp, checks that the stamp list shows the controls of the selected stamp only, hides and shows the explanations of the Studio with the setting, moves the preview camera to fixed positions with and without the sea, hides a mesh in the mesh list, and saves and reloads a cleaned model. It turns on **Colour per mesh**, **Wireframe**, and both, with and without a selected mesh, and counts in the picture of the preview the pixels in the colours of the two meshes, in the colour of the hidden armour box, in the tint of the selected mesh, and of the light lines. It turns both off and compares the picture with the one from before, and the skin with its saved form from before. It loads a copy of the model without image names and checks that both textures go on it by their pictures. It opens the App theme list, switches to Windows light, Windows dark, and back to the World of Skins theme, and checks that each took effect. It checks that the window has its own title bar in the World of Skins theme and the title bar of Windows in the Windows themes, maximizes the window with the button of its title bar, and checks that the content fills the work area of the screen. It checks that the World of Skins theme draws the weights Regular, Medium, and Bold of both fonts from the font files of the app, each from the file of that weight, and that Windows light has the font of Windows. It builds the skin to a folder and to a ZIP file, checks that the build progress bar starts empty, names a texture, and ends full, compares the files with the originals by name and size, reads the image fitted to a part of a texture back from the built file, hides and shows the skin on a built-in hull and on the model, opens the skin again from its saved form, saves pictures of the window content and of the whole screen to the folder, writes `result.txt`, and exits with code 0 on success. The GitHub Actions workflow runs it on a Windows runner.
+`WorldOfSkins.exe --smoke-test <folder>` opens each page and walks through the Studio steps with generated files: two textures of a made-up ship in an unpacked folder, a model of two boxes with an armour box around the hull, a pattern image, and a stamp image. It adds an area over the whole texture and a rectangle with an image stretched over it, moves and sizes the rectangle, compares the painted texture with the image, and does the same with the image kept in its proportions. It checks that areas are named by their colour and that the sections of the Look and Build steps start closed or open as described above. It moves, undoes, and locks a stamp, checks that the stamp list shows the controls of the selected stamp only, hides and shows the explanations of the Studio with the setting, moves the preview camera to fixed positions with and without the sea, hides a mesh in the mesh list, and saves and reloads a cleaned model. It turns on **Colour per mesh**, **Wireframe**, and both, with and without a selected mesh, and counts in the picture of the preview the pixels in the colours of the two meshes, in the colour of the hidden armour box, in the tint of the selected mesh, and of the light lines. It turns both off and compares the picture with the one from before, and the skin with its saved form from before. It loads a copy of the model without image names and checks that both textures go on it by their pictures. It opens the App theme list, switches to Windows light, Windows dark, and back to the World of Skins theme, and checks that each took effect. It checks that the window has its own title bar in the World of Skins theme and the title bar of Windows in the Windows themes, maximizes the window with the button of its title bar, and checks that the content fills the work area of the screen. It checks that the World of Skins theme draws the weights Regular, Medium, and Bold of both fonts from the font files of the app, each from the file of that weight, and that Windows light has the font of Windows. It builds the skin to a folder and to a ZIP file, checks that the build progress bar starts empty, names a texture, and ends full, compares the files with the originals by name and size, reads the image fitted to a part of a texture back from the built file, hides and shows the skin on a built-in hull and on the model, and opens the skin again from its saved form. On the Models page it opens a generated ship mod folder with one hull section, hides a part, adds the generated model and an OBJ plate as part files, writes the mod, reads the `.visual` and `.geometry` files back, checks the materials and textures of the added parts and the two scripts, opens the folder again, restores it, and compares the files with those from before. It saves pictures of the window content and of the whole screen to the folder, writes `result.txt`, and exits with code 0 on success. The GitHub Actions workflow runs it on a Windows runner.
 
 ## Releases
 
@@ -314,6 +379,12 @@ Pushing a tag named `v<version>` runs the workflow, then publishes the built exe
 - The mesh list is for GLB files. An OBJ model is one mesh. A GLB file that uses an extension other than material extensions and the texture transform keeps the data of removed meshes in the cleaned copy.
 - The file layout was checked against the colour, ambient occlusion, and metal-gloss textures of one ship and its guns. Generated headers equal the headers of that ship's eight colour texture files byte for byte; other ships were not compared. Normal maps use BC7 and cannot be read or written.
 - Installed files have not been loaded in the game client yet.
+- No ship model mod written by the Models page has been loaded in the game client. The `.geometry` reader and writer were checked against two files of a published ship mod (a hull section and a radar): both are written back byte for byte, every render set of their `.visual` files finds its mesh, and a part was added to each and read back. The mesh IDs are the MurmurHash3 of the render set name with `.vertices` or `.indices`; this holds for all 20 render sets of the two files. Files of the current game client, which the reference notes describe as compressed (`ENCD`), were not available: the app keeps such buffers as they are and adds uncompressed ones beside them, and whether the client loads that mix is not known.
+- Added parts use the vertex layout `set3/xyznuvtbpc` (28 bytes). A model takes parts only when a mesh without bones at its first level of detail uses this layout. Parts are drawn at every level of detail of their model and are not drawn beyond its last one.
+- An added part has no armour and no collision model. Whether a camouflage of the game colours a part drawn with a ship material, or with a copy of one, is not known.
+- The blue channel of the game's normal and gloss maps holds a mask of unknown purpose. A normal map written for a part keeps the blue channel of the part file's map, or 255 for a level map.
+- A material colour without an image gives a texture of one colour. The metallic and roughness factors of a material without a metal-roughness map are not used.
+- The Models page has no 3D preview. Check the placement of a part in the 3D program it was made in, against the ship export.
 
 ## License
 

@@ -76,6 +76,9 @@ public sealed class AppSettings
     /// <summary>Folder that holds ship models (.glb). Null for the default folder.</summary>
     public string? ModelsFolder { get; set; }
 
+    /// <summary>The ship mod folder last opened on the Models page.</summary>
+    public string? ModFolder { get; set; }
+
     /// <summary>True to show the ship at sea in the 3D preview. False to show it in open space.</summary>
     public bool PreviewWater { get; set; }
 
