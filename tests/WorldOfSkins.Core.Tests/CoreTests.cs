@@ -2222,6 +2222,19 @@ public class SkinFilesTests : IDisposable
         Assert.False(SkinFiles.LooksLikeTestGrid(paint));
     }
 
+    [Theory]
+    [InlineData("ASB017_Montana_camo_01.dds", "ASB017_Montana_a")]
+    [InlineData(@"C:\unpacked\content\gameplay\common\camouflage\textures\ASB017_Montana_Deckhouse_camo_01.dd0", "ASB017_Montana_Deckhouse_a")]
+    [InlineData("agm034_16in50_mk7_CAMO_12 (1).dds", "agm034_16in50_mk7_a")]
+    [InlineData("ASB017_Montana_a.dds", null)]
+    [InlineData("ASB042_Montana_Skin_Hull_a.dds", null)]
+    [InlineData("ASB017_Montana_camo_01.png", null)]
+    [InlineData("camo_pattern.png", null)]
+    public void The_mask_of_a_camouflage_names_the_colour_texture_to_use_instead(string file, string? expected)
+    {
+        Assert.Equal(expected, SkinFiles.CamouflageMaskOf(file.Replace('\\', Path.DirectorySeparatorChar)));
+    }
+
     [Fact]
     public void A_zip_gives_its_usable_files_and_prefers_copies_outside_res_mods()
     {

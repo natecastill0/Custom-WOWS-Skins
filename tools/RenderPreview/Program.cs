@@ -208,6 +208,110 @@ if (args.Length == 3 && args[0] == "meshes")
     return;
 }
 
+if (args.Length == 3 && args[0] == "surfaces")
+{
+    // Check of the areas a model gives its textures: for each texture of the model, the parts of the ship its
+    // pieces are drawn on, and a generated pattern on the areas found by colour alone and on the areas found with
+    // the model. "demo" in place of a .glb file uses a generated ship whose hull sides, deck, and roofs share
+    // one grey paint.
+    Directory.CreateDirectory(args[2]);
+    ShipModel ship;
+    if (args[1] == "demo")
+    {
+        ship = DemoShip();
+    }
+    else
+    {
+        ship = GltfLoader.Load(args[1], bytes =>
+        {
+            try
+            {
+                var decoded = Png.Decode(bytes);
+                int longest = Math.Max(decoded.Width, decoded.Height);
+                return longest <= 2048 ? decoded : decoded.Resize(decoded.Width * 2048 / longest, decoded.Height * 2048 / longest);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or NotSupportedException) { return null; }
+        });
+    }
+    Console.WriteLine($"{ship.Parts.Count} parts, {ship.TriangleCount} triangles, bounds {ship.Min} .. {ship.Max}, "
+        + $"waterline at {SurfaceMap.Waterline(ship.Min.Y, ship.Max.Y):0.###}");
+    var sorted = SurfaceMap.Classify(ship);
+    Console.WriteLine("triangles: " + string.Join(", ", sorted.Values.SelectMany(v => v).GroupBy(v => v).OrderBy(g => g.Key).Select(g => $"{g.Key} {g.Count()}")));
+
+    static Rgb Tone(ShipSurface surface) => surface switch
+    {
+        ShipSurface.HullSides => new Rgb(60, 130, 220),
+        ShipSurface.Structures => new Rgb(240, 200, 60),
+        ShipSurface.Decks => new Rgb(150, 100, 60),
+        ShipSurface.Equipment => new Rgb(200, 70, 200),
+        ShipSurface.Underwater => new Rgb(200, 50, 40),
+        _ => new Rgb(30, 30, 30),
+    };
+
+    var byColor = new Dictionary<string, PixelBuffer>();
+    var byModel = new Dictionary<string, PixelBuffer>();
+    var parts = new Dictionary<string, PixelBuffer>();
+    int number = 0;
+    foreach (var material in ship.Materials.Where(m => !m.Blend && m.BaseColor is not null).GroupBy(m => m.TextureKey).Select(g => g.First()))
+    {
+        string key = material.TextureKey;
+        var texture = material.BaseColor!;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var map = SurfaceMap.Build(ship, part => part.Material is { Blend: false } m && m.TextureKey == key);
+        long built = clock.ElapsedMilliseconds;
+        string file = $"{++number:00}-{string.Concat(key.Select(c => char.IsLetterOrDigit(c) || c is '_' or '-' ? c : '_'))}";
+        Console.WriteLine($"\n{key}: {texture.Width} x {texture.Height}, map in {built} ms"
+            + (map is null ? ", no triangles in the texture" : ": " + string.Join(", ", map.Surfaces.Select(v => $"{SurfaceMap.Name(v)} {map.Share(v) * 100:0}%"))));
+
+        var plain = PaintRegions.Detect(texture);
+        Console.WriteLine("  by colour:");
+        foreach (var region in plain)
+            Console.WriteLine($"    {ColorNames.Describe(region.Color),-28} {region.Color} {region.Share * 100,5:F1}% {(region.Paint ? "paint" : "keep")}");
+        var recipe = new SkinRecipe { Pattern = PatternKind.Dazzle, Scale = 0.6, Plating = 0, RegionMask = true, Regions = plain };
+        byColor[key] = SkinRenderer.Render(recipe, texture.Width, texture.Height, texture, 2);
+        File.WriteAllBytes(Path.Combine(args[2], file + "-by-color.png"), Png.Encode(byColor[key]));
+        if (map is null) continue;
+
+        var named = PaintRegions.Detect(texture, map);
+        Console.WriteLine("  with the model:");
+        foreach (var region in named)
+            Console.WriteLine($"    {region.Label,-28} {region.Color} {region.Share * 100,5:F1}% {(region.Paint ? "paint" : "keep")}");
+        recipe.Regions = named;
+        byModel[key] = SkinRenderer.Render(recipe, texture.Width, texture.Height, texture, 2, surfaces: map);
+        File.WriteAllBytes(Path.Combine(args[2], file + "-by-model.png"), Png.Encode(byModel[key]));
+
+        // The parts of the ship over the dimmed texture. Texture space the model does not use stays dark.
+        var picture = new PixelBuffer(texture.Width, texture.Height);
+        for (int y = 0; y < texture.Height; y++)
+        {
+            for (int x = 0; x < texture.Width; x++)
+            {
+                int o = (y * texture.Width + x) * 4;
+                int cx = Math.Min(map.Size - 1, x * map.Size / texture.Width), cy = Math.Min(map.Size - 1, y * map.Size / texture.Height);
+                var tone = map.Used(cx, cy) ? Tone(map.At(cx, cy)) : new Rgb(0, 0, 0);
+                double keep = map.Used(cx, cy) ? 0.35 : 0.25;
+                picture.Data[o] = (byte)(texture.Data[o] * keep + tone.B * (1 - keep) * (map.Used(cx, cy) ? 1 : 0));
+                picture.Data[o + 1] = (byte)(texture.Data[o + 1] * keep + tone.G * (1 - keep) * (map.Used(cx, cy) ? 1 : 0));
+                picture.Data[o + 2] = (byte)(texture.Data[o + 2] * keep + tone.R * (1 - keep) * (map.Used(cx, cy) ? 1 : 0));
+                picture.Data[o + 3] = 255;
+            }
+        }
+        parts[key] = picture;
+        File.WriteAllBytes(Path.Combine(args[2], file + "-parts.png"), Png.Encode(picture));
+        File.WriteAllBytes(Path.Combine(args[2], file + "-source.png"), Png.Encode(texture));
+    }
+
+    var none = new PixelBuffer(4, 4);
+    var bare = new SkinRecipe();
+    foreach (var (name, skins) in new[] { ("source", new Dictionary<string, PixelBuffer>()), ("parts", parts), ("by-color", byColor), ("by-model", byModel) })
+    {
+        File.WriteAllBytes(Path.Combine(args[2], $"ship-{name}-quarter.png"), Png.Encode(Rasterize(ship, none, bare, 1800, 800, 35, 18, skins: skins)));
+        File.WriteAllBytes(Path.Combine(args[2], $"ship-{name}-top.png"), Png.Encode(Rasterize(ship, none, bare, 1800, 700, 60, 62, skins: skins)));
+    }
+    Console.WriteLine("\nblue: hull sides, yellow: superstructure, brown: decks, purple: guns and equipment, red: underwater hull");
+    return;
+}
+
 if (args.Length is 3 or 4 && args[0] == "ship")
 {
     // Whole-ship check: every colour texture of a folder that a built-in profile knows becomes a sheet, filled with
@@ -333,6 +437,106 @@ foreach (var hull in Enum.GetValues<HullClass>())
 }
 
 // A tiling test pattern: a ground colour with light bands and thin dark lines in both directions.
+/// <summary>
+/// A generated ship with a texture layout of its own, for the check of the areas: the cruiser hull of the app,
+/// with its plating and deck on one texture and everything that stands on the deck on another. The hull sides,
+/// the deck, the walls, and the roofs share one grey paint, so colour alone cannot tell them apart.
+/// </summary>
+static ShipModel DemoShip()
+{
+    var source = ShipBuilder.Build(HullClass.Cruiser);
+    const int plating = 2 * 72 * 3 * 2, deckStrip = 144;
+    float length = source.Max.X - source.Min.X, minY = source.Min.Y, maxY = source.Max.Y;
+    float beam = Math.Max(Math.Abs(source.Min.Z), Math.Abs(source.Max.Z)) * 2;
+
+    static float Lerp(float from, float to, float t) => from + (to - from) * Math.Clamp(t, 0f, 1f);
+    var hullImage = new PixelBuffer(1024, 1024);
+    var houseImage = new PixelBuffer(512, 512);
+    var hullMaterial = new PartMaterial { Name = "Demo_Hull", BaseColorImage = "Demo_Hull", BaseColor = hullImage, Metallic = 0, Roughness = 0.7f };
+    var houseMaterial = new PartMaterial { Name = "Demo_DeckHouse", BaseColorImage = "Demo_DeckHouse", BaseColor = houseImage, Metallic = 0, Roughness = 0.7f };
+    var hull = new MeshPart(SurfaceKind.Textured) { Name = "Demo_Hull", Material = hullMaterial };
+    var house = new MeshPart(SurfaceKind.Textured) { Name = "Demo_DeckHouse", Material = houseMaterial };
+    // The plating ends at the highest point of the deck edge.
+    float hullTop = 0;
+    var camo = source.Parts.Single(p => p.Kind == SurfaceKind.Camo);
+    for (int t = 0; t < plating * 3; t++) hullTop = Math.Max(hullTop, camo.Positions[camo.Indices[t] * 3 + 1]);
+
+    foreach (var part in source.Parts)
+    {
+        for (int t = 0; t * 3 + 2 < part.Indices.Count; t++)
+        {
+            var p = new System.Numerics.Vector3[3];
+            for (int k = 0; k < 3; k++)
+            {
+                int i = part.Indices[t * 3 + k];
+                p[k] = new(part.Positions[i * 3], part.Positions[i * 3 + 1], part.Positions[i * 3 + 2]);
+            }
+            var normal = System.Numerics.Vector3.Cross(p[1] - p[0], p[2] - p[0]);
+            if (normal.Length() <= 0) continue;
+            normal = System.Numerics.Vector3.Normalize(normal);
+            var middle = (p[0] + p[1] + p[2]) / 3;
+            bool transom = part.Kind is SurfaceKind.Camo or SurfaceKind.Antifoul && Math.Abs(normal.X) > 0.9f && middle.X < 0.02f * length;
+            bool ofHull = part.Kind == SurfaceKind.Antifoul || (part.Kind == SurfaceKind.Camo && (t < plating || transom))
+                || (part.Kind == SurfaceKind.Deck && t < deckStrip);
+            var target = ofHull ? hull : house;
+            int first = target.VertexCount;
+            foreach (var corner in p)
+            {
+                float along = (corner.X - source.Min.X) / length, across = corner.Z / beam + 0.5f;
+                float u, v;
+                if (ofHull && part.Kind == SurfaceKind.Deck) (u, v) = (Lerp(0.02f, 0.98f, along), Lerp(0.54f, 0.76f, across));
+                else if (ofHull && transom) (u, v) = (Lerp(0.02f, 0.14f, across), Lerp(0.95f, 0.80f, (corner.Y - minY) / (hullTop - minY)));
+                else if (ofHull) (u, v) = (Lerp(0.02f, 0.98f, along), middle.Z >= 0
+                    ? Lerp(0.25f, 0.03f, (corner.Y - minY) / (hullTop - minY)) : Lerp(0.50f, 0.28f, (corner.Y - minY) / (hullTop - minY)));
+                else if (Math.Abs(normal.Y) >= Math.Max(Math.Abs(normal.X), Math.Abs(normal.Z))) (u, v) = (Lerp(0.02f, 0.98f, along), Lerp(0.74f, 0.97f, across));
+                else if (Math.Abs(normal.Z) >= Math.Abs(normal.X)) (u, v) = (Lerp(0.02f, 0.98f, along), Lerp(0.40f, 0.03f, corner.Y / maxY));
+                else (u, v) = (Lerp(0.02f, 0.30f, across), Lerp(0.70f, 0.45f, corner.Y / maxY));
+                target.AddVertex(corner.X, corner.Y, corner.Z, u, v);
+            }
+            target.Indices.AddRange([first, first + 1, first + 2]);
+        }
+    }
+
+    var grey = new Rgb(112, 136, 148);
+    void Paint(PixelBuffer image, Func<double, double, Rgb> colour)
+    {
+        for (int y = 0; y < image.Height; y++)
+        {
+            for (int x = 0; x < image.Width; x++)
+            {
+                var c = colour((x + 0.5) / image.Width, (y + 0.5) / image.Height);
+                int o = (y * image.Width + x) * 4;
+                image.Data[o] = c.B; image.Data[o + 1] = c.G; image.Data[o + 2] = c.R; image.Data[o + 3] = 255;
+            }
+        }
+    }
+    Rgb Plates(double u, double v, double every) =>
+        u * every % 1 < 0.04 || v * every % 1 < 0.04 ? new Rgb((byte)(grey.R * 0.8), (byte)(grey.G * 0.8), (byte)(grey.B * 0.8)) : grey;
+    // Height above the keel at a row of a piece of the texture whose top is the deck edge.
+    Rgb Side(double u, double v, double top, double bottom)
+    {
+        double height = minY + (bottom - v) / (bottom - top) * (hullTop - minY);
+        if (height < -0.4) return new Rgb(124, 43, 39);
+        if (height < 0.7) return new Rgb(22, 22, 24);
+        // Draft marks at the bow.
+        if (u is > 0.90 and < 0.905 && height < 3.5) return new Rgb(232, 232, 228);
+        return Plates(u, v, 24);
+    }
+    Paint(hullImage, (u, v) =>
+        v is >= 0.02 and < 0.26 ? Side(u, v, 0.03, 0.25)
+        : v is >= 0.27 and < 0.51 ? Side(u, v, 0.28, 0.50)
+        : v is >= 0.53 and < 0.77 ? Plates(u, v, 24)
+        : v is >= 0.79 and < 0.96 && u < 0.15 ? Side(u, v, 0.80, 0.95)
+        : new Rgb(40, 42, 44));
+    Paint(houseImage, (u, v) => v is >= 0.02 and < 0.41 || (v is >= 0.44 and < 0.71 && u < 0.31) || v is >= 0.73 and < 0.98 ? Plates(u, v, 16) : new Rgb(40, 42, 44));
+
+    var model = new ShipModel { HasAuthoredUvs = true };
+    model.Parts.Add(hull);
+    model.Parts.Add(house);
+    model.ComputeBounds();
+    return model;
+}
+
 static PixelBuffer Plaid(int size, Rgb ground, Rgb light, Rgb line)
 {
     var image = new PixelBuffer(size, size);

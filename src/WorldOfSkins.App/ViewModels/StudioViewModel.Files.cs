@@ -154,6 +154,7 @@ public sealed partial class StudioViewModel
         Raise(nameof(PreviewSkinTarget));
         Raise(nameof(IslandCount));
         Raise(nameof(StripeImageItem));
+        RaiseAreaSource();
         if (Shown(Active) is { } image) Texture = image;
         PublishSkins();
         ScheduleRender();
@@ -386,6 +387,16 @@ public sealed partial class StudioViewModel
         Begin();
         try
         {
+            if (SkinFiles.CamouflageMaskOf(path) is { } paint)
+            {
+                // The file of a camouflage has the name of the ship too, and comes first in a search for it.
+                string folder = ModInstaller.GuessRelativePath(paint) is { } guess ? guess[..guess.LastIndexOf('/')] : "the textures folder of the ship";
+                string reason = "is the color mask of a camouflage, not the paint of the ship: the game reads its red, green, and blue as the places "
+                    + $"of the camouflage's colors. Unpack {paint} from {folder} instead, with its .dd0, .dd1, .dd2, and .dds files.";
+                if (problems is not null) problems.Add($"{Path.GetFileName(path)} was not added: it {reason}");
+                else _main.Notify(NoticeKind.Error, $"{Path.GetFileName(path)} was not added", "It " + reason);
+                return -1;
+            }
             // The .dds file of a game texture holds only the smallest size; work from the largest file of the group.
             path = GameTextureSet.LargestSibling(path);
             DdsFormat? format = null;
@@ -410,9 +421,13 @@ public sealed partial class StudioViewModel
             string? target = ModInstaller.DeriveRelativePath(path) ?? ModInstaller.GuessRelativePath(path);
 
             SkinSheet sheet;
+            // The areas as found here, or null when the areas of the sheet were not found by the app.
+            PaintRegion[]? detected = null;
+            bool sameTexture = false;
             if (existing?.BaseTexturePath is { } old && Stem(old) == stem)
             {
                 // The same texture from another place: its settings stay.
+                sameTexture = true;
                 sheet = existing;
                 sheet.BaseTexturePath = path;
                 if (string.IsNullOrWhiteSpace(sheet.TargetPath)) sheet.TargetPath = target;
@@ -426,10 +441,10 @@ public sealed partial class StudioViewModel
             }
             else
             {
-                var regions = await Task.Run(() => PaintRegions.Detect(image));
+                // By colour for now. The areas follow the parts of the ship once a loaded model shows the texture.
+                detected = await Task.Run(() => PaintRegions.Detect(image));
                 // With pattern images loaded, the paint takes the first of them.
-                int slot = Array.FindIndex(Recipe.Images, i => _patternImages.Resolve(i.Path) is not null);
-                if (slot >= 0) regions = regions.Select(r => r.Paint ? r with { Fill = FillKind.Image, Image = slot } : r).ToArray();
+                var regions = PaintRegions.UseImages(detected, LoadedImages());
                 sheet = new SkinSheet
                 {
                     BaseTexturePath = path, TargetPath = target ?? existing?.TargetPath,
@@ -467,6 +482,7 @@ public sealed partial class StudioViewModel
 
             var state = _states[index];
             SetBase(state, image);
+            if (!sameTexture) state.Detected = detected;
             state.TargetChosen = false;
             state.Warning = path.Replace('\\', '/').Contains("/res_mods/", StringComparison.OrdinalIgnoreCase)
                 ? "This file comes from res_mods and may already be modified. Use the texture from unpacked game files."
@@ -475,9 +491,12 @@ public sealed partial class StudioViewModel
 
             MarkOthersDirty();
             AssignTargets();
+            // A texture that keeps the place of another one on the model has its map already.
+            RefreshAreas(state);
             RebuildAllItems();
             Raise(nameof(SkinTarget));
             Raise(nameof(PreviewSkinTarget));
+            RaiseAreaSource();
             ScheduleRender();
             return index;
         }
@@ -635,7 +654,7 @@ public sealed partial class StudioViewModel
 
         _loading = true;
         Recipe.Images = [.. images];
-        if (firstImage) UseImageForPaint(slot);
+        UseImageForPaint(slot, firstImage);
         _loading = false;
         MarkOthersDirty();
         RebuildImageItems();
@@ -646,15 +665,24 @@ public sealed partial class StudioViewModel
     }
 
     /// <summary>
-    /// When the first pattern image arrives, the painted areas of textures without a ship profile switch from the
-    /// generated pattern to the image.
+    /// Gives a new pattern image to the areas of textures without a ship profile. Areas as the app found them take
+    /// the images by the parts of the ship. Other areas switch from the generated pattern to the image when it is
+    /// the first one.
     /// </summary>
-    private void UseImageForPaint(int slot)
+    private void UseImageForPaint(int slot, bool first)
     {
+        var loaded = LoadedImages();
         for (int i = 0; i < Recipe.SheetCount; i++)
         {
             var sheet = Recipe.SheetAt(i);
-            if (sheet.BaseTexturePath is null || ShipProfiles.ForTexture(sheet.BaseTexturePath) is not null || !sheet.RegionMask) continue;
+            if (sheet.BaseTexturePath is null || ShipProfiles.ForTexture(sheet.BaseTexturePath) is not null) continue;
+            if (i < _states.Count && _states[i].Detected is { } detected)
+            {
+                sheet.Regions = PaintRegions.UseImages(detected, loaded);
+                Recipe.SetSheet(i, sheet);
+                continue;
+            }
+            if (!first || !sheet.RegionMask) continue;
             if (!sheet.Regions.Any(r => r.Paint && r.Fill == FillKind.Pattern) || sheet.Regions.Any(r => r.Paint && r.Fill == FillKind.Image)) continue;
             sheet.Regions = sheet.Regions.Select(r => r.Paint && r.Fill == FillKind.Pattern ? r with { Fill = FillKind.Image, Image = slot } : r).ToArray();
             Recipe.SetSheet(i, sheet);
@@ -786,6 +814,7 @@ public sealed partial class StudioViewModel
         }
         AreaRows = rows;
         RebuildCustomAreaRows();
+        RaiseAreaSource();
     }
 
     private void OnAreaChanged(AreaRow row)
@@ -822,6 +851,8 @@ public sealed partial class StudioViewModel
                 };
             }
             Recipe.Regions = regions;
+            // The areas are no longer as the app found them: a model loaded later leaves them alone.
+            Active.Detected = null;
         }
         _syncingAreas = false;
     }

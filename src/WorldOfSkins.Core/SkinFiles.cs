@@ -41,6 +41,23 @@ public static partial class SkinFiles
     [GeneratedRegex(@"_a_\d+(?=\.[^.]+$)")]
     private static partial Regex DownloadSuffix();
 
+    [GeneratedRegex(@"^(.+)_camo_\d+$", RegexOptions.IgnoreCase)]
+    private static partial Regex CamouflageStem();
+
+    /// <summary>
+    /// For the colour mask of a camouflage (<c>ASB017_Montana_camo_01.dds</c>), the name of the colour texture
+    /// of the same part of the ship (<c>ASB017_Montana_a</c>). Null for any other file. The game reads the red,
+    /// green, and blue of a mask as the places of the colours of a camouflage, so a mask is not a texture to
+    /// paint a skin on.
+    /// </summary>
+    public static string? CamouflageMaskOf(string path)
+    {
+        string name = Normalize(Path.GetFileName(path));
+        if (!GameTextureSet.Extensions.Contains(Path.GetExtension(name).ToLowerInvariant())) return null;
+        var match = CamouflageStem().Match(Path.GetFileNameWithoutExtension(name));
+        return match.Success ? match.Groups[1].Value + "_a" : null;
+    }
+
     /// <summary>
     /// Removes what browsers add to the name of a second download: <c>name (1).png</c> and <c>name_a_1.dd0</c>.
     /// </summary>

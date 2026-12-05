@@ -8,8 +8,12 @@ namespace WorldOfSkins.Core;
 /// <param name="Image">Index into the pattern images of the recipe, for <see cref="FillKind.Image"/>.</param>
 /// <param name="Tint">Colour of the area, for <see cref="FillKind.Color"/>.</param>
 /// <param name="Label">Name of the part of the ship, such as "Hull sides". Areas with the same label are edited as one.</param>
+/// <param name="Surface">
+/// Part of the ship the area lies on, when the areas were taken from a ship model: the area covers this colour on
+/// that part only. <see cref="ShipSurface.None"/> for an area found by its colour alone.
+/// </param>
 public readonly record struct PaintRegion(Rgb Color, bool Paint, double Share = 0, FillKind Fill = FillKind.Pattern,
-    int Image = 0, Rgb Tint = default, string? Label = null);
+    int Image = 0, Rgb Tint = default, string? Label = null, ShipSurface Surface = ShipSurface.None);
 
 /// <summary>
 /// Splits a source texture into colour areas so a pattern can be painted on some of them, such as the hull paint,
@@ -20,6 +24,18 @@ public static class PaintRegions
     private const int SampleSide = 128;
     private const double MergeDistance = 6;
     private const double MinShare = 0.004;
+
+    // With a ship model the texture is sampled more densely, and smaller areas are kept: each part of the ship
+    // gets its own colours.
+    private const int SurfaceSampleSide = 192;
+    private const double MinSurfaceShare = 0.002;
+
+    /// <summary>The parts of a ship that stand upright and carry its paint.</summary>
+    private static readonly ShipSurface[] Sides = [ShipSurface.HullSides, ShipSurface.Structures, ShipSurface.Equipment];
+
+    // How far a shade of the paint of one part of a ship may be from it: in lightness, and in tint.
+    private const double ShadeLightness = 24;
+    private const double ShadeTint = 10;
 
     /// <summary>Finds the main colours of a texture, largest area first, with the likely hull paint selected.</summary>
     public static PaintRegion[] Detect(PixelBuffer texture, int count = 8)
@@ -39,7 +55,130 @@ public static class PaintRegions
         }
         if (pixels.Count == 0) return [];
 
-        // Median cut gives the starting colours; a few rounds of clustering in Lab settle them.
+        var regions = Cluster(pixels, count)
+            .Select(f => new PaintRegion(f.Color, false, f.N / (double)pixels.Count))
+            .Where(r => r.Share >= MinShare)
+            .OrderByDescending(r => r.Share)
+            .ToArray();
+        return SelectPaint(regions);
+    }
+
+    /// <summary>
+    /// Finds the colour areas of a texture on each part of the ship that shows it: the hull sides, the decks, the
+    /// superstructure, mounted equipment, and the hull below the waterline. The main paint of a part carries the
+    /// name of the part; its other colours carry the name with their colour. The paint of the hull sides, the
+    /// superstructure, and the equipment is selected. Falls back to the colours alone when the map names no part.
+    /// </summary>
+    public static PaintRegion[] Detect(PixelBuffer texture, SurfaceMap surfaces, int perSurface = 5)
+    {
+        perSurface = Math.Clamp(perSurface, 2, 8);
+        int longest = Math.Max(texture.Width, texture.Height);
+        double step = Math.Max(1.0, longest / (double)SurfaceSampleSide);
+        var pixels = new Dictionary<ShipSurface, List<Rgb>>();
+        int total = 0;
+        for (double fy = step / 2; fy < texture.Height; fy += step)
+        {
+            for (double fx = step / 2; fx < texture.Width; fx += step)
+            {
+                int i = ((int)fy * texture.Width + (int)fx) * 4;
+                if (texture.Data[i + 3] < 8) continue;
+                total++;
+                int cx = Math.Clamp((int)(fx * surfaces.Size / texture.Width), 0, surfaces.Size - 1);
+                int cy = Math.Clamp((int)(fy * surfaces.Size / texture.Height), 0, surfaces.Size - 1);
+                // Texture space that the model does not use can hold any colour.
+                if (!surfaces.Used(cx, cy)) continue;
+                var surface = surfaces.At(cx, cy);
+                if (!pixels.TryGetValue(surface, out var list)) pixels[surface] = list = [];
+                list.Add(new Rgb(texture.Data[i + 2], texture.Data[i + 1], texture.Data[i]));
+            }
+        }
+
+        var regions = new List<PaintRegion>();
+        foreach (var surface in SurfaceMap.Order)
+        {
+            if (!pixels.TryGetValue(surface, out var list) || list.Count < total * MinShare) continue;
+            var found = Cluster(list, perSurface)
+                .Select(f => new PaintRegion(f.Color, false, f.N / (double)total, Surface: surface))
+                .Where(r => r.Share >= MinSurfaceShare)
+                .OrderByDescending(r => r.Share)
+                .ToArray();
+            if (found.Length == 0) continue;
+            // Hull paint is picked by its colour. A deck or the hull below the water is whatever covers most of it.
+            bool painted = surface is ShipSurface.HullSides or ShipSurface.Structures or ShipSurface.Equipment;
+            var main = painted ? WithShades(SelectPaint(found)) : SelectPaint(found, 0);
+            string name = SurfaceMap.Name(surface);
+            regions.AddRange(main.Select(r => r.Paint
+                ? r with { Paint = painted, Label = name }
+                : r with { Label = $"{name}: {ColorNames.Describe(r.Color).ToLowerInvariant()}" }));
+        }
+        return regions.Count > 0 ? [.. regions] : Detect(texture);
+    }
+
+    /// <summary>
+    /// Adds the shades of the selected paint to it: colours of the same tint that are somewhat darker or lighter,
+    /// as paint is in the shade of an overhang or along a panel line. On one part of a ship these are the same
+    /// paint. A colour far darker or lighter, such as a black band or a white marking, stays apart.
+    /// </summary>
+    private static PaintRegion[] WithShades(PaintRegion[] regions)
+    {
+        var paint = regions.Where(r => r.Paint).OrderByDescending(r => r.Share).Select(r => ToLab(r.Color)).ToList();
+        if (paint.Count == 0) return regions;
+        var (l, a, b) = paint[0];
+        return regions.Select(r =>
+        {
+            if (r.Paint) return r;
+            var lab = ToLab(r.Color);
+            double tint = Math.Sqrt((lab.A - a) * (lab.A - a) + (lab.B - b) * (lab.B - b));
+            return Math.Abs(lab.L - l) <= ShadeLightness && tint <= ShadeTint ? r with { Paint = true } : r;
+        }).ToArray();
+    }
+
+    /// <summary>Start of the name of the pattern image made for a part of the ship, or null.</summary>
+    private static string? ImageRole(ShipSurface surface) => surface switch
+    {
+        ShipSurface.HullSides => "Hull",
+        ShipSurface.Structures => "Superstructure",
+        ShipSurface.Decks => "Deck",
+        ShipSurface.Equipment => "Gun",
+        _ => null,
+    };
+
+    /// <summary>
+    /// Gives areas as <see cref="Detect(PixelBuffer, SurfaceMap, int)"/> found them the pattern images that are
+    /// loaded. A painted area takes the image named after its part of the ship (<c>Hull pattern</c>,
+    /// <c>Superstructure pattern</c>, <c>Gun pattern</c>), or the first image that is not the deck pattern. The decks
+    /// take the deck pattern when one is loaded and stay as they are without one. An area found by its colour
+    /// alone takes the first image.
+    /// </summary>
+    /// <param name="loaded">Slots of the pattern images with a loaded file, in order, with their names.</param>
+    public static PaintRegion[] UseImages(IReadOnlyList<PaintRegion> regions, IReadOnlyList<(int Slot, string? Name)> loaded)
+    {
+        if (loaded.Count == 0) return [.. regions];
+        int Named(string role) => loaded.Where(image => image.Name is { } name && name.StartsWith(role, StringComparison.OrdinalIgnoreCase))
+            .Select(image => image.Slot).DefaultIfEmpty(-1).First();
+        int deck = Named("Deck");
+        int other = loaded.Where(image => image.Slot != deck).Select(image => image.Slot).DefaultIfEmpty(-1).First();
+        return regions.Select(region =>
+        {
+            int own = ImageRole(region.Surface) is { } role ? Named(role) : -1;
+            if (region.Surface == ShipSurface.Decks)
+            {
+                // Only the deck itself: the smaller colours on it stay as they are.
+                bool main = region.Label == SurfaceMap.Name(ShipSurface.Decks);
+                return own >= 0 && main ? region with { Paint = true, Fill = FillKind.Image, Image = own } : region;
+            }
+            if (!region.Paint || region.Fill != FillKind.Pattern) return region;
+            int slot = own >= 0 ? own : region.Surface == ShipSurface.None ? loaded[0].Slot : other;
+            return slot >= 0 ? region with { Fill = FillKind.Image, Image = slot } : region;
+        }).ToArray();
+    }
+
+    /// <summary>
+    /// Groups pixels by colour: median cut gives the starting colours, a few rounds of clustering in Lab settle
+    /// them, and colours that end close to each other are joined. Largest group first.
+    /// </summary>
+    private static List<(Rgb Color, int N)> Cluster(List<Rgb> pixels, int count)
+    {
         var centres = MedianCut(pixels, count).Select(ToLab).ToList();
         var labs = pixels.Select(ToLab).ToArray();
         var owner = new int[labs.Length];
@@ -73,32 +212,31 @@ public static class PaintRegions
             if (twin >= 0) found[twin] = (found[twin].Color, found[twin].N + t.N);
             else found.Add((color, t.N));
         }
-
-        var regions = found
-            .Select(f => new PaintRegion(f.Color, false, f.N / (double)pixels.Count))
-            .Where(r => r.Share >= MinShare)
-            .OrderByDescending(r => r.Share)
-            .ToArray();
-        return SelectPaint(regions);
+        return found;
     }
 
     /// <summary>
     /// Marks the likely hull paint: the largest area of a mid-bright, weakly saturated colour, and areas close to it.
     /// Falls back to the largest area.
     /// </summary>
-    public static PaintRegion[] SelectPaint(PaintRegion[] regions)
+    public static PaintRegion[] SelectPaint(PaintRegion[] regions) => SelectPaint(regions, -1);
+
+    /// <summary>Marks an area and the areas close to it in colour. A negative index picks the likely hull paint.</summary>
+    private static PaintRegion[] SelectPaint(PaintRegion[] regions, int pick)
     {
         if (regions.Length == 0) return regions;
-        int pick = -1;
-        for (int i = 0; i < regions.Length; i++)
+        if (pick < 0)
         {
-            var c = regions[i].Color;
-            int max = Math.Max(c.R, Math.Max(c.G, c.B)), min = Math.Min(c.R, Math.Min(c.G, c.B));
-            double saturation = max == 0 ? 0 : (max - min) / (double)max;
-            bool paintLike = c.Luma is >= 0.33 and <= 0.85 && saturation < 0.45;
-            if (paintLike && (pick < 0 || regions[i].Share > regions[pick].Share)) pick = i;
+            for (int i = 0; i < regions.Length; i++)
+            {
+                var c = regions[i].Color;
+                int max = Math.Max(c.R, Math.Max(c.G, c.B)), min = Math.Min(c.R, Math.Min(c.G, c.B));
+                double saturation = max == 0 ? 0 : (max - min) / (double)max;
+                bool paintLike = c.Luma is >= 0.33 and <= 0.85 && saturation < 0.45;
+                if (paintLike && (pick < 0 || regions[i].Share > regions[pick].Share)) pick = i;
+            }
+            if (pick < 0) pick = 0;
         }
-        if (pick < 0) pick = 0;
         var reference = ToLab(regions[pick].Color);
         return regions.Select((r, i) => r with { Paint = i == pick || Distance(ToLab(r.Color), reference) < 14 }).ToArray();
     }
@@ -113,8 +251,13 @@ public static class PaintRegions
     /// Weight per pixel, 0 to 1: one where the nearest region is one that <paramref name="selects"/> accepts, with
     /// small specks removed and soft edges.
     /// </summary>
+    /// <param name="surfaces">
+    /// Map of the parts of the ship in the texture. With it, a pixel is compared with the regions of its own part
+    /// only, so the same colour can be painted on the hull sides and kept on a deck. Without it, regions are
+    /// told apart by colour alone.
+    /// </param>
     public static float[] Mask(PixelBuffer texture, IReadOnlyList<PaintRegion> regions, Func<PaintRegion, bool> selects,
-        CancellationToken ct = default)
+        CancellationToken ct = default, SurfaceMap? surfaces = null)
     {
         int width = texture.Width, height = texture.Height;
         var mask = new float[width * height];
@@ -124,18 +267,51 @@ public static class PaintRegions
             return mask;
         }
 
-        var painted = Lookup(regions, selects);
-
         var data = texture.Data;
         var options = new ParallelOptions { CancellationToken = ct };
-        Parallel.For(0, height, options, y =>
+        if (surfaces is not null && regions.Any(r => r.Surface != ShipSurface.None))
         {
-            for (int x = 0; x < width; x++)
+            // One table per part of the ship. A small piece can be too little of the texture for regions of its
+            // own: a piece of the sides of the ship then takes the regions of the other sides, and any other
+            // piece the regions found by colour alone, or stays unpainted without them. Texture space the model
+            // does not use is compared with all regions.
+            var tables = new bool[SurfaceMap.Order.Count + 1][];
+            tables[0] = Lookup(regions, selects);
+            for (int s = 1; s < tables.Length; s++)
             {
-                int i = (y * width + x) * 4;
-                mask[y * width + x] = painted[((data[i + 2] >> 3) << 10) | ((data[i + 1] >> 3) << 5) | (data[i] >> 3)] ? 1f : 0f;
+                var surface = (ShipSurface)s;
+                var own = regions.Where(r => r.Surface == surface).ToList();
+                foreach (var kin in Sides.Contains(surface) ? Sides : [])
+                {
+                    if (own.Count == 0) own = regions.Where(r => r.Surface == kin).ToList();
+                }
+                if (own.Count == 0) own = regions.Where(r => r.Surface == ShipSurface.None).ToList();
+                tables[s] = Lookup(own, selects);
             }
-        });
+            int size = surfaces.Size;
+            Parallel.For(0, height, options, y =>
+            {
+                int cy = Math.Min(size - 1, (int)((y + 0.5) * size / height));
+                for (int x = 0; x < width; x++)
+                {
+                    int i = (y * width + x) * 4;
+                    var table = tables[(int)surfaces.At(Math.Min(size - 1, (int)((x + 0.5) * size / width)), cy)];
+                    mask[y * width + x] = table[((data[i + 2] >> 3) << 10) | ((data[i + 1] >> 3) << 5) | (data[i] >> 3)] ? 1f : 0f;
+                }
+            });
+        }
+        else
+        {
+            var painted = Lookup(regions, selects);
+            Parallel.For(0, height, options, y =>
+            {
+                for (int x = 0; x < width; x++)
+                {
+                    int i = (y * width + x) * 4;
+                    mask[y * width + x] = painted[((data[i + 2] >> 3) << 10) | ((data[i + 1] >> 3) << 5) | (data[i] >> 3)] ? 1f : 0f;
+                }
+            });
+        }
 
         // Radii are given for a 4096 pixel sheet and follow the texture size.
         double scale = Math.Max(width, height) / 4096.0;
