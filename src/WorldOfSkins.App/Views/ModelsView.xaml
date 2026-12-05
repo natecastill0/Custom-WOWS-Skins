@@ -32,7 +32,7 @@
         </Grid>
 
         <!-- Preview: the models as the game wrote them, with the changes of the lists below -->
-        <Border x:Name="PreviewHost" Grid.Row="1" Height="300" Margin="36,14,36,0" CornerRadius="8" BorderThickness="1"
+        <Border x:Name="PreviewHost" Grid.Row="1" Height="300" Margin="36,14,36,10" CornerRadius="8" BorderThickness="1"
                 BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
                 Visibility="{Binding PreviewOpen, Converter={StaticResource BoolToVis}}">
             <Border.Background>

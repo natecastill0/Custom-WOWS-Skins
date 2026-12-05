@@ -1425,6 +1425,7 @@ public partial class App : Application
 
             // The Studio preview shows its own model again: the Models page drew another one in between.
             var studioAfter = await ViewportPicture();
+            Capture(window, Path.Combine(folder, "Studio-after-models.png"));
             double studioChanged = CountChanged(studioBefore, studioAfter) * 100.0 / Math.Max(1, studioBefore.Length / 4);
             studio.ShowWater = studioWater;
             if (studioBefore.Length == 0 || studioChanged > 1)
