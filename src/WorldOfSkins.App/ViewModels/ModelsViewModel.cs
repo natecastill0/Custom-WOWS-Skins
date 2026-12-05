@@ -34,6 +34,10 @@ public sealed class ModPartItem : ObservableObject
     public string Name { get; }
     public string Detail { get; }
 
+    /// <summary>True for the part picked in the list or on the ship. The preview tints it.</summary>
+    public bool IsSelected { get => _selected; internal set => Set(ref _selected, value); }
+    private bool _selected;
+
     public bool Hidden
     {
         get => _hidden;
@@ -75,6 +79,10 @@ public sealed class AddedPartItem : ObservableObject
     public string Name => Path.GetFileName(File);
     public string Detail { get; internal set; } = "";
 
+    /// <summary>True for the part file picked in the list or on the ship. The preview tints its first mesh.</summary>
+    public bool IsSelected { get => _selected; internal set => Set(ref _selected, value); }
+    private bool _selected;
+
     /// <summary>The middle of the part in the coordinates of the ship. Null for a file that could not be read.</summary>
     internal Vector3? Center { get; set; }
 
@@ -113,7 +121,7 @@ public sealed class AddedPartItem : ObservableObject
 /// The Models page: opens a ship mod folder the game extracted, hides parts of its models, adds parts from model
 /// files, and writes the result back into the folder.
 /// </summary>
-public sealed class ModelsViewModel : ObservableObject
+public sealed partial class ModelsViewModel : ObservableObject
 {
     private readonly MainViewModel _main;
     private ModelMod? _mod;
@@ -131,6 +139,7 @@ public sealed class ModelsViewModel : ObservableObject
         RemovePartCommand = new RelayCommand(p => { if (p is AddedPartItem item && Added.Remove(item)) OnEdited(); }, _ => !IsBusy);
         WriteCommand = new RelayCommand(async () => await WriteAsync(), () => IsOpen && !IsBusy);
         RestoreCommand = new RelayCommand(async () => await RestoreAsync(), () => IsOpen && !IsBusy);
+        _showPreview = main.Settings.ModelsPreview;
     }
 
     public ICommand ChooseFolderCommand { get; }
@@ -154,7 +163,12 @@ public sealed class ModelsViewModel : ObservableObject
     public ModModelItem? SelectedModel
     {
         get => _selectedModel;
-        set { if (Set(ref _selectedModel, value)) Raise(nameof(HasParts)); }
+        set
+        {
+            if (!Set(ref _selectedModel, value)) return;
+            Raise(nameof(HasParts));
+            UpdatePreview();
+        }
     }
 
     public bool HasParts => _selectedModel is { Parts.Count: > 0 };
@@ -212,12 +226,14 @@ public sealed class ModelsViewModel : ObservableObject
         Raise(nameof(PendingText));
         Raise(nameof(IsDirty));
         Raise(nameof(HasAdded));
+        UpdatePreview();
     }
 
     private void RaiseMod()
     {
         foreach (string name in new[] { nameof(Mod), nameof(IsOpen), nameof(Title), nameof(FolderText), nameof(ShipsText), nameof(ModelsText),
-                     nameof(InGame), nameof(PlaceText), nameof(ScriptText), nameof(PendingText), nameof(IsDirty), nameof(HasAdded), nameof(HasLog) }) Raise(name);
+                     nameof(InGame), nameof(PlaceText), nameof(ScriptText), nameof(PendingText), nameof(IsDirty), nameof(HasAdded), nameof(HasLog),
+                     nameof(PreviewOpen) }) Raise(name);
         CommandManager.InvalidateRequerySuggested();
     }
 
@@ -251,6 +267,7 @@ public sealed class ModelsViewModel : ObservableObject
         }
         _mod = mod;
         Log.Clear();
+        ResetPreview();
         Show(mod.LoadEdits());
         _main.Settings.ModFolder = mod.Root;
         _main.Settings.Save();
@@ -264,6 +281,7 @@ public sealed class ModelsViewModel : ObservableObject
         if (_mod is not { } mod) return;
         string? selected = _selectedModel?.Model.Key;
         var hidden = edits.Hidden.ToHashSet(StringComparer.Ordinal);
+        _filling = true;
         Models.Clear();
         foreach (var model in mod.Models.OrderByDescending(m => m.IsHull).ThenBy(m => m.Key, StringComparer.OrdinalIgnoreCase))
         {
@@ -290,7 +308,9 @@ public sealed class ModelsViewModel : ObservableObject
             item.Load(null, item.Surfaces.FirstOrDefault(s => s.Key == key));
         }
         _written = Signature(ToEdits());
+        _filling = false;
         RaiseMod();
+        UpdatePreview();
     }
 
     private string Label(ModModel model)
@@ -430,6 +450,8 @@ public sealed class ModelsViewModel : ObservableObject
     private async Task<bool> RunAsync(ModelMod mod, Func<ModelModResult> work, string done, string failed)
     {
         IsBusy = true;
+        // A write and a build of the preview both read the files of the mod, so they take turns.
+        await _modGate.WaitAsync();
         try
         {
             var result = await Task.Run(work);
@@ -451,6 +473,7 @@ public sealed class ModelsViewModel : ObservableObject
         {
             // What the folder holds now: the changes of this write, those of the write before, or none.
             _written = Signature(mod.LoadEdits());
+            _modGate.Release();
             IsBusy = false;
             RaiseMod();
         }

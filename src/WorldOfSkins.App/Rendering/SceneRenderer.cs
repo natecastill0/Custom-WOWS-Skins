@@ -42,9 +42,9 @@ public sealed unsafe class SceneRenderer : IDisposable
         public Vector4 BaseColor, Finish, Flags;
     }
 
-    private sealed record ShipPart(ID3D11Buffer Vertices, uint VertexCount, SurfaceKind Kind, PartMaterial? Material, MeshPart Source, int Index);
+    internal sealed record ShipPart(ID3D11Buffer Vertices, uint VertexCount, SurfaceKind Kind, PartMaterial? Material, MeshPart Source, int Index);
 
-    private sealed class GpuMaterial : IDisposable
+    internal sealed class GpuMaterial : IDisposable
     {
         public ID3D11Texture2D? BaseTexture, NormalTexture, MetalRoughTexture;
         public ID3D11ShaderResourceView? Base, Normal, MetalRough;
@@ -99,19 +99,74 @@ public sealed unsafe class SceneRenderer : IDisposable
     private readonly ID3D11ShaderResourceView _shadowSrv, _waveSrv, _neutralSrv;
     private readonly uint _samples;
 
-    private readonly List<ShipPart> _parts = [];
-    private readonly Dictionary<PartMaterial, GpuMaterial> _materials = [];
-    private ShipModel? _model;
-    private Matrix4x4 _world = Matrix4x4.Identity;
-    private Vector2 _hullHalf = new(90, 12);
+    /// <summary>
+    /// A model with its textures on the graphics device, and its place and size in the scene. Each view of the app
+    /// has one, so the views share the device and the shaders and keep their own model. The renderer draws the
+    /// scene set as <see cref="Current"/>.
+    /// </summary>
+    public sealed class Scene
+    {
+        internal Scene() { }
+
+        internal List<ShipPart> Parts { get; } = [];
+        internal Dictionary<PartMaterial, GpuMaterial> Materials { get; } = [];
+        internal ShipModel? Model;
+        internal Vector2 HullHalf = new(90, 12);
+        internal ID3D11Texture2D? AlbedoTexture;
+        internal ID3D11ShaderResourceView? AlbedoSrv;
+        internal int AlbedoWidth, AlbedoHeight;
+        internal Dictionary<string, SkinTexture> ExtraSkins { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>Transform from model coordinates to the scene.</summary>
+        public Matrix4x4 World { get; internal set; } = Matrix4x4.Identity;
+
+        /// <summary>Length of the ship in the scene, in metres.</summary>
+        public float ShipLength { get; internal set; } = ReferenceLength;
+
+        /// <summary>Height of the ship above the waterline, in metres.</summary>
+        public float ShipHeight { get; internal set; } = 30;
+
+        /// <summary>Depth of the keel below the waterline, in metres.</summary>
+        public float ShipDraft { get; internal set; } = 8;
+
+        /// <summary>
+        /// True when the length of the model runs along Z, as in ship exports from the game: bow toward negative Z,
+        /// starboard toward positive X. False when it runs along X: bow toward positive X, starboard toward positive Z.
+        /// </summary>
+        public bool LengthAlongZ { get; internal set; }
+
+        internal void Release()
+        {
+            foreach (var part in Parts) part.Vertices.Dispose();
+            Parts.Clear();
+            AlbedoSrv?.Dispose(); AlbedoSrv = null;
+            AlbedoTexture?.Dispose(); AlbedoTexture = null;
+            foreach (var skin in ExtraSkins.Values) skin.Dispose();
+            ExtraSkins.Clear();
+            foreach (var material in Materials.Values) material.Dispose();
+            Materials.Clear();
+            Model = null;
+        }
+    }
+
+    private readonly List<Scene> _scenes = [];
+    private Scene _scene = null!;
     private bool _paintDecks;
 
-    private ID3D11Texture2D? _albedoTexture;
-    private ID3D11ShaderResourceView? _albedoSrv;
-    private int _albedoWidth, _albedoHeight;
+    // The model of the scene being drawn.
+    private List<ShipPart> _parts => _scene.Parts;
+    private Dictionary<PartMaterial, GpuMaterial> _materials => _scene.Materials;
+    private ShipModel? _model { get => _scene.Model; set => _scene.Model = value; }
+    private Matrix4x4 _world { get => _scene.World; set => _scene.World = value; }
+    private Vector2 _hullHalf { get => _scene.HullHalf; set => _scene.HullHalf = value; }
+    private ID3D11Texture2D? _albedoTexture { get => _scene.AlbedoTexture; set => _scene.AlbedoTexture = value; }
+    private ID3D11ShaderResourceView? _albedoSrv { get => _scene.AlbedoSrv; set => _scene.AlbedoSrv = value; }
+    private int _albedoWidth { get => _scene.AlbedoWidth; set => _scene.AlbedoWidth = value; }
+    private int _albedoHeight { get => _scene.AlbedoHeight; set => _scene.AlbedoHeight = value; }
+    private Dictionary<string, SkinTexture> _extraSkins => _scene.ExtraSkins;
 
     /// <summary>A live skin texture for the materials with one texture key.</summary>
-    private sealed class SkinTexture(ID3D11Texture2D texture, ID3D11ShaderResourceView view, int width, int height) : IDisposable
+    internal sealed class SkinTexture(ID3D11Texture2D texture, ID3D11ShaderResourceView view, int width, int height) : IDisposable
     {
         public ID3D11Texture2D Texture { get; } = texture;
         public ID3D11ShaderResourceView View { get; } = view;
@@ -124,8 +179,6 @@ public sealed unsafe class SceneRenderer : IDisposable
             Texture.Dispose();
         }
     }
-
-    private readonly Dictionary<string, SkinTexture> _extraSkins = new(StringComparer.Ordinal);
 
     private ID3D11Texture2D? _hdr, _hdrResolved, _depth, _ldr, _staging;
     private ID3D11RenderTargetView? _hdrRtv, _ldrRtv;
@@ -216,26 +269,35 @@ public sealed unsafe class SceneRenderer : IDisposable
         // Stand-in for missing maps: a flat normal, full roughness and metallic factors.
         (_neutralTexture, _neutralSrv) = CreateMippedTexture(Format.B8G8R8A8_UNorm, 1, 1, [0xFF, 0x80, 0x80, 0xFF]);
         (_waterVertices, _waterIndices, _waterIndexCount) = BuildOcean();
+        _scene = CreateScene();
+    }
+
+    /// <summary>The scene the renderer draws and the model and texture calls change.</summary>
+    public Scene Current
+    {
+        get => _scene;
+        set => _scene = _scenes.Contains(value) ? value : throw new ArgumentException("The scene belongs to another renderer.", nameof(value));
+    }
+
+    /// <summary>Makes a scene without a model. It lives as long as the renderer.</summary>
+    public Scene CreateScene()
+    {
+        var scene = new Scene();
+        _scenes.Add(scene);
+        var current = _scene;
+        _scene = scene;
         SetTexture([0x80, 0x80, 0x80, 0xFF], 1, 1);
+        _scene = current ?? scene;
+        return scene;
     }
 
     /// <summary>True when no graphics adapter was available and frames are rasterized on the CPU.</summary>
     public bool IsSoftware { get; }
 
-    /// <summary>Length of the ship in the scene, in metres.</summary>
-    public float ShipLength { get; private set; } = ReferenceLength;
-
-    /// <summary>Height of the ship above the waterline, in metres.</summary>
-    public float ShipHeight { get; private set; } = 30;
-
-    /// <summary>Depth of the keel below the waterline, in metres.</summary>
-    public float ShipDraft { get; private set; } = 8;
-
-    /// <summary>
-    /// True when the length of the model runs along Z, as in ship exports from the game: bow toward negative Z,
-    /// starboard toward positive X. False when it runs along X: bow toward positive X, starboard toward positive Z.
-    /// </summary>
-    public bool LengthAlongZ { get; private set; }
+    private float ShipLength { get => _scene.ShipLength; set => _scene.ShipLength = value; }
+    private float ShipHeight { get => _scene.ShipHeight; set => _scene.ShipHeight = value; }
+    private float ShipDraft { get => _scene.ShipDraft; set => _scene.ShipDraft = value; }
+    private bool LengthAlongZ { get => _scene.LengthAlongZ; set => _scene.LengthAlongZ = value; }
 
     /// <summary>
     /// True to show the ship in open space: no sea and no sky, a plain backdrop, even light, and the whole hull
@@ -254,6 +316,9 @@ public sealed unsafe class SceneRenderer : IDisposable
 
     /// <summary>Part of the model that is drawn with a blue tint, or null. Hidden parts are not drawn.</summary>
     public MeshPart? Highlight { get; set; }
+
+    /// <summary>Parts of the model that are drawn with an amber tint, or null. <see cref="Highlight"/> comes first.</summary>
+    public IReadOnlySet<MeshPart>? Marked { get; set; }
 
     /// <summary>
     /// True to draw each part in the colour <see cref="MeshColors"/> gives its index in the model, in place of its
@@ -351,9 +416,6 @@ public sealed unsafe class SceneRenderer : IDisposable
         if (_extraSkins.Remove(key, out var skin)) skin.Dispose();
     }
 
-    /// <summary>Transform from model coordinates to the scene.</summary>
-    public Matrix4x4 World => _world;
-
     /// <summary>Uploads the ship geometry and places it in the scene, scaled to metres and floating at its waterline.</summary>
     public void SetModel(ShipModel? model, bool paintDecks)
     {
@@ -362,8 +424,15 @@ public sealed unsafe class SceneRenderer : IDisposable
         _model = model;
         foreach (var part in _parts) part.Vertices.Dispose();
         _parts.Clear();
-        foreach (var material in _materials.Values) material.Dispose();
-        _materials.Clear();
+        // A material the new model shares with the last one stays on the device: its images left main memory
+        // when they were sent.
+        var kept = model?.Parts.Select(part => part.Material).OfType<PartMaterial>().ToHashSet() ?? [];
+        foreach (var (source, gpu) in _materials.ToList())
+        {
+            if (kept.Contains(source)) continue;
+            gpu.Dispose();
+            _materials.Remove(source);
+        }
         if (model is null) return;
 
         for (int index = 0; index < model.Parts.Count; index++)
@@ -709,6 +778,7 @@ public sealed unsafe class SceneRenderer : IDisposable
             _context.PSSetShaderResource(5, metalRoughMap);
             constants.World = _world;
             if (ReferenceEquals(part.Source, Highlight)) constants.Finish.Z = 1;
+            else if (Marked is { } marked && marked.Contains(part.Source)) constants.Finish.Z = 2;
             _context.UpdateSubresource(in constants, _objectBuffer);
             _context.IASetVertexBuffer(0, part.Vertices, MeshBaker.Stride * sizeof(float));
             _context.Draw(part.VertexCount, 0);
@@ -802,14 +872,8 @@ public sealed unsafe class SceneRenderer : IDisposable
     {
         _context.ClearState();
         DisposeTargets();
-        foreach (var part in _parts) part.Vertices.Dispose();
-        _parts.Clear();
-        _albedoSrv?.Dispose();
-        _albedoTexture?.Dispose();
-        foreach (var skin in _extraSkins.Values) skin.Dispose();
-        _extraSkins.Clear();
-        foreach (var material in _materials.Values) material.Dispose();
-        _materials.Clear();
+        foreach (var scene in _scenes) scene.Release();
+        _scenes.Clear();
         foreach (IDisposable resource in new IDisposable[]
                  {
                      _waveSrv, _waveTexture, _neutralSrv, _neutralTexture, _shadowSrv, _shadowDsv, _shadowTexture, _depthOn, _depthOff, _depthRead, _alphaBlend, _raster, _shadowRaster, _wireRaster,

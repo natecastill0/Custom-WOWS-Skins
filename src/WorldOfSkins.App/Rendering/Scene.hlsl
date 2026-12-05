@@ -18,7 +18,7 @@ cbuffer Object : register(b1)
 {
     float4x4 World;
     float4 BaseColor;   // rgb linear colour, a 1 to use the albedo map
-    float4 Finish;      // x roughness, y metallic, z 1 to tint the part as selected, w 1 for the base colour without light
+    float4 Finish;      // x roughness, y metallic, z 1 to tint the part as selected or 2 as marked, w 1 for the base colour without light
     float4 Flags;       // x 1 with a normal map, y 1 with a metallic-roughness map, z alpha cutoff, w 1 when blended
 };
 // The screen passes reuse Flags: blur direction in xy; occlusion scale and radius in xy; occlusion and bloom strength in xy.
@@ -447,8 +447,11 @@ float4 ShadeShip(ShipVS i, float3 camera)
         tint = 0.85;
         alpha = 1.0;
     }
-    color = lerp(color, float3(0.10, 0.50, 1.10), Finish.z * tint);
-    alpha = max(alpha, Finish.z * 0.6);
+    // A marked part, such as one a part file adds, takes an amber tint in place of the blue one.
+    float tinted = saturate(Finish.z);
+    float3 tintColor = Finish.z > 1.5 ? float3(1.10, 0.52, 0.06) : float3(0.10, 0.50, 1.10);
+    color = lerp(color, tintColor, tinted * tint);
+    alpha = max(alpha, tinted * 0.6);
     return float4(Fog(color, v, dist), alpha);
 }
 

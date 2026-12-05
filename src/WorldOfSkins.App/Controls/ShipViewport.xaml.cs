@@ -34,6 +34,16 @@ public partial class ShipViewport : UserControl
         DependencyProperty.Register(nameof(SelectedPart), typeof(MeshPart), typeof(ShipViewport),
             new PropertyMetadata(null, (d, _) => ((ShipViewport)d)._nextFrame = 0));
 
+    public static readonly DependencyProperty MarkedPartsProperty =
+        DependencyProperty.Register(nameof(MarkedParts), typeof(IReadOnlySet<MeshPart>), typeof(ShipViewport),
+            new PropertyMetadata(null, (d, _) => ((ShipViewport)d)._nextFrame = 0));
+
+    public static readonly DependencyProperty FitHeightProperty =
+        DependencyProperty.Register(nameof(FitHeight), typeof(bool), typeof(ShipViewport), new PropertyMetadata(false));
+
+    public static readonly DependencyProperty ViewKeyProperty =
+        DependencyProperty.Register(nameof(ViewKey), typeof(object), typeof(ShipViewport), new PropertyMetadata(null));
+
     public static readonly DependencyProperty MeshColorsProperty =
         DependencyProperty.Register(nameof(MeshColors), typeof(bool), typeof(ShipViewport),
             new PropertyMetadata(false, (d, _) => ((ShipViewport)d)._nextFrame = 0));
@@ -81,6 +91,10 @@ public partial class ShipViewport : UserControl
     private static SceneRenderer? _renderer;
     private static Task<SceneRenderer>? _startup;
     private static bool _failed;
+    // The model of this view on the renderer.
+    private SceneRenderer.Scene? _scene;
+    private SceneRenderer? _sceneOwner;
+    private object? _shownViewKey;
     private WriteableBitmap? _bitmap;
     private bool _modelDirty = true, _textureDirty = true, _extraDirty = true, _resetOnModel = true, _attached, _picking, _clicking;
     private Point _pressPoint;
@@ -131,6 +145,22 @@ public partial class ShipViewport : UserControl
 
     /// <summary>Part of the model that is drawn with a tint, or null.</summary>
     public MeshPart? SelectedPart { get => (MeshPart?)GetValue(SelectedPartProperty); set => SetValue(SelectedPartProperty, value); }
+
+    /// <summary>Parts of the model that are drawn with an amber tint, or null.</summary>
+    public IReadOnlySet<MeshPart>? MarkedParts { get => (IReadOnlySet<MeshPart>?)GetValue(MarkedPartsProperty); set => SetValue(MarkedPartsProperty, value); }
+
+    /// <summary>
+    /// True to have the three-quarter view show the whole height of the model and look at its middle, for models
+    /// that are as tall as they are long. False for ships, which are fitted by their length.
+    /// </summary>
+    public bool FitHeight { get => (bool)GetValue(FitHeightProperty); set => SetValue(FitHeightProperty, value); }
+
+    /// <summary>
+    /// Names what the model shows. With a value, a new model moves the camera to the default view only when the
+    /// value differs from the one of the model before or the size of the model changed, so a model built again
+    /// keeps the camera. Without a value, every new model does.
+    /// </summary>
+    public object? ViewKey { get => GetValue(ViewKeyProperty); set => SetValue(ViewKeyProperty, value); }
 
     /// <summary>True to draw each part of the model in a colour of its own in place of its textures.</summary>
     public bool MeshColors { get => (bool)GetValue(MeshColorsProperty); set => SetValue(MeshColorsProperty, value); }
@@ -226,16 +256,28 @@ public partial class ShipViewport : UserControl
             _startup ??= Task.Run(() => new SceneRenderer());
             if (!_startup.IsCompleted) return;
             _renderer = _startup.GetAwaiter().GetResult();
+        }
+        if (_scene is null || !ReferenceEquals(_sceneOwner, _renderer))
+        {
+            _scene = _renderer.CreateScene();
+            _sceneOwner = _renderer;
             _uploadedSkins.Clear();
             _modelDirty = _textureDirty = _extraDirty = true;
         }
+        // The views share the renderer: every call below acts on the model of this view.
+        _renderer.Current = _scene;
 
         if (_modelDirty)
         {
             _modelDirty = false;
             _renderer.SetModel(Model, PaintDecks);
-            _extent = _renderer.ShipLength;
-            if (_resetOnModel) ResetView();
+            var lastExtent = _extent;
+            _extent = _scene.ShipLength;
+            object? key = ViewKey;
+            // A model built again keeps the camera while it shows the same thing at the same size.
+            bool sameView = key is not null && Equals(key, _shownViewKey) && Math.Abs(_extent - lastExtent) <= lastExtent * 0.02;
+            if (_resetOnModel && !sameView) ResetView();
+            _shownViewKey = key;
             _resetOnModel = false;
         }
         if (_textureDirty)
@@ -255,6 +297,7 @@ public partial class ShipViewport : UserControl
         _renderer.ShowFloor = _renderer.ShowGrid = Floor;
         _renderer.LightAngle = (float)LightAngle;
         _renderer.Highlight = SelectedPart;
+        _renderer.Marked = MarkedParts;
         _renderer.ColorPerMesh = MeshColors;
         _renderer.Wireframe = Wireframe;
 
@@ -333,8 +376,8 @@ public partial class ShipViewport : UserControl
     private bool Ray(Point point, out Vector3 origin, out Vector3 direction)
     {
         origin = direction = default;
-        if (_renderer is null || Surface.ActualWidth < 8 || Surface.ActualHeight < 8) return false;
-        if (!Matrix4x4.Invert(_renderer.World, out var toModel)) return false;
+        if (_renderer is null || _scene is null || Surface.ActualWidth < 8 || Surface.ActualHeight < 8) return false;
+        if (!Matrix4x4.Invert(_scene.World, out var toModel)) return false;
 
         var position = CameraPosition();
         var forward = _target - position;
@@ -386,6 +429,8 @@ public partial class ShipViewport : UserControl
         catch (Exception disposeError) when (disposeError is SharpGen.Runtime.SharpGenException or InvalidOperationException) { }
         _renderer = null;
         _startup = null;
+        _scene = null;
+        _sceneOwner = null;
         _uploadedSkins.Clear();
         ShowError(ex.Message);
     }
@@ -429,7 +474,7 @@ public partial class ShipViewport : UserControl
     /// <summary>Moves the camera to a fixed position around the ship, far enough to show all of it.</summary>
     public void SetView(ViewPreset preset)
     {
-        float height = _renderer?.ShipHeight ?? 30, draft = Water ? 0 : _renderer?.ShipDraft ?? 0;
+        float height = _scene?.ShipHeight ?? 30, draft = Water ? 0 : _scene?.ShipDraft ?? 0;
         double tan = Math.Tan(HorizontalFov / 2);
         double aspect = Surface.ActualHeight > 8 ? Surface.ActualWidth / Surface.ActualHeight : 16 / 9.0;
         // Distance at which a width, or a height, fills nine tenths of the view.
@@ -437,7 +482,7 @@ public partial class ShipViewport : UserControl
         double beam = _extent * 0.16, tall = height + draft;
         float middle = (height - draft) / 2;
         // Camera angles are given for a ship along X. A ship along Z has its bow a quarter turn further round.
-        double turn = _renderer?.LengthAlongZ == true ? -90 : 0;
+        double turn = _scene?.LengthAlongZ == true ? -90 : 0;
         switch (preset)
         {
             case ViewPreset.Side:
@@ -458,8 +503,10 @@ public partial class ShipViewport : UserControl
                 _target = new Vector3(0, middle, 0);
                 break;
             default:
-                _target = new Vector3(0, Water ? Math.Clamp(height * 0.22f, 2f, 14f) : Math.Clamp(middle, 0f, 14f), 0);
+                _target = new Vector3(0, FitHeight ? middle : Water ? Math.Clamp(height * 0.22f, 2f, 14f) : Math.Clamp(middle, 0f, 14f), 0);
                 (_yaw, _pitch, _distance) = (35, 14, _extent * 0.5 / tan);
+                // From this angle the far end of the model lies about a third of its length behind the middle.
+                if (FitHeight) _distance = Math.Max(_distance, Fit(0, tall) + _extent * 0.35);
                 break;
         }
         _distance = Math.Clamp(_distance, _extent * 0.08, _extent * 12);

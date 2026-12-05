@@ -17,6 +17,9 @@ public sealed class ModPart
     public ModMaterial Material { get; init; } = new("", "");
     public IReadOnlyList<string> RenderSets { get; init; } = [];
 
+    /// <summary>The render set of the most detailed level.</summary>
+    public string Detailed { get; init; } = "";
+
     /// <summary>Triangles at the most detailed level, or -1 when the geometry file has no mesh for the part.</summary>
     public int Triangles { get; init; } = -1;
 
@@ -108,7 +111,7 @@ public sealed class ModelModResult
 /// models can be hidden, and meshes of model files added. The files the game wrote are kept in the folder
 /// <c>_worldofskins</c> of the mod, and every write starts from them.
 /// </summary>
-public sealed class ModelMod
+public sealed partial class ModelMod
 {
     public const string WorkFolder = "_worldofskins";
     private const string RenderSetPrefix = "WoS_";
@@ -231,6 +234,7 @@ public sealed class ModelMod
                 Name = group.Key,
                 Material = new ModMaterial(detailed.MaterialIdentifier, detailed.Mfm),
                 RenderSets = group.Select(s => s.Name).ToList(),
+                Detailed = detailed.Name,
                 Triangles = geometry?.FindIndices(detailed.Name) is { } mapping ? (int)(mapping.Count / 3) : -1,
                 Skinned = geometry?.FindVertices(detailed.Name) is { } vertices && geometry.VertexBuffers[vertices.Buffer].Skinned,
             });

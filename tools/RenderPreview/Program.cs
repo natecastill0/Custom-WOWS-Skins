@@ -409,6 +409,51 @@ if (args.Length is 3 or 4 && args[0] == "ship")
     return;
 }
 
+if (args.Length >= 3 && args[0] == "mod")
+{
+    // Preview check for a ship mod folder: the hull models together and every other model alone, as the Models
+    // page shows them, with the part files named after the output folder added. The first part of the first
+    // hull model is hidden in a second set of pictures.
+    var mod = ModelMod.Open(args[1]);
+    Directory.CreateDirectory(args[2]);
+    var edits = new ModelModEdits { Parts = args.Skip(3).Select(file => new AddedPart { File = file, Texture = PartTexture.Ship }).ToList() };
+    var plain = new SkinRecipe();
+    var none = new PixelBuffer(4, 4);
+    var marker = new PixelBuffer(1, 1, [20, 150, 245, 255]);
+    var seen = new HashSet<string>();
+    foreach (var model in mod.Models)
+    {
+        var shown = mod.PreviewModels(model.Key);
+        if (!seen.Add(string.Join('|', shown.Select(m => m.Key)))) continue;
+        foreach (bool hide in (bool[])[false, true])
+        {
+            var first = shown.SelectMany(m => m.Parts.Select(p => (Model: m, Part: p))).FirstOrDefault();
+            if (hide && first.Part is null) continue;
+            edits.Hidden = hide ? [ModelModEdits.HiddenKey(first.Model.Key, first.Part.Name)] : [];
+            var preview = mod.Preview(model.Key, edits, _ => null);
+            // Meshes of part files in one colour, so their place shows.
+            for (int i = 0; i < preview.Parts.Count; i++)
+            {
+                if (!preview.Parts[i].Added) continue;
+                var mesh = preview.Parts[i].Mesh;
+                var marked = new MeshPart(SurfaceKind.Textured) { Name = mesh.Name, Material = new PartMaterial { Name = "added", BaseColor = marker } };
+                marked.Positions.AddRange(mesh.Positions); marked.Normals.AddRange(mesh.Normals); marked.Uvs.AddRange(mesh.Uvs); marked.Indices.AddRange(mesh.Indices);
+                preview.Model.Parts[i] = marked;
+            }
+            string stem = (shown.Count > 1 ? "hull" : model.Name) + (hide ? "-hidden" : "");
+            Console.WriteLine($"{stem}: {shown.Count} model(s), {preview.Parts.Count} meshes ({preview.Parts.Count(p => p.Added)} added, "
+                + $"{preview.Model.Parts.Count(p => p.Hidden)} hidden), {preview.Model.VisibleTriangleCount:N0} triangles shown, "
+                + FormattableString.Invariant($"bounds {preview.Model.Min} to {preview.Model.Max}"));
+            foreach (string note in preview.Notes) Console.WriteLine("  " + note);
+            if (preview.Model.VisibleTriangleCount == 0) continue;
+            File.WriteAllBytes(Path.Combine(args[2], stem + "-quarter.png"), Png.Encode(Rasterize(preview.Model, none, plain, 1600, 800, 35, 18)));
+            File.WriteAllBytes(Path.Combine(args[2], stem + "-side.png"), Png.Encode(Rasterize(preview.Model, none, plain, 1600, 600, 90, 2)));
+            File.WriteAllBytes(Path.Combine(args[2], stem + "-top.png"), Png.Encode(Rasterize(preview.Model, none, plain, 1600, 600, 60, 62)));
+        }
+    }
+    return;
+}
+
 string outDir = args.Length > 0 ? args[0] : "preview-out";
 Directory.CreateDirectory(outDir);
 
