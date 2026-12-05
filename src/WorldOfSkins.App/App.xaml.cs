@@ -1045,12 +1045,15 @@ public partial class App : Application
                 bool byColor = !studio.AreasFollowModel && studio.CanTakeAreasFromModel && !studio.CanFindAreasByColor
                     && studio.AreaRows.Count > 0 && studio.AreaRows.All(r => r.Detail.Contains('#'));
                 string areasByColor = string.Join(", ", studio.AreaRows.Select(r => r.Title));
+                // The pictures show the note on the source of the areas with its button, and the rows below it.
+                FindByName<StackPanel>(window, "AreaSource")?.BringIntoView();
                 await Task.Delay(500);
                 Capture(window, Path.Combine(folder, "Studio-areas-by-color.png"));
                 studio.AreasFromModelCommand.Execute(null);
                 await Task.Delay(2000);
                 main.NoticeOpen = false;
                 bool again = Follows();
+                FindByName<StackPanel>(window, "AreaSource")?.BringIntoView();
                 await Task.Delay(500);
                 Capture(window, Path.Combine(folder, "Studio-areas-by-model.png"));
                 if (!followed || !houseFollows || !byColor || !again)
