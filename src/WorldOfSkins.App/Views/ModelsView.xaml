@@ -302,7 +302,7 @@
                         <TextBlock Style="{StaticResource WosCaption}" Margin="0,0,0,3" Text="An added part is listed at every level of detail of its model and has no armor. The armor and collision models of the ship do not change." />
                         <TextBlock Style="{StaticResource WosCaption}" Margin="0,0,0,3" Text="A part drawn with its own image gets a copy of a ship material with the image, normal map, and metal-roughness map of the part file. Without those maps it gets a level normal map and the gloss values the ship's gloss map holds most often." />
                         <TextBlock Style="{StaticResource WosCaption}" Margin="0,0,0,3" Text="A model takes parts when it has a mesh without bones at its first level of detail. An .obj file has no image and takes a ship material." />
-                        <TextBlock Style="{StaticResource WosCaption}" Margin="0,0,0,3" Text="The 3D preview shows the hull sections together and a mounted model alone. It does not draw a mesh the game stores packed, and it does not show the camouflage or the light of the game." />
+                        <TextBlock Style="{StaticResource WosCaption}" Margin="0,0,0,3" Text="The 3D preview shows the hull sections together and a mounted model alone. It does not show the camouflage or the light of the game." />
                         <TextBlock Style="{StaticResource WosCaption}" Text="The game makes a new build folder with each update. Extract the ship again after an update and write the changes again." />
                     </StackPanel>
                 </Border>
