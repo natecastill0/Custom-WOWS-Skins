@@ -53,6 +53,10 @@ public sealed class GeometryMapping
 /// <summary>A vertex buffer of a geometry file. The data is kept as stored.</summary>
 public sealed class GeometryVertexBuffer
 {
+    private byte[]? _packed, _unpacked;
+    private ushort _unpackedStride;
+    private string? _failure;
+
     public byte[] Data { get; set; } = [];
 
     /// <summary>Layout name, such as <c>set3/xyznuvtbpc</c>.</summary>
@@ -62,20 +66,86 @@ public sealed class GeometryVertexBuffer
     public bool Skinned { get; set; }
     public bool Bumped { get; set; }
 
-    /// <summary>True when the data is packed with the game's mesh coder and cannot be read as vertices.</summary>
+    /// <summary>
+    /// True when the data is packed with the game's mesh coder: a header of eight bytes, then the vertices as the
+    /// vertex codec of meshoptimizer stores them. <see cref="Unpack"/> gives the vertices.
+    /// </summary>
     public bool Encoded => GameGeometry.IsEncoded(Data);
+
+    /// <summary>
+    /// The vertices, <see cref="Stride"/> bytes each: <see cref="Data"/> itself, or what it holds when it is
+    /// packed. The result is kept until the data or the stride changes, and so is a failure. Do not write to it.
+    /// </summary>
+    /// <exception cref="InvalidDataException">The data is packed and is damaged or in a form the app does not read.</exception>
+    public byte[] Unpack()
+    {
+        if (!Encoded) return Data;
+        if (!ReferenceEquals(_packed, Data) || _unpackedStride != Stride)
+        {
+            (_packed, _unpackedStride, _unpacked, _failure) = (Data, Stride, null, null);
+            try
+            {
+                _unpacked = MeshCodec.UnpackVertices(Data.AsSpan(GameGeometry.EncodedHeadSize), GameGeometry.EncodedCount(Data), Stride);
+            }
+            catch (InvalidDataException ex)
+            {
+                _failure = ex.Message;
+            }
+        }
+        return _unpacked ?? throw new InvalidDataException(_failure);
+    }
 }
 
 /// <summary>An index buffer of a geometry file. The data is kept as stored.</summary>
 public sealed class GeometryIndexBuffer
 {
+    private byte[]? _packed, _unpacked;
+    private ushort _unpackedSize;
+    private string? _failure;
+
     public byte[] Data { get; set; } = [];
     public ushort Reserved { get; set; }
 
     /// <summary>Bytes per index: 2 or 4.</summary>
     public ushort IndexSize { get; set; } = 2;
 
+    /// <summary>
+    /// True when the data is packed with the game's mesh coder: a header of eight bytes, then the indices as the
+    /// index codec of meshoptimizer stores them. <see cref="Unpack"/> gives the indices.
+    /// </summary>
     public bool Encoded => GameGeometry.IsEncoded(Data);
+
+    /// <summary>
+    /// The indices, <see cref="IndexSize"/> bytes each: <see cref="Data"/> itself, or what it holds when it is
+    /// packed. The result is kept until the data or the index size changes, and so is a failure. Do not write to it.
+    /// </summary>
+    /// <exception cref="InvalidDataException">The data is packed and is damaged or in a form the app does not read.</exception>
+    public byte[] Unpack()
+    {
+        if (!Encoded) return Data;
+        if (!ReferenceEquals(_packed, Data) || _unpackedSize != IndexSize)
+        {
+            (_packed, _unpackedSize, _unpacked, _failure) = (Data, IndexSize, null, null);
+            try
+            {
+                if (IndexSize is not (2 or 4)) throw new InvalidDataException($"A packed index buffer has indices of {IndexSize} bytes, which the app does not read.");
+                var indices = MeshCodec.UnpackIndices(Data.AsSpan(GameGeometry.EncodedHeadSize), GameGeometry.EncodedCount(Data));
+                var bytes = new byte[(long)indices.Length * IndexSize];
+                for (int i = 0; i < indices.Length; i++)
+                {
+                    // An index wider than the index size loses its high bits.
+                    if (IndexSize == 2) BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(i * 2), (ushort)indices[i]);
+                    else BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(i * 4), indices[i]);
+                }
+                _unpacked = bytes;
+            }
+            catch (InvalidDataException ex)
+            {
+                _failure = ex.Message;
+            }
+        }
+        return _unpacked ?? throw new InvalidDataException(_failure);
+    }
 }
 
 /// <summary>A named block of a geometry file that is kept as stored: a collision model or an armour model.</summary>
@@ -88,7 +158,8 @@ public sealed class GeometryBlock
 /// <summary>
 /// Reads and writes the <c>.geometry</c> files of World of Warships: merged vertex and index buffers, the slices
 /// the render sets of a <c>.visual</c> file use, and the collision and armour models. Buffers and models are kept
-/// byte for byte, so a file can be read, given another mesh, and written back.
+/// byte for byte, so a file can be read, given another mesh, and written back. A packed buffer is unpacked for a
+/// read only and is written as it was stored.
 /// </summary>
 public sealed class GameGeometry
 {
@@ -105,8 +176,19 @@ public sealed class GameGeometry
     /// <summary>True when the armour models are stored before the collision models.</summary>
     public bool ArmorFirst { get; set; }
 
+    /// <summary>Bytes before the packed data of a packed buffer: the magic and the number of vertices or indices.</summary>
+    internal const int EncodedHeadSize = 8;
+
     public static bool IsEncoded(ReadOnlySpan<byte> data) =>
-        data.Length >= 8 && BinaryPrimitives.ReadUInt32LittleEndian(data) == EncodedMagic;
+        data.Length >= EncodedHeadSize && BinaryPrimitives.ReadUInt32LittleEndian(data) == EncodedMagic;
+
+    /// <summary>The number of vertices or indices a packed buffer states.</summary>
+    internal static int EncodedCount(ReadOnlySpan<byte> data)
+    {
+        uint count = BinaryPrimitives.ReadUInt32LittleEndian(data[4..]);
+        if (count > int.MaxValue) throw new InvalidDataException("A packed buffer of the geometry file has an implausible item count.");
+        return (int)count;
+    }
 
     /// <summary>The ID of the vertices of a render set.</summary>
     public static uint VerticesId(string renderSet) => Murmur3.Hash32(renderSet + ".vertices");
@@ -298,17 +380,19 @@ public sealed class GameGeometry
     }
 
     /// <summary>
-    /// The indices of a render set, or null when the file has none for it or stores them packed.
+    /// The indices of a render set, or null when the file has none for it. A packed buffer is unpacked.
     /// </summary>
+    /// <exception cref="InvalidDataException">The indices are packed and are damaged or in a form the app does not read.</exception>
     public int[]? ReadIndices(string renderSet)
     {
         if (FindIndices(renderSet) is not { } mapping) return null;
         var buffer = IndexBuffers[mapping.Buffer];
-        if (buffer.Encoded || buffer.IndexSize is not (2 or 4)) return null;
+        if (buffer.IndexSize is not (2 or 4)) return null;
+        byte[] unpacked = buffer.Unpack();
         long start = (long)mapping.Offset * buffer.IndexSize, length = (long)mapping.Count * buffer.IndexSize;
-        if (start + length > buffer.Data.Length) return null;
+        if (start + length > unpacked.Length) return null;
         var result = new int[mapping.Count];
-        var data = buffer.Data.AsSpan((int)start, (int)length);
+        var data = unpacked.AsSpan((int)start, (int)length);
         for (int i = 0; i < result.Length; i++)
         {
             result[i] = buffer.IndexSize == 2
@@ -319,17 +403,19 @@ public sealed class GameGeometry
     }
 
     /// <summary>
-    /// The stored bytes of the vertices of a render set with their stride and layout name, or null when the file
-    /// has none for it or stores them packed.
+    /// The bytes of the vertices of a render set with their stride and layout name, or null when the file has
+    /// none for it. A packed buffer is unpacked.
     /// </summary>
+    /// <exception cref="InvalidDataException">The vertices are packed and are damaged or in a form the app does not read.</exception>
     public (byte[] Data, int Stride, string Format)? ReadVertices(string renderSet)
     {
         if (FindVertices(renderSet) is not { } mapping) return null;
         var buffer = VertexBuffers[mapping.Buffer];
-        if (buffer.Encoded || buffer.Stride == 0) return null;
+        if (buffer.Stride == 0) return null;
+        byte[] unpacked = buffer.Unpack();
         long start = (long)mapping.Offset * buffer.Stride, length = (long)mapping.Count * buffer.Stride;
-        if (start + length > buffer.Data.Length) return null;
-        return (buffer.Data.AsSpan((int)start, (int)length).ToArray(), buffer.Stride, buffer.Format);
+        if (start + length > unpacked.Length) return null;
+        return (unpacked.AsSpan((int)start, (int)length).ToArray(), buffer.Stride, buffer.Format);
     }
 
     private static void ReadMappings(ReadOnlySpan<byte> file, long at, uint count, List<GeometryMapping> into)

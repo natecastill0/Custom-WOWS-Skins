@@ -63,8 +63,9 @@ public sealed partial class ModelMod
 
     /// <summary>
     /// Builds the model the preview draws: the parts of the ship from the files the game wrote, at their most
-    /// detailed level, and the meshes of the part files as a write would add them. Nothing is written. A part
-    /// file or a model that cannot be read is left out and named in the notes.
+    /// detailed level, and the meshes of the part files as a write would add them. A mesh the game stores packed
+    /// is unpacked. Nothing is written. A part file or a model that cannot be read is left out and named in the
+    /// notes.
     /// </summary>
     /// <param name="modelKey">The model to show, see <see cref="PreviewModels"/>.</param>
     /// <param name="decodeImage">Decodes an image of a <c>.glb</c> file. Returns null when it cannot.</param>
@@ -76,6 +77,7 @@ public sealed partial class ModelMod
         var hidden = edits.Hidden.ToHashSet(StringComparer.Ordinal);
         var hostWorlds = new Dictionary<string, Matrix4x4>(StringComparer.Ordinal);
         int packed = 0, unread = 0;
+        string? packedReason = null;
 
         foreach (var model in PreviewModels(modelKey))
         {
@@ -104,8 +106,21 @@ public sealed partial class ModelMod
                 var vertexMapping = geometry.FindVertices(set.Name);
                 var indexMapping = geometry.FindIndices(set.Name);
                 if (vertexMapping is null || indexMapping is null) { unread++; continue; }
-                if (geometry.VertexBuffers[vertexMapping.Buffer].Encoded || geometry.IndexBuffers[indexMapping.Buffer].Encoded) { packed++; continue; }
-                if (geometry.ReadVertices(set.Name) is not { } stored || geometry.ReadIndices(set.Name) is not { } indices
+                (byte[] Data, int Stride, string Format)? vertices;
+                int[]? indices;
+                try
+                {
+                    // A packed buffer is unpacked here, once for all the parts that share it.
+                    vertices = geometry.ReadVertices(set.Name);
+                    indices = geometry.ReadIndices(set.Name);
+                }
+                catch (InvalidDataException ex)
+                {
+                    packed++;
+                    packedReason ??= ex.Message;
+                    continue;
+                }
+                if (vertices is not { } stored || indices is null
                     || !GameVertices.TryDecode(stored.Data, stored.Stride, stored.Format, out var positions, out var normals, out var uvs))
                 {
                     unread++;
@@ -128,7 +143,8 @@ public sealed partial class ModelMod
                 preview.Parts.Add(new PreviewPart(mesh, model.Key, part.Name, null));
             }
         }
-        if (packed > 0) preview.Notes.Add($"{packed} part{(packed == 1 ? " is" : "s are")} not drawn: the geometry file stores {(packed == 1 ? "its mesh" : "their meshes")} packed.");
+        // The reason is that of the first part: parts of one file mostly share their buffers.
+        if (packed > 0) preview.Notes.Add($"{packed} part{(packed == 1 ? " is" : "s are")} not drawn: the geometry file stores {(packed == 1 ? "its mesh" : "their meshes")} packed. {packedReason}");
         if (unread > 0) preview.Notes.Add($"{unread} part{(unread == 1 ? " is" : "s are")} not drawn: the geometry file has no mesh the app can read for {(unread == 1 ? "it" : "them")}.");
 
         foreach (var added in edits.Parts)

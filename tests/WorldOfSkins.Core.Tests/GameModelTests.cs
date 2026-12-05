@@ -1042,7 +1042,7 @@ public sealed class ModelModTests : IDisposable
     [Fact]
     public void A_preview_names_what_it_cannot_draw()
     {
-        // The mesh of the bow is packed, and the mesh of the deckhouse of the stern is missing.
+        // The mesh of the bow is packed and damaged, and the mesh of the deckhouse of the stern is missing.
         var packed = GameGeometry.Load(BowGeometry);
         var buffer = packed.VertexBuffers[packed.FindVertices("BowShape")!.Buffer];
         buffer.Data = [.. "ENCD"u8, .. new byte[12]];
@@ -1056,11 +1056,57 @@ public sealed class ModelModTests : IDisposable
         var preview = mod.Preview(BowKey, edits, Decode);
 
         Assert.Equal(["Bow_DeckHouse", "Stern", null], preview.Parts.Select(p => p.Part));
-        Assert.Contains("1 part is not drawn: the geometry file stores its mesh packed.", preview.Notes);
+        Assert.Contains("1 part is not drawn: the geometry file stores its mesh packed. A packed vertex buffer does not start as the mesh coder writes it.", preview.Notes);
         Assert.Contains("1 part is not drawn: the geometry file has no mesh the app can read for it.", preview.Notes);
         Assert.Contains(preview.Notes, n => n.StartsWith("broken.glb is not drawn: ", StringComparison.Ordinal));
         Assert.Contains(preview.Notes, n => n.StartsWith("absent.obj is not drawn: ", StringComparison.Ordinal));
         Assert.Equal(4, preview.Notes.Count);
+    }
+
+    [Fact]
+    public void A_preview_draws_a_mesh_the_game_stores_packed()
+    {
+        var mod = ModelMod.Open(ModRoot);
+        var plain = mod.Preview(BowKey, new ModelModEdits(), Decode);
+
+        // The same files with every buffer of the bow packed, in both versions of the layout.
+        var geometry = GameGeometry.Load(BowGeometry);
+        for (int i = 0; i < geometry.VertexBuffers.Count; i++)
+        {
+            var vertices = geometry.VertexBuffers[i];
+            vertices.Data = MeshPacker.Encoded(MeshPacker.Vertices(vertices.Data, vertices.Stride, i % 2), vertices.Data.Length / vertices.Stride);
+        }
+        for (int i = 0; i < geometry.IndexBuffers.Count; i++)
+        {
+            var indices = geometry.IndexBuffers[i];
+            var values = Enumerable.Range(0, indices.Data.Length / 2).Select(n => (uint)BitConverter.ToUInt16(indices.Data, n * 2)).ToArray();
+            indices.Data = MeshPacker.Encoded(MeshPacker.Indices(values, i % 2), values.Length);
+        }
+        File.WriteAllBytes(BowGeometry, geometry.ToArray());
+        Assert.All(GameGeometry.Load(BowGeometry).VertexBuffers, b => Assert.True(b.Encoded));
+        Assert.All(GameGeometry.Load(BowGeometry).IndexBuffers, b => Assert.True(b.Encoded));
+
+        var preview = ModelMod.Open(ModRoot).Preview(BowKey, new ModelModEdits(), Decode);
+        Assert.Empty(preview.Notes);
+        Assert.Equal(plain.Parts.Select(p => p.Part), preview.Parts.Select(p => p.Part));
+        foreach (string part in new[] { "Bow", "Bow_DeckHouse" })
+        {
+            MeshPart expected = plain.Find(BowKey, part)!, drawn = preview.Find(BowKey, part)!;
+            Assert.Equal(expected.Positions, drawn.Positions);
+            Assert.Equal(expected.Normals, drawn.Normals);
+            Assert.Equal(expected.Uvs, drawn.Uvs);
+            MeshCodecTests.AssertSameTriangles(expected.Indices.Select(i => (uint)i).ToList(), drawn.Indices.Select(i => (uint)i).ToList());
+        }
+        Assert.Equal(new Vector3(1, 3, 10), Position(preview.Find(BowKey, "Bow")!, 2));
+
+        // A packed buffer that ends early: its part is named with the reason and the other parts are drawn.
+        var damaged = GameGeometry.Load(BowGeometry);
+        var cut = damaged.IndexBuffers[damaged.FindIndices("BowShape")!.Buffer];
+        cut.Data = cut.Data[..^4];
+        File.WriteAllBytes(BowGeometry, damaged.ToArray());
+        preview = ModelMod.Open(ModRoot).Preview(BowKey, new ModelModEdits(), Decode);
+        Assert.Equal(["Bow_DeckHouse", "Stern", "Stern_DeckHouse"], preview.Parts.Select(p => p.Part));
+        Assert.StartsWith("1 part is not drawn: the geometry file stores its mesh packed. A packed index buffer ", Assert.Single(preview.Notes));
     }
 
     [Fact]
