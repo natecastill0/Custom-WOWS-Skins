@@ -1,15 +1,105 @@
 <UserControl x:Class="WorldOfSkins.App.Views.ModelsView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <ScrollViewer x:Name="ModelsScroll" VerticalScrollBarVisibility="Auto">
-        <StackPanel Margin="36,28,36,36" MaxWidth="1000" HorizontalAlignment="Left" MinWidth="560">
-            <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="clr-namespace:WorldOfSkins.App.Controls">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition />
+        </Grid.RowDefinitions>
+
+        <Grid Margin="36,28,36,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal">
                 <TextBlock Style="{StaticResource WosTitle}" Text="Models" />
                 <Border CornerRadius="{DynamicResource WosControlRadius}" Padding="8,2" Margin="14,6,0,0" VerticalAlignment="Center"
                         Background="{DynamicResource SystemFillColorCautionBackgroundBrush}">
                     <TextBlock Text="Experimental" FontSize="12" />
                 </Border>
             </StackPanel>
+            <ToggleButton x:Name="PreviewToggle" Grid.Column="1" Style="{StaticResource WosSubtleButton}" IsChecked="{Binding ShowPreview}"
+                          VerticalAlignment="Center" ToolTip="Show the ship in 3D above the lists" AutomationProperties.Name="3D preview"
+                          Visibility="{Binding IsOpen, Converter={StaticResource BoolToVis}}">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Style="{StaticResource WosIcon}" Text="&#xE890;" Margin="0,0,8,0" />
+                    <TextBlock Text="3D preview" />
+                </StackPanel>
+            </ToggleButton>
+        </Grid>
+
+        <!-- Preview: the models as the game wrote them, with the changes of the lists below -->
+        <Border x:Name="PreviewHost" Grid.Row="1" Height="300" Margin="36,14,36,0" CornerRadius="8" BorderThickness="1"
+                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                Visibility="{Binding PreviewOpen, Converter={StaticResource BoolToVis}}">
+            <Border.Background>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                    <GradientStop Color="#FF18222D" Offset="0" />
+                    <GradientStop Color="#FF2B3D4F" Offset="0.56" />
+                    <GradientStop Color="#FF17212B" Offset="1" />
+                </LinearGradientBrush>
+            </Border.Background>
+            <Grid>
+                <c:ShipViewport x:Name="ModelViewport" Model="{Binding PreviewModel}" PartsVersion="{Binding PreviewVersion}"
+                                SelectedPart="{Binding PreviewSelected}" MarkedParts="{Binding PreviewMarked}"
+                                ViewKey="{Binding PreviewKey}" FitHeight="{Binding PreviewFitHeight}"
+                                AutomationProperties.Name="3D preview of the ship mod" />
+
+                <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12" Padding="10,5" CornerRadius="4" MaxWidth="560"
+                        Background="#D91A222B" BorderBrush="#33FFFFFF" BorderThickness="1" IsHitTestVisible="False"
+                        Visibility="{Binding PreviewCaption, Converter={StaticResource BoolToVis}}">
+                    <TextBlock x:Name="PreviewCaptionText" Text="{Binding PreviewCaption}" Foreground="#FFFFFFFF" FontSize="12" TextTrimming="CharacterEllipsis" />
+                </Border>
+
+                <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="12" Padding="6" CornerRadius="6"
+                        Background="#D91A222B" BorderBrush="#33FFFFFF" BorderThickness="1">
+                    <StackPanel Width="190">
+                        <UniformGrid Rows="1" Columns="5">
+                            <Button Style="{StaticResource WosOverlayButton}" Content="3/4" Command="{Binding ViewCommand}" CommandParameter="Quarter"
+                                    ToolTip="View from three quarters ahead" AutomationProperties.Name="Three-quarter view" />
+                            <Button Style="{StaticResource WosOverlayButton}" Content="Side" Command="{Binding ViewCommand}" CommandParameter="Side"
+                                    ToolTip="View from the starboard side" />
+                            <Button Style="{StaticResource WosOverlayButton}" Content="Top" Command="{Binding ViewCommand}" CommandParameter="Top"
+                                    ToolTip="View from above, bow to the right" />
+                            <Button Style="{StaticResource WosOverlayButton}" Content="Bow" Command="{Binding ViewCommand}" CommandParameter="Bow"
+                                    ToolTip="View from ahead" />
+                            <Button Style="{StaticResource WosOverlayButton}" Content="Stern" Command="{Binding ViewCommand}" CommandParameter="Stern"
+                                    ToolTip="View from astern" />
+                        </UniformGrid>
+                        <CheckBox x:Name="MarkAddedCheck" Style="{StaticResource WosOverlayCheck}" Content="Mark added parts" IsChecked="{Binding MarkAdded}"
+                                  Margin="2,6,0,0" ToolTip="Tint the meshes of the part files amber, so their place on the ship shows" />
+                    </StackPanel>
+                </Border>
+
+                <ProgressBar IsIndeterminate="True" Height="3" VerticalAlignment="Top" Margin="8,0"
+                             Visibility="{Binding PreviewBusy, Converter={StaticResource BoolToVis}}" />
+
+                <TextBlock Text="Nothing to draw" Foreground="#CCFFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center"
+                           IsHitTestVisible="False" Visibility="{Binding PreviewEmpty, Converter={StaticResource BoolToVis}}" />
+
+                <StackPanel HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="12,0,12,10" IsHitTestVisible="False">
+                    <Border Padding="10,5" Margin="0,0,0,6" CornerRadius="4" MaxWidth="720" HorizontalAlignment="Left"
+                            Background="#D91A222B" BorderBrush="#33FFFFFF" BorderThickness="1"
+                            Visibility="{Binding HasPreviewNotes, Converter={StaticResource BoolToVis}}">
+                        <ItemsControl x:Name="PreviewNotes" ItemsSource="{Binding PreviewNotes}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding}" Foreground="#FFFFFFFF" FontSize="12" TextWrapping="Wrap" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </Border>
+                    <TextBlock Text="Drag to orbit  ·  Scroll to zoom  ·  Right-drag to pan  ·  Click a part to find it in the list"
+                               Foreground="#B3FFFFFF" FontSize="12" Margin="4,0,0,0" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+    <ScrollViewer x:Name="ModelsScroll" Grid.Row="2" VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="36,14,36,36" MaxWidth="1000" HorizontalAlignment="Left" MinWidth="560">
             <TextBlock Style="{StaticResource WosCaption}" Margin="0,0,0,20" MaxWidth="820" HorizontalAlignment="Left"
                        Text="Hide parts of a ship and add parts from model files. The page changes a ship mod folder the game wrote. No change on this page has been checked in the game: write the mod without changes first, then with a part hidden, then with a part added." />
 
@@ -82,7 +172,7 @@
                 <!-- Parts of the ship -->
                 <TextBlock Style="{StaticResource WosBodyStrong}" Text="Parts of the ship" Margin="0,28,0,4" />
                 <TextBlock Style="{StaticResource WosCaption}" Margin="0,0,0,10"
-                           Text="A hidden part is taken out of the description of its model at every level of detail. Its mesh stays in the geometry file, and the armor and collision models do not change." />
+                           Text="A hidden part is taken out of the description of its model at every level of detail. Its mesh stays in the geometry file, and the armor and collision models do not change. Select a part here or on the ship in the preview to find it in the other." />
                 <Border Style="{StaticResource WosCard}" Padding="16,14">
                     <StackPanel>
                         <ComboBox x:Name="ModelPicker" ItemsSource="{Binding Models}" SelectedItem="{Binding SelectedModel}" HorizontalAlignment="Left"
@@ -94,18 +184,26 @@
                             <ItemsControl x:Name="PartList" ItemsSource="{Binding SelectedModel.Parts}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Grid Margin="0,3">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
-                                            <StackPanel VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding Name}" />
-                                                <TextBlock Style="{StaticResource WosCaption}" Text="{Binding Detail}" />
-                                            </StackPanel>
-                                            <CheckBox Grid.Column="1" Content="Hide" IsChecked="{Binding Hidden}" MinWidth="0" Margin="16,0,8,0"
-                                                      VerticalAlignment="Center" AutomationProperties.Name="{Binding Name, StringFormat=Hide {0}}" />
-                                        </Grid>
+                                        <Border x:Name="Row" Padding="8,3" CornerRadius="{DynamicResource WosControlRadius}" Background="Transparent"
+                                                MouseLeftButtonDown="OnPartPressed">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding Name}" />
+                                                    <TextBlock Style="{StaticResource WosCaption}" Text="{Binding Detail}" />
+                                                </StackPanel>
+                                                <CheckBox Grid.Column="1" Content="Hide" IsChecked="{Binding Hidden}" MinWidth="0" Margin="16,0,0,0"
+                                                          VerticalAlignment="Center" AutomationProperties.Name="{Binding Name, StringFormat=Hide {0}}" />
+                                            </Grid>
+                                        </Border>
+                                        <DataTemplate.Triggers>
+                                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                <Setter TargetName="Row" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                                            </DataTrigger>
+                                        </DataTemplate.Triggers>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
@@ -130,7 +228,8 @@
                         <ItemsControl x:Name="AddedList" ItemsSource="{Binding Added}" Margin="0,6,0,0">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}" Padding="0,10,0,6" Margin="0,6,0,0">
+                                    <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}" Padding="0,10,0,6" Margin="0,6,0,0"
+                                            Background="Transparent" MouseLeftButtonDown="OnPartPressed">
                                         <Grid>
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition />
@@ -141,7 +240,7 @@
                                                 <RowDefinition Height="Auto" />
                                             </Grid.RowDefinitions>
                                             <StackPanel>
-                                                <TextBlock Text="{Binding Name}" />
+                                                <TextBlock x:Name="FileName" Text="{Binding Name}" />
                                                 <TextBlock Style="{StaticResource WosCaption}" Text="{Binding Detail}" />
                                             </StackPanel>
                                             <Button Grid.Column="1" Content="Remove" VerticalAlignment="Top" Margin="16,0,0,0" CommandParameter="{Binding}"
@@ -160,6 +259,11 @@
                                             </WrapPanel>
                                         </Grid>
                                     </Border>
+                                    <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                            <Setter TargetName="FileName" Property="Foreground" Value="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                                        </DataTrigger>
+                                    </DataTemplate.Triggers>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
@@ -198,10 +302,12 @@
                         <TextBlock Style="{StaticResource WosCaption}" Margin="0,0,0,3" Text="An added part is listed at every level of detail of its model and has no armor. The armor and collision models of the ship do not change." />
                         <TextBlock Style="{StaticResource WosCaption}" Margin="0,0,0,3" Text="A part drawn with its own image gets a copy of a ship material with the image, normal map, and metal-roughness map of the part file. Without those maps it gets a level normal map and the gloss values the ship's gloss map holds most often." />
                         <TextBlock Style="{StaticResource WosCaption}" Margin="0,0,0,3" Text="A model takes parts when it has a mesh without bones at its first level of detail. An .obj file has no image and takes a ship material." />
+                        <TextBlock Style="{StaticResource WosCaption}" Margin="0,0,0,3" Text="The 3D preview shows the hull sections together and a mounted model alone. It does not draw a mesh the game stores packed, and it does not show the camouflage or the light of the game." />
                         <TextBlock Style="{StaticResource WosCaption}" Text="The game makes a new build folder with each update. Extract the ship again after an update and write the changes again." />
                     </StackPanel>
                 </Border>
             </StackPanel>
         </StackPanel>
     </ScrollViewer>
+    </Grid>
 </UserControl>
