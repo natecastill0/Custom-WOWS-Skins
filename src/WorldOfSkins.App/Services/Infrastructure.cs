@@ -79,6 +79,9 @@ public sealed class AppSettings
     /// <summary>The ship mod folder last opened on the Models page.</summary>
     public string? ModFolder { get; set; }
 
+    /// <summary>The folder the ship model files of the game were last extracted to.</summary>
+    public string? GeometryFolder { get; set; }
+
     /// <summary>True to show the ship at sea in the 3D preview. False to show it in open space.</summary>
     public bool PreviewWater { get; set; }
 

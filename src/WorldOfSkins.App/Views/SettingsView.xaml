@@ -86,6 +86,8 @@
                                Text="Licensed under CC BY-NC-SA 4.0. Not affiliated with or endorsed by Wargaming. World of Warships is a trademark of Wargaming.net." />
                     <TextBlock Style="{StaticResource WosCaption}" Margin="0,6,0,0" MaxWidth="820" HorizontalAlignment="Left"
                                Text="The World of Skins theme sets its text in Roboto and Roboto Condensed, Copyright 2011 The Roboto Project Authors, licensed under the SIL Open Font License 1.1." />
+                    <TextBlock Style="{StaticResource WosCaption}" Margin="0,6,0,0" MaxWidth="820" HorizontalAlignment="Left"
+                               Text="The reader of the game's package files follows the file layouts in WoWS Toolkit, Copyright 2026 Lander Brandt, licensed under the MIT License." />
                 </StackPanel>
             </Border>
         </StackPanel>

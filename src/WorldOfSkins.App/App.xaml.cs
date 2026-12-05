@@ -1267,10 +1267,63 @@ public partial class App : Application
                              && !Directory.EnumerateFiles(shipFolder, "wos_*").Any() && !Directory.Exists(Path.Combine(modRoot, ModelMod.WorkFolder));
             if (!modRemembered || !modRestored || !asTheGame || !mods.IsDirty)
             {
-                Fail($"The Models page failed after the write. The modOpened mod shows the written changes: {modRemembered}. "
+                Fail($"The Models page failed after the write. The mod opened again shows the written changes: {modRemembered}. "
                     + $"Restore ran: {modRestored}, the files are those of the game again: {asTheGame}, the changes show as not written: {mods.IsDirty}.");
                 return;
             }
+
+            // The Game page with a generated game folder: two indexes, one in each layout, name the model files of
+            // two ships, a gun, and a texture in two packages. The model files of the ships are copied out, a
+            // second run leaves them alone, and the model of the gun comes along when the equipment is asked for.
+            var game = main.Game;
+            string gameRoot = Path.Combine(work, "game"), indexes = GamePackages.IndexFolder(gameRoot, "1234567");
+            string packed = Path.Combine(gameRoot, "res_packages"), extracted = Path.Combine(work, "geometry");
+            Directory.CreateDirectory(indexes);
+            Directory.CreateDirectory(packed);
+            const string bowPath = "content/gameplay/usa/ship/battleship/ASB901_Smoke_1945/ASB901_Smoke_1945_Bow.geometry";
+            const string cruiserPath = "content/gameplay/japan/ship/cruiser/JSC902_Smoke_1940/JSC902_Smoke_1940.geometry";
+            const string gunPath = "content/gameplay/usa/gun/main/AGM901_Smoke/AGM901_Smoke.geometry";
+            File.WriteAllBytes(Path.Combine(indexes, "ships.idx"), PackageWriter.Write(Path.Combine(packed, "ships_0001.pkg"),
+            [
+                (bowPath, gameGeometry),
+                (gunPath, gameVisual),
+                ("content/gameplay/usa/ship/battleship/ASB901_Smoke_1945/textures/ASB901_Smoke_1945_a.dds", new byte[640]),
+            ]));
+            File.WriteAllBytes(Path.Combine(indexes, "old.idx"), PackageWriter.Write(Path.Combine(packed, "old_0001.pkg"), [(cruiserPath, gameVisual)], legacy: true));
+            main.Page = AppPage.Game;
+            bool gameUsed = game.Use(gameRoot);
+            string question = "";
+            var firstRun = await game.ExtractAsync(extracted, asked => { question = asked; return true; });
+            await Task.Delay(400);
+            FindByName<ScrollViewer>(window, "GameScroll")?.ScrollToEnd();
+            await Task.Delay(400);
+            Capture(window, Path.Combine(folder, "Game-extracted.png"));
+            string OnDisk(string path) => Path.Combine(extracted, path.Replace('/', Path.DirectorySeparatorChar));
+            bool Holds(string path, byte[] bytes) => File.Exists(OnDisk(path)) && bytes.AsSpan().SequenceEqual(File.ReadAllBytes(OnDisk(path)));
+            bool shipsOut = firstRun is { Written: 2, Unchanged: 0, Failed.Count: 0, SizeDiffers.Count: 0, Cancelled: false }
+                         && Holds(bowPath, gameGeometry) && Holds(cruiserPath, gameVisual) && !File.Exists(OnDisk(gunPath))
+                         && Directory.EnumerateFiles(extracted, "*", SearchOption.AllDirectories).Count() == 3;
+            bool shipsShown = question.Contains("2 files") && question.Contains(extracted) && !game.IsExtracting && game.ExtractLog.Count == 1
+                           && main.Settings.GeometryFolder == extracted
+                           && FindByName<ItemsControl>(window, "ExtractLog") is { IsVisible: true, Items.Count: 1 }
+                           && FindByName<TextBlock>(window, "ExtractFolder") is { Text: var shownFolder } && shownFolder == extracted;
+            string gameLog = string.Join('\n', game.ExtractLog);
+            var secondRun = await game.ExtractAsync(extracted);
+            game.IncludeEquipment = true;
+            var declined = await game.ExtractAsync(extracted, _ => false);
+            var thirdRun = await game.ExtractAsync(extracted);
+            game.IncludeEquipment = false;
+            bool runsAgain = secondRun is { Written: 0, Unchanged: 2, Failed.Count: 0 } && declined is null
+                          && thirdRun is { Written: 1, Unchanged: 2, Failed.Count: 0 } && Holds(gunPath, gameVisual);
+            gameLog += "\n" + string.Join('\n', game.ExtractLog);
+            if (!gameUsed || !shipsOut || !shipsShown || !runsAgain)
+            {
+                Fail($"The extraction of ship models on the Game page failed. The generated game folder was taken: {gameUsed}. "
+                    + $"The first run wrote the two ship files and nothing else: {shipsOut} ({firstRun}). The page shows the run: {shipsShown}, asked \"{question}\". "
+                    + $"A second run left the files alone, a declined run did nothing, and a run with the equipment wrote the gun: {runsAgain} ({secondRun}; {thirdRun}).");
+                return;
+            }
+
             main.Page = AppPage.Studio;
             await Task.Delay(400);
 
@@ -1288,7 +1341,8 @@ public partial class App : Application
                 + $"\nmodels {studio.ModelFiles.Count}, hull parts {hullParts}, deckhouse parts {houseParts}"
                 + $"\n{meshViews}"
                 + $"\nbuilt {builtFiles} files\n" + buildLog
-                + "\nmodel mod\n" + modLog);
+                + "\nmodel mod\n" + modLog
+                + "\ngame packages\n" + gameLog);
             Shutdown(0);
         }
         catch (Exception ex)
