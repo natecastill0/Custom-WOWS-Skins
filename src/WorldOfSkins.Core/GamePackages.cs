@@ -474,14 +474,15 @@ public static class PackageWriter
     /// <summary>
     /// Writes <paramref name="files"/> (game path and content) into one package, and returns the bytes of the
     /// index that names them. A file whose path ends in <c>.raw</c> is stored as it is, every other one deflated.
+    /// The ids of files, folders, and the package come from their names, as in the game: the same path has the
+    /// same id in every index, and different paths do not share one.
     /// </summary>
     public static byte[] Write(string packageFile, IReadOnlyList<(string Path, byte[] Data)> files, bool legacy = false)
     {
-        const ulong volumeId = 0x1000;
+        ulong volumeId = Id("package:" + Path.GetFileName(packageFile));
         var entries = new List<PackageIndex.Entry>();
         var folderIds = new Dictionary<string, ulong>(StringComparer.Ordinal);
         var locations = new List<PackageIndex.Location>();
-        ulong nextId = 1;
         using (var package = new FileStream(packageFile, FileMode.Create, FileAccess.Write))
         {
             foreach (var (path, data) in files)
@@ -494,13 +495,13 @@ public static class PackageWriter
                     folder = folder.Length == 0 ? parts[i] : $"{folder}/{parts[i]}";
                     if (!folderIds.TryGetValue(folder, out ulong id))
                     {
-                        id = nextId++;
+                        id = Id(folder);
                         folderIds[folder] = id;
                         entries.Add(new PackageIndex.Entry(id, parent, parts[i]));
                     }
                     parent = id;
                 }
-                ulong fileId = nextId++;
+                ulong fileId = Id(path);
                 entries.Add(new PackageIndex.Entry(fileId, parent, parts[^1]));
                 bool stored = path.EndsWith(".raw", StringComparison.Ordinal);
                 byte[] packed = stored ? data : Deflate(data);
@@ -624,6 +625,14 @@ public static class PackageWriter
             deflate.Write(data);
         }
         return packed.ToArray();
+    }
+
+    /// <summary>An id for a name. The game has ids of its own, which the reader takes as they are.</summary>
+    private static ulong Id(string name)
+    {
+        ulong hash = 14695981039346656037;
+        foreach (byte b in Encoding.UTF8.GetBytes(name)) hash = (hash ^ b) * 1099511628211;
+        return hash;
     }
 
     /// <summary>A stand-in for the checksum of the game: it changes when the content does.</summary>

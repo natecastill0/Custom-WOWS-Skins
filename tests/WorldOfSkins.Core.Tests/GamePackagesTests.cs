@@ -74,6 +74,25 @@ public sealed class GamePackagesTests : IDisposable
     }
 
     [Fact]
+    public void Indexes_in_both_layouts_with_shared_folders_give_all_their_files()
+    {
+        string other = "content/gameplay/japan/ship/cruiser/JSC001_Test_1940/JSC001_Test_1940.geometry";
+        string beside = "content/gameplay/usa/ship/battleship/ASB001_Test_1945/ASB001_Test_1945_MidFront.geometry";
+        File.WriteAllBytes(Path.Combine(IndexFolder, "old.idx"),
+            PackageWriter.Write(Path.Combine(PackageFolder, "old_0001.pkg"), [(other, Bytes(6, 700)), (beside, Bytes(7, 800))], legacy: true));
+
+        var game = Game(wanted: GamePackages.IsShipGeometry);
+
+        Assert.Empty(game.Faults);
+        Assert.Equal(new[] { other, Bow, beside, Stern }.Order(StringComparer.Ordinal), game.Files.Select(f => f.Path));
+        Assert.Equal(Bytes(6, 700), game.Read(game.Files.Single(f => f.Path == other)));
+        Assert.Equal(Bytes(7, 800), game.Read(game.Files.Single(f => f.Path == beside)));
+        Assert.Equal(Bytes(1, 4000), game.Read(game.Files.Single(f => f.Path == Bow)));
+        Assert.Equal("old_0001.pkg", game.Files.Single(f => f.Path == beside).Package);
+        Assert.Equal("ships_0001.pkg", game.Files.Single(f => f.Path == Bow).Package);
+    }
+
+    [Fact]
     public void Ship_geometry_is_the_geometry_in_the_ship_folder_of_a_nation()
     {
         Assert.True(GamePackages.IsShipGeometry(Bow));
