@@ -1,7 +1,7 @@
 <UserControl x:Class="WorldOfSkins.App.Views.GameView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <ScrollViewer VerticalScrollBarVisibility="Auto">
+    <ScrollViewer x:Name="GameScroll" VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="36,28,36,36" MaxWidth="1000" HorizontalAlignment="Left">
             <TextBlock Style="{StaticResource WosTitle}" Text="Game" Margin="0,0,0,20" />
 
@@ -83,6 +83,50 @@
                                Foreground="{DynamicResource SystemFillColorAttentionBrush}" />
                     <TextBlock TextWrapping="Wrap" MaxWidth="860"
                                Text="Each game update creates a new build folder with an empty mods folder. Install skins again after an update." />
+                </StackPanel>
+            </Border>
+
+            <TextBlock Style="{StaticResource WosBodyStrong}" Text="Ship models of the game" Margin="0,28,0,10" />
+
+            <Border Style="{StaticResource WosCard}" Padding="20">
+                <StackPanel>
+                    <TextBlock TextWrapping="Wrap" MaxWidth="860" HorizontalAlignment="Left"
+                               Text="Copies the model file (.geometry) of every ship out of the packages of the game into a folder of your choice, in the folders the game keeps them in. The game is not changed. A later run writes only the files that are new or that a game update changed." />
+                    <CheckBox x:Name="EquipmentCheck" Content="Also the models of guns, aircraft, and other equipment" Margin="0,12,0,0"
+                              IsChecked="{Binding IncludeEquipment}" IsEnabled="{Binding CanChooseEquipment}" />
+                    <Grid Margin="0,12,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="130" />
+                            <ColumnDefinition />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="Folder" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        <TextBlock x:Name="ExtractFolder" Grid.Column="1" Text="{Binding ExtractFolderText}" TextWrapping="Wrap" />
+                    </Grid>
+                    <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+                        <Button x:Name="ExtractButton" Command="{Binding ExtractCommand}">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Style="{StaticResource WosIcon}" Text="&#xE896;" Margin="0,0,8,0" />
+                                <TextBlock Text="Extract ship models" />
+                            </StackPanel>
+                        </Button>
+                        <Button Content="Open folder" Command="{Binding OpenExtractFolderCommand}" Margin="8,0,0,0" />
+                        <Button Content="Stop" Command="{Binding CancelExtractCommand}" Margin="8,0,0,0"
+                                Visibility="{Binding IsExtracting, Converter={StaticResource BoolToVis}}" />
+                    </StackPanel>
+                    <StackPanel Margin="0,12,0,0" Visibility="{Binding IsExtracting, Converter={StaticResource BoolToVis}}">
+                        <ProgressBar Minimum="0" Maximum="1" Value="{Binding ExtractProgress, Mode=OneWay}" Height="6"
+                                     AutomationProperties.Name="Extraction progress" />
+                        <TextBlock Style="{StaticResource WosCaption}" Text="{Binding ExtractStatus}" Margin="0,6,0,0"
+                                   TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite" />
+                    </StackPanel>
+                    <ItemsControl x:Name="ExtractLog" ItemsSource="{Binding ExtractLog}" Margin="0,12,0,0"
+                                  Visibility="{Binding HasExtractLog, Converter={StaticResource BoolToVis}}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding}" TextWrapping="Wrap" Margin="0,1" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
                 </StackPanel>
             </Border>
 
