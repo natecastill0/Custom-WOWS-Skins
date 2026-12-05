@@ -25,7 +25,22 @@ public sealed partial class StudioViewModel : ObservableObject
         /// <summary>Parts of the model that show this texture, for keeping stamps on one of them.</summary>
         public IslandMap? Islands;
 
+        /// <summary>Which part of the ship draws each piece of this texture on the loaded model, or null.</summary>
+        public SurfaceMap? Surfaces;
+
         public CancellationTokenSource? IslandsCts;
+
+        /// <summary>The maps of the model being built for this texture, or the ones built last.</summary>
+        public Task? Maps;
+
+        /// <summary>True while the maps of the model are being built for this texture.</summary>
+        public bool Reading;
+
+        /// <summary>
+        /// The colour areas as the app found them, before pattern images were given to them. Null once a fill
+        /// was changed by hand, and for a texture with a ship profile or from a saved skin.
+        /// </summary>
+        public PaintRegion[]? Detected;
 
         /// <summary>Texture of the loaded model that this sheet replaces, or null.</summary>
         public string? Target;
@@ -303,16 +318,41 @@ public sealed partial class StudioViewModel : ObservableObject
         ReferenceEquals(_printsOf, _model) ? _prints : new Dictionary<string, byte[]>();
 
     /// <summary>
-    /// Maps the parts of the imported model that show a texture, so stamps can be kept on one of them.
-    /// The built-in hulls project the texture from the side and have no separate parts.
+    /// Maps the parts of the imported model that show a texture: its separate pieces, so stamps can be kept on one
+    /// of them, and the part of the ship each piece is drawn on, for the areas of the texture. The built-in hulls
+    /// project the texture from the side and have neither.
     /// </summary>
     private async void RebuildIslands(SheetState state)
+    {
+        var maps = RebuildMapsAsync(state);
+        state.Maps = maps;
+        if (ReferenceEquals(state, Active)) RaiseAreaSource();
+        await maps;
+        if (ReferenceEquals(state, Active)) RaiseAreaSource();
+    }
+
+    private async Task RebuildMapsAsync(SheetState state)
     {
         state.IslandsCts?.Cancel();
         var cts = state.IslandsCts = new CancellationTokenSource();
         var token = cts.Token;
-        bool hadMap = state.Islands is not null;
+        bool hadMap = state.Islands is not null, hadSurfaces = state.Surfaces is not null;
         state.Islands = null;
+        state.Surfaces = null;
+        state.Reading = true;
+        try
+        {
+            await RebuildMapsAsync(state, hadMap, hadSurfaces, token);
+        }
+        finally
+        {
+            // A later run for the same texture has its own token.
+            if (ReferenceEquals(state.IslandsCts, cts)) state.Reading = false;
+        }
+    }
+
+    private async Task RebuildMapsAsync(SheetState state, bool hadMap, bool hadSurfaces, CancellationToken token)
+    {
         var model = _model;
         string? target = state.Target;
         bool byTexture = SkinTargets.Count > 0;
@@ -320,10 +360,12 @@ public sealed partial class StudioViewModel : ObservableObject
         {
             if (model.HasAuthoredUvs && (!byTexture || target is not null))
             {
-                var map = await Task.Run(() => IslandMap.Build(model,
-                    part => !byTexture || (part.Material is { Blend: false } material && material.TextureKey == target), 1024, token), token);
+                bool Shows(MeshPart part) => !byTexture || (part.Material is { Blend: false } material && material.TextureKey == target);
+                var (map, surfaces) = await Task.Run(() =>
+                    (IslandMap.Build(model, Shows, 1024, token), SurfaceMap.Build(model, Shows, SurfaceMapSize, token)), token);
                 if (token.IsCancellationRequested) return;
                 state.Islands = map.Count > 0 ? map : null;
+                state.Surfaces = surfaces;
             }
         }
         catch (OperationCanceledException)
@@ -337,7 +379,16 @@ public sealed partial class StudioViewModel : ObservableObject
         int index = _states.IndexOf(state);
         if (index < 0 || index >= Recipe.SheetCount) return;
         if (index == ActiveIndex) Raise(nameof(IslandCount));
-        if ((hadMap || state.Islands is not null) && Recipe.SheetAt(index).Stamps.Length > 0)
+
+        // Areas the app found follow the model: named after the parts of the ship with it, by colour without it.
+        bool areas = await DetectAreasAsync(state, token: token);
+        if (token.IsCancellationRequested) return;
+        index = _states.IndexOf(state);
+        if (index < 0 || index >= Recipe.SheetCount) return;
+        var sheet = Recipe.SheetAt(index);
+        bool follows = sheet.Regions.Any(region => region.Surface != ShipSurface.None);
+        if (areas || ((hadMap || state.Islands is not null) && sheet.Stamps.Length > 0)
+            || ((hadSurfaces || state.Surfaces is not null) && follows))
         {
             state.Dirty = true;
             ScheduleRender();
@@ -723,16 +774,17 @@ public sealed partial class StudioViewModel : ObservableObject
         var basePreview = state.Preview;
         var baseDraft = state.Draft;
         var islands = state.Islands;
+        var surfaces = state.Surfaces;
         try
         {
             int dw = Math.Max(4, width / 2), dh = Math.Max(4, height / 2);
             var draft = await Task.Run(() => SkinRenderer.Render(snapshot, dw, dh, baseDraft, 1, token,
-                _stampImages.Resolve, islands, _patternImages.Resolve), token);
+                _stampImages.Resolve, islands, _patternImages.Resolve, surfaces), token);
             if (token.IsCancellationRequested) return;
             Show(state, ImageIO.ToBitmap(draft));
             await Task.Delay(160, token);
             var full = await Task.Run(() => SkinRenderer.Render(snapshot, width, height, basePreview, 3, token,
-                _stampImages.Resolve, islands, _patternImages.Resolve), token);
+                _stampImages.Resolve, islands, _patternImages.Resolve, surfaces), token);
             if (token.IsCancellationRequested) return;
             Show(state, ImageIO.ToBitmap(full));
             state.Dirty = false;
@@ -749,8 +801,9 @@ public sealed partial class StudioViewModel : ObservableObject
                 }
                 var recipe = snapshot.ForSheet(i);
                 var map = other.Islands;
+                var parts = other.Surfaces;
                 var image = await Task.Run(() => SkinRenderer.Render(recipe, preview.Width, preview.Height, preview, 2, token,
-                    _stampImages.Resolve, map, _patternImages.Resolve), token);
+                    _stampImages.Resolve, map, _patternImages.Resolve, parts), token);
                 if (token.IsCancellationRequested) return;
                 Show(other, ImageIO.ToBitmap(image));
                 other.Dirty = false;
@@ -933,6 +986,7 @@ public sealed partial class StudioViewModel : ObservableObject
                 if (sheet.Regions.Length > 0) continue;
                 // Skins saved before colour areas existed get them now.
                 sheet.Regions = await Task.Run(() => PaintRegions.Detect(image));
+                _states[i].Detected = sheet.Regions;
                 _loading = true;
                 Recipe.SetSheet(i, sheet);
                 _loading = false;

@@ -535,7 +535,7 @@ public sealed partial class StudioViewModel
             : "No game files next to the source texture. Writes one .dds file.";
     }
 
-    private sealed record SheetBuild(string Title, SkinRecipe Recipe, PixelBuffer? Base, IslandMap? Islands, string Relative,
+    private sealed record SheetBuild(string Title, SkinRecipe Recipe, PixelBuffer? Base, IslandMap? Islands, SurfaceMap? Surfaces, string Relative,
         IReadOnlyList<GameTextureSet.GroupFile> Plan, int Width, int Height);
 
     /// <summary>One built texture: where it goes inside res_mods and its files by extension.</summary>
@@ -549,6 +549,7 @@ public sealed partial class StudioViewModel
     /// </summary>
     private async Task<List<BuiltTexture>?> BuildAsync()
     {
+        await MapsReadyAsync();
         var jobs = new List<SheetBuild>();
         var skipped = new List<string>();
         var snapshot = Recipe.Clone();
@@ -578,7 +579,7 @@ public sealed partial class StudioViewModel
                 return null;
             }
             var (width, height) = FinalSize(state);
-            jobs.Add(new SheetBuild(title, snapshot.ForSheet(i), state.Base, state.Islands, relative, GroupPlan(sheet, state), width, height));
+            jobs.Add(new SheetBuild(title, snapshot.ForSheet(i), state.Base, state.Islands, state.Surfaces, relative, GroupPlan(sheet, state), width, height));
         }
         if (jobs.Count == 0)
         {
@@ -615,7 +616,7 @@ public sealed partial class StudioViewModel
                     steps.Report((TextureShare * index / jobs.Count, step + ", painting"));
                     var watch = Stopwatch.StartNew();
                     var image = SkinRenderer.Render(job.Recipe, job.Width, job.Height, job.Base, 3,
-                        stampImage: _stampImages.Resolve, islands: job.Islands, fillImage: _patternImages.Resolve);
+                        stampImage: _stampImages.Resolve, islands: job.Islands, fillImage: _patternImages.Resolve, surfaces: job.Surfaces);
                     double painted = watch.Elapsed.TotalSeconds;
                     steps.Report((TextureShare * (index + 0.5) / jobs.Count, step + ", encoding"));
                     watch.Restart();
@@ -798,15 +799,17 @@ public sealed partial class StudioViewModel
         Begin();
         try
         {
+            await MapsReadyAsync();
             var snapshot = Recipe.Clone();
             var state = Active;
             var (width, height) = FinalSize(state);
             var texture = state.Base;
             var islands = state.Islands;
+            var surfaces = state.Surfaces;
             bool mips = ExportMipmaps;
             string file = dialog.FileName;
             await Task.Run(() => File.WriteAllBytes(file, Encode(SkinRenderer.Render(snapshot, width, height, texture, 3,
-                stampImage: _stampImages.Resolve, islands: islands, fillImage: _patternImages.Resolve), format, mips)));
+                stampImage: _stampImages.Resolve, islands: islands, fillImage: _patternImages.Resolve, surfaces: surfaces), format, mips)));
             _main.Notify(NoticeKind.Success, "Texture exported", file);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OutOfMemoryException)
@@ -829,6 +832,7 @@ public sealed partial class StudioViewModel
             var state = Active;
             var basePreview = state.Preview;
             var islands = state.Islands;
+            var surfaces = state.Surfaces;
             var (w, h) = PreviewSize(state.Base);
             double k = 480.0 / Math.Max(w, h);
             int tw = Math.Max(4, (int)(w * k)), th = Math.Max(4, (int)(h * k));
@@ -837,7 +841,7 @@ public sealed partial class StudioViewModel
                 Directory.CreateDirectory(AppPaths.LibraryFolder);
                 File.WriteAllText(file, snapshot.ToJson());
                 File.WriteAllBytes(Path.ChangeExtension(file, ".png"), Png.Encode(SkinRenderer.Render(snapshot, tw, th, basePreview, 2,
-                    stampImage: _stampImages.Resolve, islands: islands, fillImage: _patternImages.Resolve)));
+                    stampImage: _stampImages.Resolve, islands: islands, fillImage: _patternImages.Resolve, surfaces: surfaces)));
             });
             _main.Library.Refresh();
             _main.Notify(NoticeKind.Success, "Saved to library", Path.GetFileName(file));

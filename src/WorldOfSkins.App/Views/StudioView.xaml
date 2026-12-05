@@ -521,6 +521,15 @@
                                 <TextBlock Style="{StaticResource StudioHeading}" Text="{Binding AreasTitle}" />
                                 <TextBlock Style="{StaticResource StudioHelp}" Margin="0,0,0,8"
                                            Text="Choose what each area is filled with. Panel lines and shading of the texture stay visible through a fill." />
+                                <StackPanel x:Name="AreaSource" Visibility="{Binding HasAreasNote, Converter={StaticResource BoolToVis}}" Margin="0,0,0,8">
+                                    <TextBlock Style="{StaticResource StudioHelp}" Text="{Binding AreasNote}" TextWrapping="Wrap" />
+                                    <Button Content="Take the areas from the model" Command="{Binding AreasFromModelCommand}" HorizontalAlignment="Left" Margin="0,6,0,0"
+                                            ToolTip="Finds the areas of this texture again, by the parts of the ship. What each area is filled with is set again."
+                                            Visibility="{Binding CanTakeAreasFromModel, Converter={StaticResource BoolToVis}}" />
+                                    <Button Content="Find the areas by color instead" Command="{Binding AreasByColorCommand}" HorizontalAlignment="Left" Margin="0,6,0,0"
+                                            ToolTip="Finds the areas of this texture again, by color alone. What each area is filled with is set again."
+                                            Visibility="{Binding CanFindAreasByColor, Converter={StaticResource BoolToVis}}" />
+                                </StackPanel>
                                 <CheckBox Content="Fill by area" IsChecked="{Binding Recipe.RegionMask}"
                                           ToolTip="Off: the generated pattern covers the whole texture." Margin="0,0,0,8" />
                                 <ItemsControl x:Name="AreaList" ItemsSource="{Binding AreaRows}" Focusable="False">

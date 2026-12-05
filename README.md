@@ -14,6 +14,7 @@ The screenshot is captured by the smoke test on a build machine without a graphi
 - Weathering layers: hull plating, grime, rust, fade
 - Skins of several textures: the hull, the superstructure, and the guns of a ship each keep their own areas, stamps, and path in the game. The generated pattern and the colour grade are shared.
 - Fill by colour area: each area of a source texture takes the generated pattern, a pattern image, a single colour, or stays as it is. Panel lines and weathering of the texture show through a fill.
+- Areas by the parts of the ship: with a loaded model, the areas of a texture are the hull sides, the underwater hull, the decks, the superstructure, and the guns and equipment, read from the model's geometry. A pattern for the hull paint stays off a deck of the same colour.
 - Pattern images: images that repeat over an area, each with a size and a mix toward a colour.
 - Image on a part of a texture: an area over the whole texture, or a rectangle drawn in the Texture view, takes an image fitted to it, a repeated pattern image, or a single colour. The fill replaces the texture in the area or keeps its panel lines.
 - Stamps: images such as an emblem or a character, in any number. Each image can be placed any number of times, on any texture of the skin. A stamp has position, size, rotation, and mirror controls, by pixel values, by dragging in the Texture view, or by dragging on the ship in 3D. A white background is cut away. With a ship model loaded, a stamp is cut off at the border of the part of the ship under its centre.
@@ -84,13 +85,15 @@ Studio has four steps: **Files**, **Look**, **Placement**, and **Build**. **Next
 
 ### Skin a ship
 
-1. Extract the ship's colour textures (`_a`) from the game files with an unpacker: the hull, the deckhouse, and the guns. Keep the `.dd0`, `.dd1`, `.dd2`, and `.dds` files of each texture together in one folder.
+1. Extract the ship's colour textures (`_a`) from the game files with an unpacker: the hull, the deckhouse, and the guns. Keep the `.dd0`, `.dd1`, `.dd2`, and `.dds` files of each texture together in one folder. The `.dds` file alone is the smallest size of the texture.
+   The colour texture of a ship carries the ship's name and lies in the ship's own folder, such as `ASB017_Montana_a` in `content/gameplay/usa/ship/battleship/textures`. The files named `<ship>_camo_01` in `content/gameplay/common/camouflage/textures` are the colour masks of camouflages, not paint: the game reads their red, green, and blue as the places of a camouflage's colours.
 2. **Files**: drop the folder on the window, or select **Add files** or **Add folder**. Files are sorted by their names:
 
    | File | Use |
    |---|---|
    | `_a.dd0`, `_a.dd1`, `_a.dd2`, `_a.dds`, or an image ending in `_a` | Texture of the skin. The largest file of a group is read. |
    | `_n`, `_mg`, `_ao` textures | Left out. They are not changed by a skin. |
+   | `_camo_01` and other camouflage masks (`.dds`, `.dd0`, `.dd1`, `.dd2`) | Refused. The message names the colour texture to unpack instead and its folder. |
    | `.glb`, `.obj` | Ship model for the 3D preview |
    | Image with `pattern` in its name | Pattern image. `hull_pattern.png` goes to the pattern image whose name starts with Hull. |
    | Other image | Stamp image |
@@ -98,6 +101,7 @@ Studio has four steps: **Files**, **Look**, **Placement**, and **Build**. **Next
    | `.wosskin` | Opened as a saved skin |
 
 3. **Look**: pick the texture to edit in the list above the preview. Each colour area of the texture has a fill: **Keep the original**, **Generated pattern**, **Single color**, or one of the pattern images. An area without a name of its own is called by its colour, such as **Gray blue** or **Dark red**; the line below the name gives its share of the texture and the hex value. Sizes and colour mixes of the pattern images are under **Pattern images**. **Color grade** applies to every texture.
+   With a loaded model that shows the texture, the areas follow the parts of the ship: **Hull sides**, **Underwater hull**, **Decks**, **Superstructure**, and **Guns and equipment**. The paint of the hull sides, the superstructure, and the guns takes the pattern; decks and the underwater hull keep the original. A second colour on a part is an area of its own, such as **Hull sides: dark red**. A note above **Fill by area** says where the areas come from. **Find the areas by color instead** and **Take the areas from the model** switch between the two and set the fills again. Areas changed by hand, and the areas of a saved skin, stay as they are when a model is loaded or removed. See [Areas and ship parts](#areas-and-ship-parts).
    To put an image on the whole texture or on a part of it, see [Image on a part of a texture](#image-on-a-part-of-a-texture).
 4. **Placement**: select **Add** beside **Stamp images**, then **Place** under an image to put a stamp of it on the texture being edited. The list **Stamps on this texture** has a row for each stamp and shows the controls of the selected stamp only; a click on a row selects its stamp. Switch the preview to **Texture** and click a stamp to select it; drag it to move it, drag a corner to size it, drag the round handle above it to turn it. A click beside the stamps, or Escape, clears the selection, and nothing moves until a stamp is selected again. In 3D, hold Shift and drag a stamp on the ship, or turn on **Move stamps by dragging them on the ship in 3D**. The sliders and pixel boxes of each stamp do the same by numbers. Clear **Keep on one part of the ship** to let a stamp run over neighbouring parts.
 5. **Build**: select **Install to game**, **Save as ZIP**, or **Save to folder**. The path of each texture is in the section **Where each texture goes**. The section is open, with a note above it, when a path was not read from an unpacked game folder: check the path before the build. The ZIP and the folder hold a `res_mods` folder. Copy it into the game's build folder (`bin\<build number>\`) and merge when asked.
@@ -178,6 +182,26 @@ Hiding a mesh changes the preview and the cleaned copy only. A built skin is the
 | Undo, redo | **Undo** and **Redo**, or Ctrl+Z and Ctrl+Y, in the Placement step. One drag is one step. Moving a stamp to another texture clears the steps. |
 
 The starboard strips of a hull texture can be mirrored in the texture. Turn on **Mirror** for a stamp there.
+
+### Areas and ship parts
+
+A texture of a ship has one colour of paint on many parts: the grey of the hull sides is also on the deck fittings and the roofs. With an imported model that shows the texture, the areas of a texture without a ship profile follow the parts of the ship. The triangles of the model are sorted by their place on the ship, and each piece of the texture takes the part of the triangles drawn there.
+
+| Area | Part of the model | Fill at first |
+|---|---|---|
+| **Hull sides** | Hull plating at or above the waterline: the triangles joined edge to edge with the hull below the waterline, up to the deck | Pattern |
+| **Superstructure** | Other faces of the hull: walls, masts, funnels | Pattern |
+| **Guns and equipment** | Parts outside the `Hull` group of a WoWS Toolkit export | Pattern |
+| **Decks** | Faces that point up, at or above the waterline: decks, platforms, roofs | Original |
+| **Underwater hull** | Everything below the waterline | Original |
+
+The pattern is the pattern image made for the part when one is loaded (a name that starts with Hull, Superstructure, Gun, or Deck), another loaded pattern image otherwise, and the generated pattern without one. A loaded Deck image goes on the decks.
+
+On the hull sides, the superstructure, and the guns, the paint is picked by its colour, and its somewhat lighter and darker shades belong to it. Another colour of a part, such as a boot stripe or a marking, is an area of its own, named after the part and the colour, and keeps the original.
+
+Export the whole ship from WoWS Toolkit, not one section of its hull (a model such as `…_MidBack`): the hull plating is followed from below the waterline along the whole hull.
+
+Without a model that shows the texture, the areas are found by colour alone, and a colour on the hull sides and on the deck is one area.
 
 ### Stamps and ship parts
 
@@ -366,7 +390,7 @@ Do not attach textures or models unpacked from the game. Name the ship and the t
 | `src/WorldOfSkins.Core` | Pattern rendering, DDS and PNG codecs, game detection, mod installer, hull meshes, readers and writers for the game's `.geometry` and `.visual` files, reader for the game's index and package files (`.idx`, `.pkg`). No Windows dependencies. |
 | `src/WorldOfSkins.App` | WPF app: views, view models, controls |
 | `tests/WorldOfSkins.Core.Tests` | xUnit tests for the core library |
-| `tools/RenderPreview` | Console tool that renders pattern sheets, hull previews, and the app icon, and checks the mesh list and the cleaned copy of a model file (`meshes <file.glb> <folder>`) |
+| `tools/RenderPreview` | Console tool that renders pattern sheets, hull previews, and the app icon, checks the mesh list and the cleaned copy of a model file (`meshes <file.glb> <folder>`), and writes the parts of a ship and the areas of its textures as pictures (`surfaces <file.glb\|demo> <folder>`) |
 
 ## Smoke test
 
@@ -384,7 +408,9 @@ Pushing a tag named `v<version>` runs the workflow, then publishes the built exe
 - Ship reflections, ambient occlusion, and bloom were checked on the Windows software rasterizer with the built-in hulls. They have not been run on a graphics adapter yet.
 - The camera positions look along one axis with a perspective camera. There is no orthographic view, and the top view is tilted by one degree.
 - GLB import was checked with one WoWS Toolkit export (a battleship: 355,069 triangles, 83 materials) through the loader and the development rasterizer in `tools/RenderPreview`. The Direct3D preview has been run with the built-in hulls and with a generated model of two boxes with two textures, not with a ship export. Normal maps are read with the glTF convention (+Y up).
-- Colour areas are found by colour alone. Parts of a texture that share the colour of the hull paint are painted with it. The detection was checked with the hull and deckhouse textures of one ship.
+- Without a model, colour areas are found by colour alone. Parts of a texture that share the colour of the hull paint are painted with it. The detection was checked with the hull and deckhouse textures of one ship.
+- The areas by the parts of the ship were checked with generated ships only: the built-in hulls and a hull with a deckhouse on two textures. They have not been run with the model of a ship from the game. The hull plating is the set of triangles joined edge to edge from below the waterline, so a wall that shares an edge with the plating counts as hull side, and a deck is a face that points up at or above the waterline. Guns and equipment are the parts outside the `Hull` group of a WoWS Toolkit export; a model without that group has none.
+- A camouflage mask is recognised by its name (`<ship>_camo_<number>`). A mask under another name is taken as a skin texture.
 - An area added by hand is a rectangle along the edges of the texture. It cannot be turned, and it does not follow the outline of a part of the ship.
 - The areas added by hand have no undo. Moving and sizing them with the pointer is checked through the code behind the pointer, not with a mouse.
 - A texture counts as a test grid when the difference between the strongest and the weakest colour channel of its pixels is above 80 on average, the limit of the Lepanto Skin Maker. A game texture above that limit is refused as well.
@@ -392,7 +418,7 @@ Pushing a tag named `v<version>` runs the workflow, then publishes the built exe
 - The parts of a model were checked with the hull and deckhouse textures of one ship export (340 and 776 parts). Without a model, stamps are not cut off at part borders.
 - The models folder lists `.glb` files only, at most 2,000. A model is matched to a texture by file name alone.
 - The colour grade applies to every texture of the skin as a whole, including areas that keep the original and the gun textures.
-- The ship profile covers one ship. Areas of other ships are found by colour and have no names, outlines, or preset placements.
+- The ship profile covers one ship. Areas of other ships come from the loaded model, or from colour alone without one, and have no deck outlines, marking covers, or preset placements.
 - Drag and drop, pointer input in the Texture view, the keys of the Placement step, and dragging a stamp on the ship in 3D are not part of the smoke test. The smoke test calls the code behind them with file paths and texture positions.
 - The title bar of the World of Skins theme was checked by the smoke test at one screen size and 100% display scaling. Not checked by hand: moving the window by the bar, a double-click on the bar, the window menu, sizing by the edges, a second screen, and other display scalings. The snap layouts menu of Windows 11 has not been seen on the maximize button of the bar: the build machine has no pointer, and the smoke test checks only the answers of the window to the messages Windows sends. Not checked by hand either: the button with a mouse, a pen, and touch. Dragging the window to a screen edge and the Windows key shortcuts are handled by Windows.
 - The fonts of the World of Skins theme were looked at in the pictures of the smoke test, at 100% display scaling. Not checked by hand: other display scalings, and text in scripts the font files do not hold, which Windows draws in its own font.

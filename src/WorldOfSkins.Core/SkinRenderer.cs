@@ -37,9 +37,13 @@ public static class SkinRenderer
     /// of a texture do not tell where a part ends (a striped deck is one part).
     /// </param>
     /// <param name="fillImage">Returns the pattern image read from a path, or null when it is not loaded.</param>
+    /// <param name="surfaces">
+    /// Map of the parts of the ship in the texture, for colour areas that belong to one part (see
+    /// <see cref="PaintRegion.Surface"/>). Without it such areas are told apart by colour alone.
+    /// </param>
     public static PixelBuffer Render(SkinRecipe recipe, int width, int height, PixelBuffer? baseTexture = null,
         int samples = 2, CancellationToken ct = default, Func<SkinStamp, PixelBuffer?>? stampImage = null,
-        IslandMap? islands = null, Func<string, PixelBuffer?>? fillImage = null)
+        IslandMap? islands = null, Func<string, PixelBuffer?>? fillImage = null, SurfaceMap? surfaces = null)
     {
         samples = Math.Clamp(samples, 1, 4);
         var options = new ParallelOptions { CancellationToken = ct };
@@ -53,10 +57,10 @@ public static class SkinRenderer
         }
         else
         {
-            output = RenderPattern(recipe, width, height, baseTex, samples, options);
+            output = RenderPattern(recipe, width, height, baseTex, samples, options, surfaces);
         }
         if (baseTex is not null && (byRegion || recipe.Areas.Length > 0 || recipe.CoverStripes))
-            ApplyFills(output, baseTex, recipe, fillImage, options);
+            ApplyFills(output, baseTex, recipe, fillImage, options, surfaces);
 
         // Stamps, then the grade over the whole texture.
         if (stampImage is not null)
@@ -86,7 +90,7 @@ public static class SkinRenderer
     /// texture unless it is flat: panel lines and shading show through.
     /// </summary>
     private static void ApplyFills(PixelBuffer output, PixelBuffer baseTex, SkinRecipe recipe,
-        Func<string, PixelBuffer?>? fillImage, ParallelOptions options)
+        Func<string, PixelBuffer?>? fillImage, ParallelOptions options, SurfaceMap? surfaces)
     {
         static int Key(PaintRegion r) => r.Fill == FillKind.Image ? r.Image : (r.Tint.R << 16) | (r.Tint.G << 8) | r.Tint.B;
 
@@ -214,7 +218,7 @@ public static class SkinRenderer
                 ct.ThrowIfCancellationRequested();
                 var tile = fill == FillKind.Image ? Tile(key) : null;
                 if (fill == FillKind.Image && tile is null) continue;
-                var mask = PaintRegions.Mask(baseTex, recipe.Regions, r => r.Paint && r.Fill == fill && Key(r) == key, ct);
+                var mask = PaintRegions.Mask(baseTex, recipe.Regions, r => r.Paint && r.Fill == fill && Key(r) == key, ct, surfaces);
                 Fill(mask, tile, new Rgb((byte)(key >> 16), (byte)(key >> 8), (byte)key), flat: false);
             }
         }
@@ -250,7 +254,7 @@ public static class SkinRenderer
 
     /// <summary>Renders the generated pattern with its weathering, composited onto the source texture when there is one.</summary>
     private static PixelBuffer RenderPattern(SkinRecipe recipe, int width, int height, PixelBuffer? baseTex, int samples,
-        ParallelOptions options)
+        ParallelOptions options, SurfaceMap? surfaces = null)
     {
         var ct = options.CancellationToken;
         double unit = Math.Min(width, height);
@@ -322,7 +326,7 @@ public static class SkinRenderer
         // With a region mask the pattern goes on the selected colour areas only and takes its detail from the
         // surroundings of each pixel, so decks, the waterline band, and markings keep the source pixels.
         float[]? mask = baseTex is not null && recipe.RegionMask && recipe.Regions.Length > 0
-            ? PaintRegions.Mask(baseTex, recipe.Regions, r => r.Paint && r.Fill == FillKind.Pattern, ct)
+            ? PaintRegions.Mask(baseTex, recipe.Regions, r => r.Paint && r.Fill == FillKind.Pattern, ct, surfaces)
             : null;
         float[]? localDetail = mask is not null && blend == BlendMode.Tint ? PaintRegions.Detail(baseTex!, mask, ct) : null;
         const double plateW = 0.11, plateH = 0.03;

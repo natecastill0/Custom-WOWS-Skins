@@ -726,6 +726,18 @@ public partial class App : Application
                 }
                 // The message about the refused file stays open until it is closed.
                 main.NoticeOpen = false;
+
+                // The colour mask of a camouflage carries the name of the ship and is not a texture to paint on.
+                string mask = Path.Combine(work, "JSC901_SmokeShip_1945_camo_01.dds");
+                File.WriteAllBytes(mask, Dds.Encode(rainbow, DdsFormat.Bc1, true));
+                if (await studio.ImportTextureFileAsync(mask) || studio.Recipe.BaseTexturePath != kept || studio.Recipe.SheetCount != 1
+                    || !main.NoticeOpen)
+                {
+                    Fail($"The mask of a camouflage was taken as a texture, or refused without a message: {studio.Recipe.BaseTexturePath}, "
+                        + $"{studio.Recipe.SheetCount} textures, message shown {main.NoticeOpen}.");
+                    return;
+                }
+                main.NoticeOpen = false;
             }
 
             // A stamp with a white background, and a colour grade, on the same texture.
@@ -1009,6 +1021,49 @@ public partial class App : Application
             studio.Step = StudioStep.Look;
             await Task.Delay(1500);
             Capture(window, Path.Combine(folder, "Studio-model.png"));
+
+            // The textures of this ship have no profile, so their areas come from the model: the grey of the hull
+            // sides is painted above the waterline and kept below it, and the deck is an area of its own. The
+            // areas can be found by colour instead, and taken from the model again.
+            string areasByModel;
+            {
+                bool Follows() => studio.AreasFollowModel
+                    && studio.AreaRows.Any(r => r.Title == "Hull sides" && r.IsPainted && r.Fill.Kind == FillKind.Image)
+                    && studio.AreaRows.Any(r => r.Title == "Decks" && !r.IsPainted)
+                    && studio.AreaRows.Any(r => r.Title.StartsWith("Underwater hull", StringComparison.Ordinal))
+                    && studio.AreaRows.Where(r => r.Title.StartsWith("Underwater hull", StringComparison.Ordinal)).All(r => !r.IsPainted);
+                bool followed = Follows() && FindByName<StackPanel>(window, "AreaSource") is { IsVisible: true }
+                    && studio.AreasNote.StartsWith("The areas follow", StringComparison.Ordinal)
+                    && studio.CanFindAreasByColor && !studio.CanTakeAreasFromModel;
+                areasByModel = string.Join(", ", studio.AreaRows.Select(r => $"{r.Title} ({(r.IsPainted ? "painted" : "kept")})"));
+                var house = studio.Recipe.SheetAt(1).Regions;
+                bool houseFollows = house.Any(r => r.Surface == ShipSurface.Structures && r.Paint && r.Fill == FillKind.Image)
+                    && !house.Any(r => r.Paint && r.Color.Luma < 0.3);
+                studio.AreasByColorCommand.Execute(null);
+                await Task.Delay(2000);
+                main.NoticeOpen = false;
+                bool byColor = !studio.AreasFollowModel && studio.CanTakeAreasFromModel && !studio.CanFindAreasByColor
+                    && studio.AreaRows.Count > 0 && studio.AreaRows.All(r => r.Detail.Contains('#'));
+                string areasByColor = string.Join(", ", studio.AreaRows.Select(r => r.Title));
+                // The pictures show the note on the source of the areas with its button, and the rows below it.
+                FindByName<StackPanel>(window, "AreaSource")?.BringIntoView();
+                await Task.Delay(500);
+                Capture(window, Path.Combine(folder, "Studio-areas-by-color.png"));
+                studio.AreasFromModelCommand.Execute(null);
+                await Task.Delay(2000);
+                main.NoticeOpen = false;
+                bool again = Follows();
+                FindByName<StackPanel>(window, "AreaSource")?.BringIntoView();
+                await Task.Delay(500);
+                Capture(window, Path.Combine(folder, "Studio-areas-by-model.png"));
+                if (!followed || !houseFollows || !byColor || !again)
+                {
+                    Fail($"The areas of a texture did not follow the model. Hull texture with the model: {followed} ({areasByModel}; note: {studio.AreasNote}). "
+                        + $"Deckhouse texture: {houseFollows} ({string.Join(", ", house.Select(r => $"{r.Label ?? r.Color.ToHex()} {(r.Paint ? "painted" : "kept")}"))}). "
+                        + $"Found by color on request: {byColor} ({areasByColor}). Taken from the model again: {again}.");
+                    return;
+                }
+            }
 
             // The fixed camera positions of the preview without the sea, then the same ship at sea.
             foreach (var preset in new[] { Controls.ViewPreset.Side, Controls.ViewPreset.Top, Controls.ViewPreset.Bow })
@@ -1446,6 +1501,7 @@ public partial class App : Application
             }
             WriteSmokeResult(folder, "OK\n" + Controls.ShipViewport.Status + $"\nregions {regionCount}, painted {painted}"
                 + $"\nmodels {studio.ModelFiles.Count}, hull parts {hullParts}, deckhouse parts {houseParts}"
+                + $"\nareas from the model: {areasByModel}"
                 + $"\n{meshViews}"
                 + $"\nbuilt {builtFiles} files\n" + buildLog
                 + "\nmodel preview: " + modPreview + $"; Studio preview {studioChanged:0.00}% differs after"
