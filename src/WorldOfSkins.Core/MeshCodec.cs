@@ -84,6 +84,7 @@ public static class MeshCodec
         // The data holds one code byte per triangle, then the bytes the codes ask for, then a table of 16 bytes.
         int triangles = count / 3;
         if (packed.Length < 1L + triangles + IndexTail) throw new InvalidDataException("A packed index buffer is too short for its index count.");
+        if ((long)count * sizeof(uint) > MaxUnpackedBytes) throw new InvalidDataException("A packed index buffer is too large.");
 
         // The last 16 edges and the last 16 vertices. A code names an entry by how long ago it was added.
         Span<uint> edges = stackalloc uint[32];
