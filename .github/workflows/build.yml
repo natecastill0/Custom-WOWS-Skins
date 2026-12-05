@@ -39,7 +39,7 @@ jobs:
         shell: pwsh
         run: |
           $process = Start-Process publish/win-x64/WorldOfSkins.exe -ArgumentList '--smoke-test', "$PWD\smoke" -PassThru
-          if (-not $process.WaitForExit(120000)) { $process.Kill(); throw 'Smoke test timed out.' }
+          if (-not $process.WaitForExit(240000)) { $process.Kill(); throw 'Smoke test timed out.' }
           if (Test-Path smoke/result.txt) { Get-Content smoke/result.txt }
           if ($process.ExitCode -ne 0) { throw "Smoke test failed with exit code $($process.ExitCode)." }
 

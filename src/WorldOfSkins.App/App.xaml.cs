@@ -1193,8 +1193,17 @@ public partial class App : Application
             }
             Capture(window, Path.Combine(folder, "Studio-reopened.png"));
 
+            // The picture of the Studio preview before the Models page draws a model of its own with the same
+            // graphics device. It is compared with the picture after the visit, at the end.
+            bool studioWater = studio.ShowWater;
+            studio.ShowWater = false;
+            studio.AutoRotate = false;
+            studio.Show3D = true;
+            var studioBefore = await ViewportPicture();
+
             // The Models page with a generated ship mod folder: a part is hidden, two part files are added, and
-            // the mod is written, read back, opened again, and restored.
+            // the mod is written, read back, opened again, and restored. The 3D preview shows each change before
+            // the write.
             var mods = main.Models;
             string modRoot = SmokeMod(work);
             string bowVisual = Path.Combine(modRoot, "SMK001_Smoke", "ship", "SMK001_Smoke_Bow.visual");
@@ -1208,9 +1217,96 @@ public partial class App : Application
             var deckHouse = mods.SelectedModel?.Parts.FirstOrDefault(p => p.Name == "Bow_DeckHouse");
             bool modListed = modOpened && mods.Models.Count == 1 && mods.SelectedModel is { Parts.Count: 2 } && deckHouse is not null && !mods.IsDirty
                           && FindByName<ItemsControl>(window, "PartList") is { IsVisible: true, Items.Count: 2 };
+
+            // The preview is built off the interface thread. It shows the hull and the deckhouse of the bow.
+            async Task<bool> PreviewBuilt(ShipModel? last)
+            {
+                for (int tries = 0; tries < 150; tries++)
+                {
+                    if (!mods.PreviewBusy && mods.PreviewModel is { } built && !ReferenceEquals(built, last)) return true;
+                    await Task.Delay(100);
+                }
+                return false;
+            }
+            var modViewport = FindByName<Controls.ShipViewport>(window, "ModelViewport");
+            async Task<byte[]> ModelPicture()
+            {
+                await Task.Delay(1500);
+                return modViewport?.Snapshot() is { } picture ? picture.Pixels : [];
+            }
+            bool previewBuilt = await PreviewBuilt(null);
+            var firstPreview = mods.PreviewModel;
+            int firstVersion = mods.PreviewVersion, firstTriangles = firstPreview?.VisibleTriangleCount ?? 0;
+            string firstCaption = mods.PreviewCaption;
+            bool previewShown = previewBuilt && mods.PreviewOpen && modViewport is { IsVisible: true } && firstPreview is { Parts.Count: 2 }
+                             && firstTriangles > 0 && firstCaption.StartsWith("Hull of SMK001_Smoke · 1 model · ", StringComparison.Ordinal)
+                             && !mods.HasPreviewNotes && mods.PreviewMarked is null
+                             && FindByName<TextBlock>(window, "PreviewCaptionText") is { IsVisible: true, Text: var shownCaption } && shownCaption == firstCaption;
+
+            // A hidden part leaves the picture at once: the model on screen is the same one, with the mesh marked.
             if (deckHouse is not null) deckHouse.Hidden = true;
+            bool hiddenInPlace = firstPreview is not null && ReferenceEquals(mods.PreviewModel, firstPreview) && mods.PreviewVersion == firstVersion + 1
+                              && firstPreview.Parts.Count(p => p.Hidden) == 1 && firstPreview.VisibleTriangleCount < firstTriangles
+                              && mods.PreviewCaption != firstCaption;
+
             bool addedShip = mods.AddPartFile(Path.Combine(models, "SmokeShip.glb")), addedPlate = mods.AddPartFile(plate);
             await Task.Delay(500);
+
+            // The part files are built into the preview where a write puts them: two meshes of the ship model, whose
+            // armour box is hidden, and the plate. They are tinted amber while Mark added parts is on. A click on a
+            // mesh picks its row in the lists, and the picked mesh takes the blue tint.
+            bool previewRebuilt = await PreviewBuilt(firstPreview);
+            var addedPreview = mods.PreviewModel;
+            int markedCount = mods.PreviewMarked?.Count ?? 0;
+            bool previewAdded = previewRebuilt && addedPreview is { Parts.Count: 5 } && addedPreview.Parts.Count(p => p.Hidden) == 1
+                             && markedCount == 3 && !mods.HasPreviewNotes;
+            var markedPicture = await ModelPicture();
+            Capture(window, Path.Combine(folder, "Models-preview.png"));
+            int modFrame = Math.Max(1, markedPicture.Length / 4);
+            const double amberHue = 27;
+            mods.MarkAdded = false;
+            var unmarkedPicture = await ModelPicture();
+            bool marksOff = mods.PreviewMarked is null && FindByName<CheckBox>(window, "MarkAddedCheck") is { IsVisible: true, IsChecked: false };
+            mods.MarkAdded = true;
+            double amberOn = CountHue(markedPicture, amberHue) * 100.0 / modFrame, amberOff = CountHue(unmarkedPicture, amberHue) * 100.0 / modFrame;
+            double marksChanged = CountChanged(markedPicture, unmarkedPicture) * 100.0 / modFrame;
+            int partUnderMiddle = modViewport is null ? -2 : modViewport.PartAt(new Point(modViewport.ActualWidth / 2, modViewport.ActualHeight / 2));
+            int plateIndex = addedPreview?.Parts.FindIndex(p => p.Name.StartsWith("plate", StringComparison.Ordinal)) ?? -1;
+            int shipIndex = addedPreview?.Parts.FindIndex(p => p.Name.StartsWith("SmokeShip", StringComparison.Ordinal)) ?? -1;
+            bool rowsPicked = false;
+            double pickedTint = 0;
+            if (previewAdded && addedPreview is not null && plateIndex >= 0 && shipIndex >= 0 && mods.Added.Count == 2)
+            {
+                mods.SelectPreviewPart(plateIndex);
+                bool platePicked = mods.Added[1].IsSelected && !mods.Added[0].IsSelected && ReferenceEquals(mods.PreviewSelected, addedPreview.Parts[plateIndex]);
+                mods.SelectPreviewPart(0);
+                bool hullPicked = !mods.Added[1].IsSelected && mods.SelectedModel is { } shownModel && shownModel.Parts.Count(p => p.IsSelected) == 1
+                               && ReferenceEquals(mods.PreviewSelected, addedPreview.Parts[0]);
+                mods.SelectPreviewPart(shipIndex);
+                bool shipPicked = mods.Added[0].IsSelected && mods.SelectedModel?.Parts.Any(p => p.IsSelected) == false
+                               && ReferenceEquals(mods.PreviewSelected, addedPreview.Parts[shipIndex]);
+                var pickedPicture = await ModelPicture();
+                Capture(window, Path.Combine(folder, "Models-preview-picked.png"));
+                pickedTint = (CountHue(pickedPicture, 216) - CountHue(markedPicture, 216)) * 100.0 / modFrame;
+                mods.SelectPreviewPart(-1);
+                rowsPicked = platePicked && hullPicked && shipPicked && mods.PreviewSelected is null && !mods.Added[0].IsSelected;
+            }
+            if (!previewShown || !hiddenInPlace || !previewAdded || markedPicture.Length == 0 || !marksOff || amberOn - amberOff < 0.3
+                || marksChanged < 0.3 || !rowsPicked || pickedTint < 0.1)
+            {
+                Fail($"The 3D preview of the Models page failed. Built {previewBuilt} and shown with the two parts of the bow: {previewShown} "
+                    + $"({firstPreview?.Parts.Count} meshes, {firstTriangles} triangles, caption \"{firstCaption}\", viewport visible {modViewport?.IsVisible}). "
+                    + $"A hidden part leaves the model on screen without a new build: {hiddenInPlace} (version {firstVersion} to {mods.PreviewVersion}). "
+                    + $"Built again with the part files: {previewRebuilt}, with their three meshes marked: {previewAdded} "
+                    + $"({addedPreview?.Parts.Count} meshes, {markedCount} marked, notes: {string.Join("; ", mods.PreviewNotes)}). "
+                    + $"Picture of the preview: {modFrame} pixels, {amberOn:0.00}% amber with the marks and {amberOff:0.00}% without, {marksChanged:0.00}% changed; "
+                    + $"marks off in the view model and the check box: {marksOff}. A click on a mesh picks its row: {rowsPicked} "
+                    + $"(plate at {plateIndex}, ship model at {shipIndex}); the picked mesh added {pickedTint:0.00}% in the blue tint. "
+                    + $"Part under the middle of the preview: {partUnderMiddle}.");
+                return;
+            }
+            string modPreview = $"{mods.PreviewCaption}; {markedCount} added meshes marked, {amberOn:0.0}% of the preview amber ({amberOff:0.0}% without the marks), "
+                              + $"picked mesh {pickedTint:0.00}% blue, part under the middle {partUnderMiddle}";
             bool modChoices = mods.Added.Count == 2 && mods.IsDirty
                            && mods.Added[0].Hosts.Count == 2 && mods.Added[0].Host?.Label == "Automatic: SMK001_Smoke_Bow"
                            && mods.Added[0].Surface?.Key == AddedPartItem.OwnSurface && mods.Added[0].Surfaces.Count == 3
@@ -1327,6 +1423,17 @@ public partial class App : Application
             main.Page = AppPage.Studio;
             await Task.Delay(400);
 
+            // The Studio preview shows its own model again: the Models page drew another one in between.
+            var studioAfter = await ViewportPicture();
+            Capture(window, Path.Combine(folder, "Studio-after-models.png"));
+            double studioChanged = CountChanged(studioBefore, studioAfter) * 100.0 / Math.Max(1, studioBefore.Length / 4);
+            studio.ShowWater = studioWater;
+            if (studioBefore.Length == 0 || studioChanged > 1)
+            {
+                Fail($"The Studio preview changed after the Models page drew its preview: {studioChanged:0.00}% of {studioBefore.Length / 4} pixels differ.");
+                return;
+            }
+
             if (Controls.ShipViewport.LastError is { } error)
             {
                 Fail("3D preview: " + error);
@@ -1341,6 +1448,7 @@ public partial class App : Application
                 + $"\nmodels {studio.ModelFiles.Count}, hull parts {hullParts}, deckhouse parts {houseParts}"
                 + $"\n{meshViews}"
                 + $"\nbuilt {builtFiles} files\n" + buildLog
+                + "\nmodel preview: " + modPreview + $"; Studio preview {studioChanged:0.00}% differs after"
                 + "\nmodel mod\n" + modLog
                 + "\ngame packages\n" + gameLog);
             Shutdown(0);

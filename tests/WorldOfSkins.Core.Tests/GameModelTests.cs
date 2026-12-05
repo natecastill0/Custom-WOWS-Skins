@@ -876,6 +876,208 @@ public sealed class ModelModTests : IDisposable
         Assert.Contains(mod.Models, m => m.CanHost);
     }
 
+    private static Vector3 Position(MeshPart part, int index) =>
+        new(part.Positions[index * 3], part.Positions[index * 3 + 1], part.Positions[index * 3 + 2]);
+
+    private static Vector3 Normal(MeshPart part, int index) =>
+        new(part.Normals[index * 3], part.Normals[index * 3 + 1], part.Normals[index * 3 + 2]);
+
+    [Fact]
+    public void A_preview_shows_the_hull_models_together_in_the_coordinates_of_a_model_file()
+    {
+        var mod = ModelMod.Open(ModRoot);
+        var preview = mod.Preview(BowKey, new ModelModEdits(), Decode);
+
+        Assert.Equal([BowKey, "Ship/ship/Ship_Stern"], preview.Models);
+        Assert.Equal(["Bow", "Bow_DeckHouse", "Stern", "Stern_DeckHouse"], preview.Parts.Select(p => p.Part));
+        Assert.Equal(preview.Parts.Select(p => p.Mesh), preview.Model.Parts);
+        Assert.All(preview.Parts, p => Assert.False(p.Added));
+        Assert.Empty(preview.Notes);
+        Assert.True(preview.Model.HasAuthoredUvs);
+
+        // The most detailed level: the bow has two squares there and one at the next level.
+        var bow = preview.Find(BowKey, "Bow")!;
+        Assert.Equal(4, bow.TriangleCount);
+        Assert.Equal("Ship_Bow", bow.NodePath);
+        // The square lies at the origin of its node, which is at (0, 2, -10) in the model. The game has the bow
+        // at +Z and a model file at -Z.
+        Assert.Equal(new Vector3(0, 2, 10), Position(bow, 0));
+        Assert.Equal(new Vector3(1, 3, 10), Position(bow, 2));
+        Assert.All(Enumerable.Range(0, 4), i => Assert.True(Normal(bow, i).Z < -0.99f));
+        // Every triangle is turned around, so it still faces the way its normal points.
+        Assert.Equal([0, 2, 1, 0, 3, 2], bow.Indices.Take(6));
+        var face = Vector3.Cross(Position(bow, bow.Indices[1]) - Position(bow, bow.Indices[0]), Position(bow, bow.Indices[2]) - Position(bow, bow.Indices[0]));
+        Assert.True(Vector3.Dot(Vector3.Normalize(face), Normal(bow, 0)) > 0.99f);
+        Assert.Equal([0f, 1f], bow.Uvs.Take(2));
+
+        // The same models whichever hull model is asked for.
+        Assert.Equal(preview.Models, mod.Preview("Ship/ship/Ship_Stern", new ModelModEdits(), Decode).Models);
+        Assert.Empty(mod.Preview("Ship/ship/Missing", new ModelModEdits(), Decode).Model.Parts);
+    }
+
+    [Fact]
+    public void A_hidden_part_stays_in_the_preview_and_is_marked_hidden()
+    {
+        var mod = ModelMod.Open(ModRoot);
+        var edits = new ModelModEdits { Hidden = [ModelModEdits.HiddenKey(BowKey, "Bow_DeckHouse")] };
+        var preview = mod.Preview(BowKey, edits, Decode);
+        Assert.Equal(4, preview.Parts.Count);
+        Assert.True(preview.Find(BowKey, "Bow_DeckHouse")!.Hidden);
+        Assert.False(preview.Find(BowKey, "Bow")!.Hidden);
+        Assert.Equal(12, preview.Model.TriangleCount);
+        Assert.Equal(10, preview.Model.VisibleTriangleCount);
+        Assert.Null(preview.Find(BowKey, "Missing"));
+    }
+
+    [Fact]
+    public void A_preview_shows_a_part_file_where_a_write_puts_it()
+    {
+        var mod = ModelMod.Open(ModRoot);
+        var edits = new ModelModEdits { Parts = [new AddedPart { File = Plate(), Texture = PartTexture.Ship }] };
+        var preview = mod.Preview(BowKey, edits, Decode);
+
+        var added = Assert.Single(preview.Parts, p => p.Added);
+        Assert.Equal(BowKey, added.ModelKey);
+        Assert.Null(added.Part);
+        Assert.Equal("plate 1", added.Mesh.Name);
+        // The place of the plate in its file: it went into the coordinates of the node and back.
+        Assert.Equal(2, added.Mesh.TriangleCount);
+        Assert.Equal([new Vector3(-0.5f, 1, -5), new Vector3(-0.5f, 2, -5), new Vector3(0.5f, 1, -5), new Vector3(0.5f, 2, -5)],
+            Enumerable.Range(0, 4).Select(i => Position(added.Mesh, i)).OrderBy(p => p.X).ThenBy(p => p.Y));
+        // Drawn counter-clockwise as seen from the stern, so it faces the stern, which is at +Z in a model file.
+        Assert.All(Enumerable.Range(0, 4), i => Assert.True(Normal(added.Mesh, i).Z > 0.99f));
+        var corners = added.Mesh.Indices.Take(3).Select(i => Position(added.Mesh, i)).ToArray();
+        Assert.True(Vector3.Normalize(Vector3.Cross(corners[1] - corners[0], corners[2] - corners[0])).Z > 0.99f);
+        // An .obj file has no image: the part takes the material of the hull.
+        Assert.Same(preview.Find(BowKey, "Bow")!.Material, added.Mesh.Material);
+
+        // The preview is that of the files the game wrote, before and after a write.
+        mod.Apply(edits, Decode);
+        var after = ModelMod.Open(ModRoot).Preview(BowKey, edits, Decode);
+        Assert.Equal(preview.Parts.Select(p => (p.ModelKey, p.Part, p.Added, p.Mesh.TriangleCount)),
+            after.Parts.Select(p => (p.ModelKey, p.Part, p.Added, p.Mesh.TriangleCount)));
+        Assert.Equal(added.Mesh.Positions, after.Parts.Single(p => p.Added).Mesh.Positions);
+    }
+
+    [Fact]
+    public void A_preview_draws_a_part_file_with_its_own_image_or_a_material_of_the_ship()
+    {
+        var mod = ModelMod.Open(ModRoot);
+        var own = mod.Preview(BowKey, new ModelModEdits { Parts = [new AddedPart { File = Triangle(), Texture = PartTexture.Own }] }, Decode);
+        var material = own.Parts.Single(p => p.Added).Mesh.Material!;
+        Assert.NotSame(own.Find(BowKey, "Bow")!.Material, material);
+
+        var ship = mod.Preview(BowKey, new ModelModEdits
+        {
+            Parts = [new AddedPart { File = Triangle(), Texture = PartTexture.Ship, Material = "PnFMods/Mod/Ship/ship/Ship_DeckHouse.mfm" }],
+        }, Decode);
+        Assert.Same(ship.Find(BowKey, "Bow_DeckHouse")!.Material, ship.Parts.Single(p => p.Added).Mesh.Material);
+    }
+
+    [Fact]
+    public void A_preview_reads_the_maps_of_a_ship_material()
+    {
+        File.WriteAllBytes(Path.Combine(ShipFolder, "Ship_a.dds"), Dds.Encode(Solid(10, 20, 30), DdsFormat.Bgra8, mipmaps: false));
+        var mod = ModelMod.Open(ModRoot);
+        var preview = mod.Preview(BowKey, new ModelModEdits(), Decode);
+
+        var hull = preview.Find(BowKey, "Bow")!.Material!;
+        Assert.Equal("Ship", hull.Name);
+        Assert.Equal("Ship_a.dds", hull.TextureKey);
+        Assert.Equal([10, 20, 30, 255], hull.BaseColor!.Data.Take(4));
+        Assert.Equal((1f, 1f, 1f), hull.BaseColorFactor);
+        // Red and green of the normal map are kept and blue is worked out from them.
+        Assert.Equal([255, 120, 130, 255], hull.Normal!.Data.Take(4));
+        // The game keeps gloss in red and metal in green. The preview reads roughness from green and metal from blue.
+        Assert.Equal([200, 255 - 88, 255, 255], hull.MetallicRoughness!.Data.Take(4));
+
+        // A material without a file is drawn grey.
+        var house = preview.Find(BowKey, "Bow_DeckHouse")!.Material!;
+        Assert.Null(house.BaseColor);
+        Assert.NotEqual((1f, 1f, 1f), house.BaseColorFactor);
+        Assert.Same(hull, preview.Find("Ship/ship/Ship_Stern", "Stern")!.Material);
+    }
+
+    [Fact]
+    public void Previews_of_one_view_share_the_materials_of_the_ship()
+    {
+        File.WriteAllBytes(Path.Combine(ModRoot, "Ship", "gun", "Gun.geometry"), Geometry("BowShape", "Bow_lod1Shape", "Bow_DeckHouseShape"));
+        var mod = ModelMod.Open(ModRoot);
+        var cache = new ModPreviewCache();
+        var first = mod.Preview(BowKey, new ModelModEdits(), Decode, cache);
+        var second = mod.Preview(BowKey, new ModelModEdits { Hidden = [ModelModEdits.HiddenKey(BowKey, "Bow")] }, Decode, cache);
+        Assert.Same(first.Find(BowKey, "Bow")!.Material, second.Find(BowKey, "Bow")!.Material);
+
+        // Another view drops the materials it does not use, so they are read again when the first view returns.
+        mod.Preview("Ship/gun/Gun", new ModelModEdits(), Decode, cache);
+        var third = mod.Preview(BowKey, new ModelModEdits(), Decode, cache);
+        Assert.NotSame(first.Find(BowKey, "Bow")!.Material, third.Find(BowKey, "Bow")!.Material);
+    }
+
+    [Fact]
+    public void A_mounted_model_is_previewed_alone()
+    {
+        string gunGeometry = Path.Combine(ModRoot, "Ship", "gun", "Gun.geometry");
+        var mod = ModelMod.Open(ModRoot);
+        var missing = mod.Preview("Ship/gun/Gun", new ModelModEdits(), Decode);
+        Assert.Equal(["Ship/gun/Gun"], missing.Models);
+        Assert.Empty(missing.Model.Parts);
+        Assert.Contains(missing.Notes, n => n.StartsWith("Gun is not drawn", StringComparison.Ordinal));
+
+        File.WriteAllBytes(gunGeometry, Geometry("BowShape", "Bow_lod1Shape", "Bow_DeckHouseShape"));
+        mod = ModelMod.Open(ModRoot);
+        // One part file is modelled on the gun, the other lies in the hull.
+        var edits = new ModelModEdits { Parts = [new AddedPart { File = Plate("sight.obj"), Host = "Ship/gun/Gun" }, new AddedPart { File = Plate() }] };
+        var gun = mod.Preview("Ship/gun/Gun", edits, Decode);
+        Assert.Equal(["Ship/gun/Gun"], gun.Models);
+        Assert.Equal(["Bow", "Bow_DeckHouse", null], gun.Parts.Select(p => p.Part));
+        Assert.Equal("sight 1", gun.Parts[^1].Mesh.Name);
+        Assert.Equal(["plate.obj is not drawn: it goes on Ship_Bow, which this view does not show."], gun.Notes);
+
+        var hull = mod.Preview(BowKey, edits, Decode);
+        Assert.Equal("plate 1", Assert.Single(hull.Parts, p => p.Added).Mesh.Name);
+        Assert.Equal(["sight.obj is not drawn: it goes on Gun, which this view does not show."], hull.Notes);
+    }
+
+    [Fact]
+    public void A_preview_names_what_it_cannot_draw()
+    {
+        // The mesh of the bow is packed, and the mesh of the deckhouse of the stern is missing.
+        var packed = GameGeometry.Load(BowGeometry);
+        var buffer = packed.VertexBuffers[packed.FindVertices("BowShape")!.Buffer];
+        buffer.Data = [.. "ENCD"u8, .. new byte[12]];
+        File.WriteAllBytes(BowGeometry, packed.ToArray());
+        File.WriteAllBytes(Path.Combine(ShipFolder, "Ship_Stern.geometry"), Geometry("SternShape", "Stern_lod1Shape"));
+        string broken = Path.Combine(_temp, "broken.glb");
+        File.WriteAllText(broken, "not a model");
+
+        var mod = ModelMod.Open(ModRoot);
+        var edits = new ModelModEdits { Parts = [new AddedPart { File = broken }, new AddedPart { File = Path.Combine(_temp, "absent.obj") }, new AddedPart { File = Plate() }] };
+        var preview = mod.Preview(BowKey, edits, Decode);
+
+        Assert.Equal(["Bow_DeckHouse", "Stern", null], preview.Parts.Select(p => p.Part));
+        Assert.Contains("1 part is not drawn: the geometry file stores its mesh packed.", preview.Notes);
+        Assert.Contains("1 part is not drawn: the geometry file has no mesh the app can read for it.", preview.Notes);
+        Assert.Contains(preview.Notes, n => n.StartsWith("broken.glb is not drawn: ", StringComparison.Ordinal));
+        Assert.Contains(preview.Notes, n => n.StartsWith("absent.obj is not drawn: ", StringComparison.Ordinal));
+        Assert.Equal(4, preview.Notes.Count);
+    }
+
+    [Fact]
+    public void A_mesh_with_bones_is_not_moved_by_its_node()
+    {
+        var geometry = GameGeometry.Load(BowGeometry);
+        geometry.VertexBuffers[geometry.FindVertices("Bow_DeckHouseShape")!.Buffer].Skinned = true;
+        File.WriteAllBytes(BowGeometry, geometry.ToArray());
+
+        var mod = ModelMod.Open(ModRoot);
+        Assert.True(mod.Models.Single(m => m.Key == BowKey).Parts[1].Skinned);
+        var house = mod.Preview(BowKey, new ModelModEdits(), Decode).Find(BowKey, "Bow_DeckHouse")!;
+        // Stored at z = 2 in the coordinates of the model, without the move of the node by (0, 2, -10).
+        Assert.Equal(new Vector3(0, 0, -2), Position(house, 0));
+        Assert.Equal(new Vector3(1, 1, -2), Position(house, 2));
+    }
+
     [Fact]
     public void Files_outside_the_mod_are_not_deleted_on_the_word_of_the_edits_file()
     {
