@@ -138,6 +138,8 @@ public sealed class AreaRow : ObservableObject
             Raise(nameof(IsColor));
             Raise(nameof(IsPainted));
             Raise(nameof(IsImage));
+            Raise(nameof(ShowFinish));
+            Raise(nameof(ShowDepth));
             _changed(this);
         }
     }
@@ -149,6 +151,45 @@ public sealed class AreaRow : ObservableObject
     }
 
     public bool IsPainted => _fill.Paint;
+
+    // ---- Gloss, metal, and depth of a painted colour area ----
+
+    private double _gloss, _metal, _depth;
+    private bool _canFinish, _canDepth;
+
+    /// <summary>Sets the finish of the row as the recipe holds it, without reporting a change.</summary>
+    public void SetFinish(double gloss, double metal, double depth, bool canFinish, bool canDepth)
+    {
+        _gloss = gloss; _metal = metal; _depth = depth; _canFinish = canFinish; _canDepth = canDepth;
+    }
+
+    /// <summary>Change of gloss, -1 to 1. See <see cref="PaintRegion.Gloss"/>.</summary>
+    public double Gloss
+    {
+        get => _gloss;
+        set { if (Set(ref _gloss, Math.Clamp(Math.Round(value, 2), -1, 1))) _changed(this); }
+    }
+
+    /// <summary>Change of metal, -1 to 1. See <see cref="PaintRegion.Metal"/>.</summary>
+    public double Metal
+    {
+        get => _metal;
+        set { if (Set(ref _metal, Math.Clamp(Math.Round(value, 2), -1, 1))) _changed(this); }
+    }
+
+    /// <summary>Strength of the relief, 0 to 1. See <see cref="PaintRegion.Depth"/>.</summary>
+    public double Depth
+    {
+        get => _depth;
+        set { if (Set(ref _depth, Math.Clamp(Math.Round(value, 2), 0, 1))) _changed(this); }
+    }
+
+    /// <summary>True for a painted colour area of a texture with a gloss and metal map next to it.</summary>
+    public bool ShowFinish => !IsOutline && IsPainted && _canFinish;
+
+    /// <summary>True for a painted colour area of a texture with a normal map next to it.</summary>
+    public bool ShowDepth => !IsOutline && IsPainted && _canDepth;
+
     public bool IsColor => _fill.Paint && _fill.Kind == FillKind.Color;
     public bool IsImage => _fill.Paint && _fill.Kind == FillKind.Image;
     public bool ShowSwatches => Swatches.Count > 0;

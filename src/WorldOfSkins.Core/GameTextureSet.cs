@@ -99,18 +99,25 @@ public static class GameTextureSet
         return plan;
     }
 
-    /// <summary>Returns the compression of the first original in the plan, or null when there is none.</summary>
+    /// <summary>
+    /// Returns the compression of the first compressed original in the plan, or null when the plan has no original
+    /// or only uncompressed ones.
+    /// </summary>
+    /// <exception cref="NotSupportedException">An original uses a format that cannot be written.</exception>
     public static DdsFormat? FormatOf(IReadOnlyList<GroupFile> plan)
     {
         Span<byte> header = stackalloc byte[148];
+        DdsFormat? found = null;
         foreach (var file in plan)
         {
             if (file.Original is null) continue;
-            using var stream = File.OpenRead(file.Original);
-            int read = stream.Read(header);
-            if (Dds.TryGetFormat(header[..read], out var format) && format != DdsFormat.Bgra8) return format;
+            int read;
+            using (var stream = File.OpenRead(file.Original)) read = stream.Read(header);
+            if (!Dds.TryGetFormat(header[..read], out var format))
+                throw new NotSupportedException($"{Path.GetFileName(file.Original)} uses a format that cannot be written. Nothing was converted.");
+            if (format != DdsFormat.Bgra8) found ??= format;
         }
-        return null;
+        return found;
     }
 
     /// <summary>Encodes the image once for each file of the plan.</summary>

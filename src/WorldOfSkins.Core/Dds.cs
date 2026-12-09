@@ -10,6 +10,8 @@ public enum DdsFormat
     Bc3,
     /// <summary>Uncompressed 32-bit B8G8R8A8.</summary>
     Bgra8,
+    /// <summary>BC7 / BPTC. Eight bits per pixel. The game stores its normal maps in it.</summary>
+    Bc7,
 }
 
 /// <summary>Reads and writes DirectDraw Surface files.</summary>
@@ -22,6 +24,7 @@ public static class Dds
     /// <summary>Encodes the image, with a full mip chain when <paramref name="mipmaps"/> is set.</summary>
     public static byte[] Encode(PixelBuffer image, DdsFormat format, bool mipmaps = true)
     {
+        if (format == DdsFormat.Bc7) throw new NotSupportedException("BC7 is written only in place of an original file.");
         var levels = new List<PixelBuffer> { image };
         if (mipmaps)
         {
@@ -81,41 +84,154 @@ public static class Dds
         int levels = Math.Max(1, BinaryPrimitives.ReadInt32LittleEndian(original[28..]));
         if (width <= 0 || height <= 0 || width > 16384 || height > 16384 || levels > 15)
             throw new InvalidDataException("The original DDS header is out of range.");
-        uint pfFlags = BinaryPrimitives.ReadUInt32LittleEndian(original[80..]);
-        uint fourCc = BinaryPrimitives.ReadUInt32LittleEndian(original[84..]);
-        int headerSize = 128;
-        DdsFormat format;
-        if ((pfFlags & 0x4) == 0)
-        {
-            bool bgra = BinaryPrimitives.ReadInt32LittleEndian(original[88..]) == 32 &&
-                        BinaryPrimitives.ReadUInt32LittleEndian(original[92..]) == 0x00FF0000 &&
-                        BinaryPrimitives.ReadUInt32LittleEndian(original[100..]) == 0x000000FF;
-            if (!bgra) throw new NotSupportedException("The original uses a pixel format that cannot be written.");
-            format = DdsFormat.Bgra8;
-        }
-        else if (fourCc == FourCcDxt1) format = DdsFormat.Bc1;
-        else if (fourCc == FourCcDxt5) format = DdsFormat.Bc3;
-        else if (fourCc == FourCcDx10 && original.Length >= 148)
-        {
-            headerSize = 148;
-            uint dxgi = BinaryPrimitives.ReadUInt32LittleEndian(original[128..]);
-            format = dxgi is >= 70 and <= 72 ? DdsFormat.Bc1
-                : dxgi is >= 76 and <= 78 ? DdsFormat.Bc3
-                : throw new NotSupportedException($"The original uses DXGI format {dxgi}, which cannot be written.");
-        }
-        else throw new NotSupportedException("The original uses a compression format that cannot be written.");
+        var (format, headerSize) = WritableFormat(original);
 
         using var ms = new MemoryStream();
         ms.Write(original[..headerSize]);
         var level = image.Resize(width, height);
         for (int i = 0; i < levels; i++)
         {
-            ms.Write(format == DdsFormat.Bgra8 ? level.Data : EncodeBlocks(level, format));
+            ms.Write(EncodeLevel(level, format));
             if (i + 1 < levels) level = level.Half();
         }
         if (ms.Length != original.Length)
             throw new InvalidDataException($"The encoded size ({ms.Length} bytes) differs from the original ({original.Length} bytes).");
         return ms.ToArray();
+    }
+
+    /// <summary>
+    /// The format of a DDS file that can be written in its place, and the size of its header.
+    /// </summary>
+    /// <exception cref="NotSupportedException">The file uses a format this encoder cannot write.</exception>
+    private static (DdsFormat Format, int HeaderSize) WritableFormat(ReadOnlySpan<byte> file)
+    {
+        uint pfFlags = BinaryPrimitives.ReadUInt32LittleEndian(file[80..]);
+        uint fourCc = BinaryPrimitives.ReadUInt32LittleEndian(file[84..]);
+        if ((pfFlags & 0x4) == 0)
+        {
+            bool bgra = BinaryPrimitives.ReadInt32LittleEndian(file[88..]) == 32 &&
+                        BinaryPrimitives.ReadUInt32LittleEndian(file[92..]) == 0x00FF0000 &&
+                        BinaryPrimitives.ReadUInt32LittleEndian(file[96..]) == 0x0000FF00 &&
+                        BinaryPrimitives.ReadUInt32LittleEndian(file[100..]) == 0x000000FF;
+            return bgra ? (DdsFormat.Bgra8, 128) : throw new NotSupportedException("The original uses an uncompressed pixel layout that cannot be written.");
+        }
+        if (fourCc == FourCcDxt1) return (DdsFormat.Bc1, 128);
+        if (fourCc == FourCcDxt5) return (DdsFormat.Bc3, 128);
+        if (fourCc == FourCcDx10)
+        {
+            if (file.Length < 148) throw new InvalidDataException("Truncated DDS header.");
+            uint dxgi = BinaryPrimitives.ReadUInt32LittleEndian(file[128..]);
+            return dxgi switch
+            {
+                >= 70 and <= 72 => (DdsFormat.Bc1, 148),
+                >= 76 and <= 78 => (DdsFormat.Bc3, 148),
+                >= 97 and <= 99 => (DdsFormat.Bc7, 148),
+                87 or 91 => (DdsFormat.Bgra8, 148),
+                _ => throw new NotSupportedException($"The original uses DXGI format {dxgi}, which cannot be written."),
+            };
+        }
+        string code = System.Text.Encoding.ASCII.GetString(BitConverter.GetBytes(fourCc)).Trim('\0');
+        throw new NotSupportedException($"The original uses the compression {code}, which cannot be written.");
+    }
+
+    private static byte[] EncodeLevel(PixelBuffer level, DdsFormat format) => format switch
+    {
+        DdsFormat.Bgra8 => level.Data,
+        DdsFormat.Bc7 => Bc7.Encode(level),
+        _ => EncodeBlocks(level, format),
+    };
+
+    private static PixelBuffer DecodeLevel(ReadOnlySpan<byte> data, int width, int height, DdsFormat format) => format switch
+    {
+        DdsFormat.Bgra8 => DecodeMasked(data, width, height, 32, 0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000),
+        DdsFormat.Bc7 => Bc7.Decode(data, width, height),
+        DdsFormat.Bc1 => DecodeBlocks(data, width, height, 1),
+        _ => DecodeBlocks(data, width, height, 3),
+    };
+
+    /// <summary>
+    /// Writes a changed copy of an original game file: every mip level is decoded, passed to
+    /// <paramref name="edit"/>, and encoded again in the format of the original. The header is copied byte for byte,
+    /// and each block of 4 by 4 pixels that the edit leaves as it was keeps the bytes of the original.
+    /// </summary>
+    /// <param name="edit">Takes the decoded level and returns it changed, at the same size. It may change the level it is given.</param>
+    /// <exception cref="NotSupportedException">The original uses a format this encoder cannot write.</exception>
+    public static byte[] EditLike(ReadOnlySpan<byte> original, Func<PixelBuffer, PixelBuffer> edit)
+    {
+        if (original.Length < 128 || BinaryPrimitives.ReadUInt32LittleEndian(original) != Magic)
+            throw new InvalidDataException("The original file is not a DDS file.");
+        int height = BinaryPrimitives.ReadInt32LittleEndian(original[12..]);
+        int width = BinaryPrimitives.ReadInt32LittleEndian(original[16..]);
+        int levels = Math.Max(1, BinaryPrimitives.ReadInt32LittleEndian(original[28..]));
+        if (width <= 0 || height <= 0 || width > 16384 || height > 16384 || levels > 15)
+            throw new InvalidDataException("The original DDS header is out of range.");
+        var (format, headerSize) = WritableFormat(original);
+
+        var result = original.ToArray();
+        int offset = headerSize;
+        for (int i = 0; i < levels; i++)
+        {
+            int w = Math.Max(1, width >> i), h = Math.Max(1, height >> i);
+            int size = LevelSize(w, h, format);
+            if (offset + size > original.Length) throw new InvalidDataException("Truncated DDS pixel data.");
+            var source = original.Slice(offset, size);
+            var before = DecodeLevel(source, w, h, format);
+            var after = edit(new PixelBuffer(w, h, (byte[])before.Data.Clone()));
+            if (after.Width != w || after.Height != h) throw new ArgumentException("The edit changed the size of a level.", nameof(edit));
+            if (format == DdsFormat.Bgra8)
+            {
+                after.Data.CopyTo(result, offset);
+            }
+            else if (format == DdsFormat.Bc7)
+            {
+                // Only the blocks that changed are encoded again: BC7 is slow to encode.
+                int bw = Math.Max(1, (w + 3) / 4), bh = Math.Max(1, (h + 3) / 4), at = offset;
+                Parallel.For(0, bh, by =>
+                {
+                    Span<byte> px = stackalloc byte[64];
+                    for (int bx = 0; bx < bw; bx++)
+                    {
+                        if (SameBlock(before, after, bx, by)) continue;
+                        for (int j = 0; j < 4; j++)
+                        {
+                            int sy = Math.Min(by * 4 + j, h - 1);
+                            for (int i = 0; i < 4; i++)
+                            {
+                                int sx = Math.Min(bx * 4 + i, w - 1);
+                                after.Data.AsSpan((sy * w + sx) * 4, 4).CopyTo(px[((j * 4 + i) * 4)..]);
+                            }
+                        }
+                        Bc7.EncodeBlock(px, result.AsSpan(at + (by * bw + bx) * 16, 16));
+                    }
+                });
+            }
+            else
+            {
+                var encoded = EncodeLevel(after, format);
+                int block = format == DdsFormat.Bc1 ? 8 : 16, bw = Math.Max(1, (w + 3) / 4), bh = Math.Max(1, (h + 3) / 4);
+                for (int by = 0; by < bh; by++)
+                {
+                    for (int bx = 0; bx < bw; bx++)
+                    {
+                        int at = (by * bw + bx) * block;
+                        var target = result.AsSpan(offset + at, block);
+                        if (!SameBlock(before, after, bx, by)) encoded.AsSpan(at, block).CopyTo(target);
+                    }
+                }
+            }
+            offset += size;
+        }
+        return result;
+    }
+
+    private static bool SameBlock(PixelBuffer a, PixelBuffer b, int bx, int by)
+    {
+        for (int y = by * 4; y < Math.Min(by * 4 + 4, a.Height); y++)
+        {
+            int from = (y * a.Width + bx * 4) * 4, count = (Math.Min(bx * 4 + 4, a.Width) - bx * 4) * 4;
+            if (!a.Data.AsSpan(from, count).SequenceEqual(b.Data.AsSpan(from, count))) return false;
+        }
+        return true;
     }
 
     /// <summary>
@@ -125,7 +241,7 @@ public static class Dds
     /// <param name="parts">Number of streaming files that accompany the .dds file.</param>
     public static byte[] EncodeGame(PixelBuffer image, DdsFormat format, bool mipChain, int parts)
     {
-        if (format == DdsFormat.Bgra8) throw new NotSupportedException("Game textures must use BC1 or BC3.");
+        if (format is DdsFormat.Bgra8 or DdsFormat.Bc7) throw new NotSupportedException("Color textures of the game are written in BC1 or BC3.");
         var levels = new List<PixelBuffer> { image };
         if (mipChain)
         {
@@ -157,7 +273,7 @@ public static class Dds
     private static int LevelSize(int w, int h, DdsFormat format) => format switch
     {
         DdsFormat.Bc1 => Math.Max(1, (w + 3) / 4) * Math.Max(1, (h + 3) / 4) * 8,
-        DdsFormat.Bc3 => Math.Max(1, (w + 3) / 4) * Math.Max(1, (h + 3) / 4) * 16,
+        DdsFormat.Bc3 or DdsFormat.Bc7 => Math.Max(1, (w + 3) / 4) * Math.Max(1, (h + 3) / 4) * 16,
         _ => w * h * 4,
     };
 
@@ -293,22 +409,23 @@ public static class Dds
         rgb[0] = (r << 3) | (r >> 2); rgb[1] = (g << 2) | (g >> 4); rgb[2] = (b << 3) | (b >> 2);
     }
 
-    /// <summary>Reads the header and reports the closest format this encoder can write.</summary>
+    /// <summary>
+    /// Reads the header and reports the format of the file, when this encoder can write it. False for a file that is
+    /// not a DDS file and for formats that cannot be written, such as BC3 with a DXT3 header or BC6H.
+    /// </summary>
     public static bool TryGetFormat(ReadOnlySpan<byte> file, out DdsFormat format)
     {
         format = DdsFormat.Bgra8;
         if (file.Length < 128 || BinaryPrimitives.ReadUInt32LittleEndian(file) != Magic) return false;
-        uint pfFlags = BinaryPrimitives.ReadUInt32LittleEndian(file[80..]);
-        if ((pfFlags & 0x4) == 0) return true;
-        uint fourCc = BinaryPrimitives.ReadUInt32LittleEndian(file[84..]);
-        if (fourCc == FourCcDx10 && file.Length >= 148)
+        try
         {
-            uint dxgi = BinaryPrimitives.ReadUInt32LittleEndian(file[128..]);
-            format = dxgi is >= 70 and <= 72 ? DdsFormat.Bc1 : dxgi is >= 73 and <= 78 ? DdsFormat.Bc3 : DdsFormat.Bgra8;
+            format = WritableFormat(file).Format;
             return true;
         }
-        format = fourCc == FourCcDxt1 ? DdsFormat.Bc1 : DdsFormat.Bc3;
-        return true;
+        catch (Exception ex) when (ex is NotSupportedException or InvalidDataException)
+        {
+            return false;
+        }
     }
 
     /// <summary>Decodes the top mip level of a DDS file.</summary>
@@ -342,8 +459,7 @@ public static class Dds
                     case 87: case 91: return DecodeMasked(file[offset..], width, height, 32, 0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000);
                     case 88: case 93: return DecodeMasked(file[offset..], width, height, 32, 0x00FF0000, 0x0000FF00, 0x000000FF, 0);
                     case 27: case 28: case 29: return DecodeMasked(file[offset..], width, height, 32, 0x000000FF, 0x0000FF00, 0x00FF0000, 0xFF000000);
-                    case 97: case 98: case 99:
-                        throw new NotSupportedException("BC7 textures are not supported. Convert the file to PNG or DXT5 first.");
+                    case 97: case 98: case 99: return Bc7.Decode(file[offset..], width, height);
                     default:
                         throw new NotSupportedException($"DXGI format {dxgi} is not supported. Convert the file to PNG or DXT5 first.");
                 }

@@ -80,6 +80,10 @@ public partial class ShipViewport : UserControl
         DependencyProperty.Register(nameof(ExtraSkins), typeof(IReadOnlyDictionary<string, BitmapSource>), typeof(ShipViewport),
             new PropertyMetadata(null, (d, _) => ((ShipViewport)d)._extraDirty = true));
 
+    public static readonly DependencyProperty SurfaceMapsProperty =
+        DependencyProperty.Register(nameof(SurfaceMaps), typeof(IReadOnlyDictionary<string, ViewModels.SurfacePreview>), typeof(ShipViewport),
+            new PropertyMetadata(null, (d, _) => ((ShipViewport)d)._extraDirty = true));
+
     public static readonly DependencyProperty PickOnDragProperty =
         DependencyProperty.Register(nameof(PickOnDrag), typeof(bool), typeof(ShipViewport), new PropertyMetadata(false));
 
@@ -99,6 +103,7 @@ public partial class ShipViewport : UserControl
     private bool _modelDirty = true, _textureDirty = true, _extraDirty = true, _resetOnModel = true, _attached, _picking, _clicking;
     private Point _pressPoint;
     private readonly Dictionary<string, BitmapSource> _uploadedSkins = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ViewModels.SurfacePreview> _uploadedMaps = new(StringComparer.Ordinal);
     private double _scale = 1, _nextFrame, _lastFrame, _smoothedCost;
 
     private Vector3 _target = new(0, 8, 0);
@@ -178,6 +183,13 @@ public partial class ShipViewport : UserControl
     /// Live textures for the materials of the model other than <see cref="SkinTarget"/>, keyed by texture key.
     /// Replace the dictionary to change it.
     /// </summary>
+    /// <summary>Changed normal maps and metal and roughness maps, by texture key of the model.</summary>
+    public IReadOnlyDictionary<string, ViewModels.SurfacePreview>? SurfaceMaps
+    {
+        get => (IReadOnlyDictionary<string, ViewModels.SurfacePreview>?)GetValue(SurfaceMapsProperty);
+        set => SetValue(SurfaceMapsProperty, value);
+    }
+
     public IReadOnlyDictionary<string, BitmapSource>? ExtraSkins
     {
         get => (IReadOnlyDictionary<string, BitmapSource>?)GetValue(ExtraSkinsProperty);
@@ -262,6 +274,7 @@ public partial class ShipViewport : UserControl
             _scene = _renderer.CreateScene();
             _sceneOwner = _renderer;
             _uploadedSkins.Clear();
+            _uploadedMaps.Clear();
             _modelDirty = _textureDirty = _extraDirty = true;
         }
         // The views share the renderer: every call below acts on the model of this view.
@@ -363,12 +376,29 @@ public partial class ShipViewport : UserControl
             _renderer.RemoveExtraSkin(key);
             _uploadedSkins.Remove(key);
         }
-        if (wanted is null) return;
-        foreach (var (key, image) in wanted)
+        if (wanted is not null)
         {
-            if (_uploadedSkins.TryGetValue(key, out var sent) && ReferenceEquals(sent, image)) continue;
-            _renderer.SetExtraSkin(key, Pixels(image), image.PixelWidth, image.PixelHeight);
-            _uploadedSkins[key] = image;
+            foreach (var (key, image) in wanted)
+            {
+                if (_uploadedSkins.TryGetValue(key, out var sent) && ReferenceEquals(sent, image)) continue;
+                _renderer.SetExtraSkin(key, Pixels(image), image.PixelWidth, image.PixelHeight);
+                _uploadedSkins[key] = image;
+            }
+        }
+
+        var maps = SurfaceMaps;
+        foreach (string key in _renderer.MapKeys.ToList())
+        {
+            if (maps is not null && maps.ContainsKey(key)) continue;
+            _renderer.RemoveMaps(key);
+            _uploadedMaps.Remove(key);
+        }
+        if (maps is null) return;
+        foreach (var (key, preview) in maps)
+        {
+            if (_uploadedMaps.TryGetValue(key, out var sent) && ReferenceEquals(sent, preview)) continue;
+            _renderer.SetMaps(key, preview.Normal, preview.MetalRough);
+            _uploadedMaps[key] = preview;
         }
     }
 
@@ -432,6 +462,7 @@ public partial class ShipViewport : UserControl
         _scene = null;
         _sceneOwner = null;
         _uploadedSkins.Clear();
+        _uploadedMaps.Clear();
         ShowError(ex.Message);
     }
 

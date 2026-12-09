@@ -84,6 +84,50 @@ public partial class App : Application
     }
 
     /// <summary>Stand-in for a deckhouse texture: grey paint with panel lines above a dark roof.</summary>
+    /// <summary>
+    /// The group of a map as the game ships it in BC7, the format of its normal maps: a DX10 header with DXGI 98, one
+    /// level in each streaming file, and the mip chain in the .dds file with the number of streaming files at offset 32.
+    /// </summary>
+    private static Dictionary<string, byte[]> SmokeBc7Group(PixelBuffer image)
+    {
+        var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in GameTextureSet.Plan(image.Width, image.Height, []))
+        {
+            var level = image.Width == file.Width ? image : image.Resize(file.Width, file.Height);
+            var levels = new List<PixelBuffer> { level };
+            if (file.MipChain)
+            {
+                while (levels[^1].Width > 1 || levels[^1].Height > 1) levels.Add(levels[^1].Half());
+            }
+            var header = new byte[148];
+            void Put(int at, uint value) => System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(at), value);
+            Put(0, 0x20534444); Put(4, 124); Put(8, file.MipChain ? 0x21007u : 0x1007u);
+            Put(12, (uint)level.Height); Put(16, (uint)level.Width); Put(28, file.MipChain ? (uint)levels.Count : 0);
+            if (file.MipChain && file.Parts > 0) { Put(32, (uint)file.Parts); Put(36, 0x44444851); }
+            Put(76, 32); Put(80, 0x4); Put(84, 0x30315844); Put(108, file.MipChain ? 0x401008u : 0x1000u);
+            Put(128, 98); Put(132, 3); Put(140, 1);
+            using var ms = new MemoryStream();
+            ms.Write(header);
+            foreach (var mip in levels) ms.Write(Bc7.Encode(mip));
+            files[file.Extension] = ms.ToArray();
+        }
+        return files;
+    }
+
+    /// <summary>A map of even values: gloss and metal, or a normal map facing straight out, with a mask in blue.</summary>
+    private static PixelBuffer SmokeMap(int size, byte red, byte green)
+    {
+        var map = new PixelBuffer(size, size);
+        for (int i = 0; i < size * size; i++)
+        {
+            map.Data[i * 4] = (byte)(i % size < size / 2 ? 0 : 255);
+            map.Data[i * 4 + 1] = green;
+            map.Data[i * 4 + 2] = red;
+            map.Data[i * 4 + 3] = 255;
+        }
+        return map;
+    }
+
     private static PixelBuffer SmokeHouseSheet()
     {
         const int size = 512;
@@ -816,6 +860,15 @@ public partial class App : Application
                     originals[$"{relativeFolder}/{name}{extension}"] = bytes.LongLength;
                 }
             }
+            // The gloss and metal map and the normal map of the hull, next to its color texture. A build writes them
+            // only once an area changes them.
+            var mapOriginals = new Dictionary<string, byte[]>();
+            foreach (var (extension, bytes) in GameTextureSet.BuildSynthetic(SmokeMap(1024, 90, 40), DdsFormat.Bc1))
+                mapOriginals[$"{relativeFolder}/{ship}_mg{extension}"] = bytes;
+            foreach (var (extension, bytes) in SmokeBc7Group(SmokeMap(1024, 128, 128)))
+                mapOriginals[$"{relativeFolder}/{ship}_n{extension}"] = bytes;
+            foreach (var (relative, bytes) in mapOriginals)
+                File.WriteAllBytes(Path.Combine(work, "unpacked", relative.Replace('/', Path.DirectorySeparatorChar)), bytes);
             string models = Path.Combine(work, "Models");
             Directory.CreateDirectory(models);
             File.WriteAllBytes(Path.Combine(models, "SmokeShip.glb"),
@@ -1294,6 +1347,73 @@ public partial class App : Application
                 }
             }
 
+            // Gloss, metal, and depth of the paint of the hull: the maps of the game next to its texture are changed,
+            // shown in the preview, and written by a build with the headers and sizes of the originals.
+            string finish;
+            {
+                studio.Step = StudioStep.Look;
+                studio.SheetItems[0].SelectCommand.Execute(null);
+                await Task.Delay(2500);
+                bool offered = studio.CanSetFinish && studio.CanSetDepth && studio.FinishNote.Contains("_n", StringComparison.Ordinal);
+                var row = studio.AreaRows.FirstOrDefault(r => r.ShowFinish && r.ShowDepth);
+                if (row is not null)
+                {
+                    row.Gloss = 0.6;
+                    row.Metal = 0.4;
+                    row.Depth = 0.8;
+                }
+                await Task.Delay(6000);
+                bool previewed = studio.SurfaceMaps.TryGetValue(ship, out var maps) && maps.MetalRough is not null && maps.Normal is not null;
+                FindByName<FrameworkElement>(window, "AreaList")?.BringIntoView();
+                await Task.Delay(1500);
+                Capture(window, Path.Combine(folder, "Studio-finish.png"));
+
+                string finishZip = Path.Combine(work, "finish.zip");
+                bool built = await studio.BuildZipAsync(finishZip);
+                main.NoticeOpen = false;
+                var written = new List<string>();
+                bool same = built;
+                double glossBefore = 0, glossAfter = 0;
+                if (built)
+                {
+                    using var archive = System.IO.Compression.ZipFile.OpenRead(finishZip);
+                    foreach (var (relative, original) in mapOriginals)
+                    {
+                        var entry = archive.GetEntry("res_mods/" + relative);
+                        if (entry is null) { same = false; continue; }
+                        using var stream = entry.Open();
+                        using var copy = new MemoryStream();
+                        stream.CopyTo(copy);
+                        var bytes = copy.ToArray();
+                        written.Add(Path.GetFileName(relative));
+                        int header = relative.Contains("_n.", StringComparison.Ordinal) ? 148 : 128;
+                        same &= bytes.Length == original.Length && bytes.AsSpan(0, header).SequenceEqual(original.AsSpan(0, header));
+                        if (relative.EndsWith("_mg.dd0", StringComparison.Ordinal))
+                        {
+                            var before = Dds.Decode(original);
+                            var after = Dds.Decode(bytes);
+                            for (int i = 0; i < before.Width * before.Height; i++)
+                            {
+                                glossBefore += before.Data[i * 4 + 2];
+                                glossAfter += after.Data[i * 4 + 2];
+                            }
+                        }
+                    }
+                }
+                finish = $"maps offered {offered}, previewed {previewed}, written {string.Join(" ", written)}, gloss {glossBefore / (1024.0 * 1024):0} to {glossAfter / (1024.0 * 1024):0}";
+                if (row is not null)
+                {
+                    row.Gloss = 0;
+                    row.Metal = 0;
+                    row.Depth = 0;
+                }
+                if (!offered || row is null || !previewed || !same || written.Count != mapOriginals.Count || glossAfter <= glossBefore)
+                {
+                    Fail($"Gloss, metal, and depth of the hull failed: {finish}. Headers and sizes of the originals kept: {same}. Area with the sliders: {row is not null}.\n{studio.BuildLog}");
+                    return;
+                }
+            }
+
             // The picture of the Studio preview before the Models page draws a model of its own with the same
             // graphics device. It is compared with the picture after the visit, at the end.
             bool studioWater = studio.ShowWater;
@@ -1549,6 +1669,7 @@ public partial class App : Application
                 + $"\nmodels {studio.ModelFiles.Count}, hull parts {hullParts}, deckhouse parts {houseParts}"
                 + $"\nareas from the model: {areasByModel}"
                 + $"\ntextures of the model: {modelTextures}"
+                + $"\ngloss, metal, and depth: {finish}"
                 + $"\n{meshViews}"
                 + $"\nbuilt {builtFiles} files\n" + buildLog
                 + "\nmodel preview: " + modPreview + $"; Studio preview {studioChanged:0.00}% differs after"

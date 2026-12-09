@@ -29,7 +29,8 @@ The screenshot is captured by the smoke test on a build machine without a graphi
 - Camera positions for the 3D preview (side, top, bow, stern), a shadow and a grid of 10 and 50 metre cells below the ship, and a slider for the direction of the light
 - **Show skin** switch above the preview: turn it off to see the ship without the skin
 - Four built-in hulls (destroyer, cruiser, battleship, carrier)
-- Import of ship textures (DDS, PNG, JPEG, BMP, TIFF)
+- Import of ship textures (DDS, PNG, JPEG, BMP, TIFF). DDS files in BC1, BC3, BC7, and uncompressed BGRA are read.
+- Gloss, metal, and depth of painted areas: changed copies of the gloss and metal map (`_mg`) and the normal map (`_n`) of the game next to a color texture, with the header, format, size, and mip count of each original. The 3D preview shows them.
 - Import of a ship model (binary glTF `.glb` or Wavefront OBJ) to preview the skin on the ship's own geometry and UV layout. GLB files keep their base colour, normal, and metallic-roughness textures. The armour model of a ship export starts hidden.
 - Mesh list for GLB models: every mesh with its name, node path, triangle count, material, and texture size; flags for the armour model, meshes without a texture, levels of detail, duplicates, and overlapping meshes; show and hide per mesh or in bulk; select in the list or by a click on the ship; views of the preview with a colour per mesh and with the triangles as lines; a copy of the model file without the hidden meshes
 - Textures of the model: every color texture of a loaded GLB model, the hull and each gun, radar, and fitting, marked **Added** or **Missing**. A row tints the meshes that show its texture. **Add missing from folder** adds the color textures the skin lacks from a folder of unpacked game files. The paint of each texture, or of several ticked textures at once, takes a pattern image, the generated pattern, a single color, or the original.
@@ -218,6 +219,29 @@ On the hull sides, the superstructure, and the guns, the paint is picked by its 
 Export the whole ship from WoWS Toolkit, not one section of its hull (a model such as `…_MidBack`): the hull plating is followed from below the waterline along the whole hull.
 
 Without a model that shows the texture, the areas are found by colour alone, and a colour on the hull sides and on the deck is one area.
+
+### Gloss, metal, and depth
+
+A color texture of the game (`<name>_a`) has a gloss and metal map (`<name>_mg`) and a normal map (`<name>_n`) beside it, each a group of `.dd0` to `.dds` files. Add the color texture from the folder the game files were unpacked to, with its `_mg` and `_n` files next to it. The maps are read from those files only, never from a model file.
+
+In **Look**, each painted color area has three sliders once the maps are found:
+
+| Slider | Range | Map | Effect |
+|---|---|---|---|
+| **Gloss** | −1 to 1 | `_mg`, red | Below 0 toward matte, above 0 toward full gloss. The variation of the original is kept: each pixel moves its share of the way. |
+| **Metal** | −1 to 1 | `_mg`, green | Below 0 toward no metal, above 0 toward full metal, as for gloss. |
+| **Depth of the pattern** | 0 to 1 | `_n`, red and green | The edges of the fill read as steps in the plating: the change of brightness the skin makes is turned into a slope and added to the normals of the original. |
+
+A note above the areas says which maps are next to the texture. The 3D preview shows the changed maps on the meshes of the texture.
+
+A build writes a map only when an area changes it: `_mg` when an area has a gloss or metal other than 0, `_n` when an area has a depth above 0. The files go to the path of the color texture inside `res_mods`, with `_mg` or `_n` in place of `_a`. Each file is a copy of its original:
+
+- The header is copied byte for byte, and the format, size, and mip count stay as they are.
+- Each level of the file is decoded, changed at its own size, and encoded again. Blocks of 4 by 4 pixels that the change leaves as they were keep the bytes of the original.
+- Blue and alpha of `_mg`, and blue and alpha of `_n`, are not edited. In the blocks that are encoded again they shift by the error of the format: on average less than 2 levels of 255 in a test with one ship.
+- A map in a format that cannot be written (any other than BC1, BC3, BC7, or uncompressed BGRA) stops the build with its file name. Nothing is converted.
+
+The channels were read from the files of one cruiser: in `_mg` red is gloss (the inverse of the roughness of the WoWS Toolkit export) and green is metal; blue is a mask whose meaning is not known. In `_n` red and green hold X and Y of the normal and equal the normal map of the export; blue is not the Z of the normal and is kept.
 
 ### Stamps and ship parts
 
@@ -418,7 +442,9 @@ Pushing a tag named `v<version>` runs the workflow, then publishes the built exe
 
 ## Limitations
 
-- BC7 textures cannot be imported. Convert them to PNG or DXT5 first.
+- BC7 is written in two of its eight modes: one set of endpoints with alpha (mode 6), or two subsets of opaque pixels (mode 3). A block of the original in another mode keeps its bytes unless the change reaches it.
+- Gloss, metal, and depth were not checked in the game. The direction of the Y axis of the game's normal maps was not checked: the steps of the pattern may read as lowered where they should read as raised.
+- The meaning of the blue channel of `_mg` and `_n` is not known. It is kept, within the error of the format in the blocks that change.
 - The built-in hulls are generic shapes. They do not match the UV layout of game textures; import the ship's model for that.
 - The preview does not use the game's engine. Lighting, water, and sky are separate implementations and differ from the client.
 - Ship reflections, ambient occlusion, and bloom were checked on the Windows software rasterizer with the built-in hulls. They have not been run on a graphics adapter yet.
