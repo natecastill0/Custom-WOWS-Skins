@@ -547,6 +547,40 @@ public sealed partial class StudioViewModel
     private sealed record SheetBuild(string Title, SkinRecipe Recipe, PixelBuffer? Base, IslandMap? Islands, SurfaceMap? Surfaces, string Relative,
         IReadOnlyList<GameTextureSet.GroupFile> Plan, int Width, int Height);
 
+    /// <summary>
+    /// Writes the gloss and metal map and the normal map of a texture when a painted area changes them: changed copies
+    /// of the files of the game next to the source texture, each with the header, format, size, and mip count of its
+    /// original. A map that no area changes is not written.
+    /// </summary>
+    /// <exception cref="NotSupportedException">A map uses a format that cannot be written. Nothing is converted.</exception>
+    private static List<BuiltTexture> BuildMaps(SheetBuild job, PixelBuffer skin, StringBuilder log)
+    {
+        var result = new List<BuiltTexture>();
+        var regions = job.Recipe.RegionMask ? job.Recipe.Regions : [];
+        if (job.Base is not { } color || job.Recipe.BaseTexturePath is not { } path) return result;
+        foreach (var (suffix, changes, name) in new[]
+                 {
+                     (SurfaceFinish.GlossSuffix, SurfaceFinish.ChangesFinish(regions), "gloss and metal map"),
+                     (SurfaceFinish.NormalSuffix, SurfaceFinish.ChangesDepth(regions), "normal map"),
+                 })
+        {
+            if (!changes) continue;
+            var files = SurfaceFinish.MapFiles(path, suffix);
+            if (files.Count == 0 || SurfaceFinish.MapPath(job.Relative, suffix) is not { } relative)
+            {
+                log.AppendLine($"  {name} not written: no {suffix} files next to {Path.GetFileName(path)}");
+                continue;
+            }
+            var watch = Stopwatch.StartNew();
+            var written = suffix == SurfaceFinish.GlossSuffix
+                ? SurfaceFinish.EditGroup(files, level => SurfaceFinish.GlossMetal(level, color, regions, job.Surfaces))
+                : SurfaceFinish.EditGroup(files, level => SurfaceFinish.Depth(level, color, skin, regions, job.Surfaces));
+            log.AppendLine($"  {name} changed in {watch.Elapsed.TotalSeconds:0.0} s");
+            result.Add(new BuiltTexture(relative, written));
+        }
+        return result;
+    }
+
     /// <summary>One built texture: where it goes inside res_mods and its files by extension.</summary>
     private sealed record BuiltTexture(string Relative, Dictionary<string, byte[]> Files);
 
@@ -646,6 +680,16 @@ public sealed partial class StudioViewModel
                     }
                     built.Add(new BuiltTexture(job.Relative, files));
                     log.AppendLine($"{job.Title}: {job.Width} × {job.Height}, painted in {painted:0.0} s, encoded in {watch.Elapsed.TotalSeconds:0.0} s");
+                    var maps = BuildMaps(job, image, log);
+                    built.AddRange(maps);
+                    foreach (var map in maps)
+                    {
+                        foreach (var file in SkinPackage.Files(map.Relative, map.Files))
+                        {
+                            rows.Add(new BuildFileRow(SkinPackage.Root + "/" + file.RelativePath, $"{Megabytes(file.Data.LongLength)} · changed copy of the original"));
+                            log.AppendLine($"  {Path.GetFileName(file.RelativePath)}  {Megabytes(file.Data.LongLength)}  changed copy of the original");
+                        }
+                    }
                     foreach (var file in SkinPackage.Files(job.Relative, files))
                     {
                         string extension = Path.GetExtension(file.RelativePath);

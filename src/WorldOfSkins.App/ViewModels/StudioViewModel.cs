@@ -54,6 +54,15 @@ public sealed partial class StudioViewModel : ObservableObject
         /// <summary>The preview rendered last.</summary>
         public BitmapSource? Image;
 
+        /// <summary>The gloss and metal map and the normal map of the game next to the source texture, at preview size.</summary>
+        public PixelBuffer? GlossOriginal, NormalOriginal;
+
+        /// <summary>The source texture whose maps <see cref="GlossOriginal"/> and <see cref="NormalOriginal"/> hold.</summary>
+        public string? MapsOf;
+
+        /// <summary>The changed maps for the 3D preview, or null when the skin leaves them as they are.</summary>
+        public SurfacePreview? Finish;
+
         /// <summary>The texture without the skin, made when the skin is first hidden.</summary>
         public BitmapSource? Bare;
 
@@ -795,6 +804,7 @@ public sealed partial class StudioViewModel : ObservableObject
             Show(state, ImageIO.ToBitmap(full));
             state.Dirty = false;
             OverlayVersion++;
+            await UpdateFinishAsync(state, snapshot.ForSheet(active), basePreview, full, surfaces, token);
 
             for (int i = 0; i < states.Count; i++)
             {
@@ -813,6 +823,7 @@ public sealed partial class StudioViewModel : ObservableObject
                 if (token.IsCancellationRequested) return;
                 Show(other, ImageIO.ToBitmap(image));
                 other.Dirty = false;
+                await UpdateFinishAsync(other, recipe, preview, image, parts, token);
             }
         }
         catch (OperationCanceledException) { }
@@ -850,6 +861,8 @@ public sealed partial class StudioViewModel : ObservableObject
     /// <summary>Hands the previews of the textures that are not being edited to the 3D preview.</summary>
     private void PublishSkins()
     {
+        // The changed maps follow the same textures: a removed texture takes its maps with it.
+        PublishSurfaceMaps();
         var map = new Dictionary<string, BitmapSource>(StringComparer.Ordinal);
         var active = Active;
         foreach (var state in _states)
@@ -923,6 +936,7 @@ public sealed partial class StudioViewModel : ObservableObject
         }
         Texture = null;
         ExtraSkins = new Dictionary<string, BitmapSource>();
+        SurfaceMaps = new Dictionary<string, SurfacePreview>();
     }
 
     private void RebuildAllItems()

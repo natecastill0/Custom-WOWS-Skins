@@ -116,6 +116,7 @@ public sealed unsafe class SceneRenderer : IDisposable
         internal ID3D11ShaderResourceView? AlbedoSrv;
         internal int AlbedoWidth, AlbedoHeight;
         internal Dictionary<string, SkinTexture> ExtraSkins { get; } = new(StringComparer.Ordinal);
+        internal Dictionary<string, (SkinTexture? Normal, SkinTexture? MetalRough)> Maps { get; } = new(StringComparer.Ordinal);
 
         /// <summary>Transform from model coordinates to the scene.</summary>
         public Matrix4x4 World { get; internal set; } = Matrix4x4.Identity;
@@ -143,6 +144,8 @@ public sealed unsafe class SceneRenderer : IDisposable
             AlbedoTexture?.Dispose(); AlbedoTexture = null;
             foreach (var skin in ExtraSkins.Values) skin.Dispose();
             ExtraSkins.Clear();
+            foreach (var (normal, metalRough) in Maps.Values) { normal?.Dispose(); metalRough?.Dispose(); }
+            Maps.Clear();
             foreach (var material in Materials.Values) material.Dispose();
             Materials.Clear();
             Model = null;
@@ -414,6 +417,32 @@ public sealed unsafe class SceneRenderer : IDisposable
     public void RemoveExtraSkin(string key)
     {
         if (_extraSkins.Remove(key, out var skin)) skin.Dispose();
+    }
+
+    /// <summary>Texture keys whose normal map or metal and roughness map is replaced.</summary>
+    public IReadOnlyCollection<string> MapKeys => _scene.Maps.Keys;
+
+    /// <summary>
+    /// Replaces the normal map and the metal and roughness map of the materials with the given texture key. Pixels are
+    /// BGRA, 8 bits per channel, linear, laid out as in glTF. A null map keeps the map of the model.
+    /// </summary>
+    public void SetMaps(string key, PixelBuffer? normal, PixelBuffer? metalRough)
+    {
+        RemoveMaps(key);
+        SkinTexture? Make(PixelBuffer? map)
+        {
+            if (map is null) return null;
+            var (texture, view) = CreateMippedTexture(Format.B8G8R8A8_UNorm, map.Width, map.Height, map.Data);
+            return new SkinTexture(texture, view, map.Width, map.Height);
+        }
+        _scene.Maps[key] = (Make(normal), Make(metalRough));
+    }
+
+    public void RemoveMaps(string key)
+    {
+        if (!_scene.Maps.Remove(key, out var maps)) return;
+        maps.Normal?.Dispose();
+        maps.MetalRough?.Dispose();
     }
 
     /// <summary>Uploads the ship geometry and places it in the scene, scaled to metres and floating at its waterline.</summary>
@@ -760,17 +789,22 @@ public sealed unsafe class SceneRenderer : IDisposable
                 bool textured = skinned || gpu.Base is not null;
                 if (extra is not null) albedo = extra.View;
                 else if (!skinned && gpu.Base is not null) albedo = gpu.Base;
-                normalMap = gpu.Normal ?? _neutralSrv;
-                metalRoughMap = gpu.MetalRough ?? _neutralSrv;
+                // The maps of the game changed by the skin take the place of the maps of the model.
+                _scene.Maps.TryGetValue(material.TextureKey, out var maps);
+                var normalView = maps.Normal?.View ?? gpu.Normal;
+                var metalRoughView = maps.MetalRough?.View ?? gpu.MetalRough;
+                normalMap = normalView ?? _neutralSrv;
+                metalRoughMap = metalRoughView ?? _neutralSrv;
                 var factor = material.BaseColorFactor;
                 constants = new ObjectConstants
                 {
                     BaseColor = new Vector4(factor.R, factor.G, factor.B, textured ? 1 : 0),
-                    // Painted steel when the model carries no metallic-roughness map.
-                    Finish = gpu.MetalRough is null && material.Metallic >= 1 && material.Roughness >= 1
+                    // Painted steel when the model carries no metallic-roughness map. A map of the game is read as it is.
+                    Finish = maps.MetalRough is not null ? new Vector4(1, 1, 0, 0)
+                        : metalRoughView is null && material.Metallic >= 1 && material.Roughness >= 1
                         ? new Vector4(0.52f, 0, 0, 0)
                         : new Vector4(material.Roughness, material.Metallic, 0, 0),
-                    Flags = new Vector4(gpu.Normal is null ? 0 : 1, gpu.MetalRough is null ? 0 : 1, skinned ? 0 : material.AlphaCutoff, blended ? 1 : 0),
+                    Flags = new Vector4(normalView is null ? 0 : 1, metalRoughView is null ? 0 : 1, skinned ? 0 : material.AlphaCutoff, blended ? 1 : 0),
                 };
             }
             _context.PSSetShaderResource(0, albedo);

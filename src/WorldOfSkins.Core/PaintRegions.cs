@@ -12,8 +12,27 @@ namespace WorldOfSkins.Core;
 /// Part of the ship the area lies on, when the areas were taken from a ship model: the area covers this colour on
 /// that part only. <see cref="ShipSurface.None"/> for an area found by its colour alone.
 /// </param>
+/// <param name="Gloss">
+/// Change of the gloss of a painted area, -1 to 1: toward matte below 0, toward full gloss above. The variation of the
+/// original map is kept. 0 leaves the gloss and metal map as it is.
+/// </param>
+/// <param name="Metal">Change of the metal of a painted area, -1 to 1, as for <paramref name="Gloss"/>.</param>
+/// <param name="Depth">
+/// Strength, 0 to 1, of the relief that the fill of a painted area gives the normal map: its edges and shading
+/// read as raised and lowered plating. 0 leaves the normal map as it is.
+/// </param>
 public readonly record struct PaintRegion(Rgb Color, bool Paint, double Share = 0, FillKind Fill = FillKind.Pattern,
-    int Image = 0, Rgb Tint = default, string? Label = null, ShipSurface Surface = ShipSurface.None);
+    int Image = 0, Rgb Tint = default, string? Label = null, ShipSurface Surface = ShipSurface.None,
+    double Gloss = 0, double Metal = 0, double Depth = 0)
+{
+    /// <summary>True when the area changes the gloss and metal map (<c>_mg</c>) of its texture.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ChangesFinish => Paint && (Gloss != 0 || Metal != 0);
+
+    /// <summary>True when the area changes the normal map (<c>_n</c>) of its texture.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ChangesDepth => Paint && Depth > 0;
+}
 
 /// <summary>
 /// Splits a source texture into colour areas so a pattern can be painted on some of them, such as the hull paint,

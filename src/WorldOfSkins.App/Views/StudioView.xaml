@@ -102,7 +102,7 @@
                 </Border.Background>
                 <Grid x:Name="PreviewContent" SizeChanged="OnPreviewSizeChanged">
                     <c:ShipViewport x:Name="Viewport" Model="{Binding Model}" Texture="{Binding Texture}"
-                                    ExtraSkins="{Binding ExtraSkins}" PickOnDrag="{Binding PickOnModel}"
+                                    ExtraSkins="{Binding ExtraSkins}" SurfaceMaps="{Binding SurfaceMaps}" PickOnDrag="{Binding PickOnModel}"
                                     DeckColor="{Binding Recipe.DeckColor}" PaintDecks="{Binding Recipe.PaintDecks}"
                                     AutoRotate="{Binding AutoRotate}" SkinTarget="{Binding PreviewSkinTarget}"
                                     Water="{Binding ShowWater}" Floor="{Binding ShowFloor}" LightAngle="{Binding LightAngle}"
@@ -596,6 +596,8 @@
                                             ToolTip="Finds the areas of this texture again, by color alone. What each area is filled with is set again."
                                             Visibility="{Binding CanFindAreasByColor, Converter={StaticResource BoolToVis}}" />
                                 </StackPanel>
+                                <TextBlock x:Name="FinishNoteText" Style="{StaticResource StudioHelp}" Text="{Binding FinishNote}" TextWrapping="Wrap" Margin="0,0,0,8"
+                                           Visibility="{Binding HasFinishNote, Converter={StaticResource BoolToVis}}" />
                                 <CheckBox Content="Fill by area" IsChecked="{Binding Recipe.RegionMask}"
                                           ToolTip="Off: the generated pattern covers the whole texture." Margin="0,0,0,8" />
                                 <ItemsControl x:Name="AreaList" ItemsSource="{Binding AreaRows}" Focusable="False">
@@ -639,6 +641,15 @@
                                                         <c:ColorSwatch Grid.Column="1" Width="48" Height="32" Margin="8,0,0,0" Color="{Binding Tint}" ToolTip="Color of the area"
                                                                        Visibility="{Binding IsColor, Converter={StaticResource BoolToVis}}" />
                                                     </Grid>
+                                                    <StackPanel Margin="0,8,0,0" Visibility="{Binding ShowFinish, Converter={StaticResource BoolToVis}}">
+                                                        <c:ParamSlider Label="Gloss (matte to glossy)" Value="{Binding Gloss}" Minimum="-1" Maximum="1" Format="+0.00;-0.00;0"
+                                                                       ToolTip="Changes the gloss and metal map (_mg) for this area: below 0 toward matte, above 0 toward glossy. 0 leaves it as it is." />
+                                                        <c:ParamSlider Label="Metal" Value="{Binding Metal}" Minimum="-1" Maximum="1" Format="+0.00;-0.00;0"
+                                                                       ToolTip="Changes the metal of this area in the gloss and metal map (_mg). 0 leaves it as it is." />
+                                                    </StackPanel>
+                                                    <c:ParamSlider Label="Depth of the pattern" Value="{Binding Depth}" Minimum="0" Maximum="1" Format="0.00" Margin="0,4,0,0"
+                                                                   Visibility="{Binding ShowDepth, Converter={StaticResource BoolToVis}}"
+                                                                   ToolTip="Gives the edges of the fill a relief in the normal map (_n). 0 leaves the normal map as it is." />
                                                     <StackPanel Visibility="{Binding IsColor, Converter={StaticResource BoolToVis}}">
                                                         <ItemsControl ItemsSource="{Binding Swatches}" Focusable="False" Margin="0,8,0,0"
                                                                       Visibility="{Binding ShowSwatches, Converter={StaticResource BoolToVis}}">

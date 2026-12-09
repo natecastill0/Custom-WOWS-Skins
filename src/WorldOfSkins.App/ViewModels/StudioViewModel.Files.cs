@@ -786,6 +786,7 @@ public sealed partial class StudioViewModel
         var regions = Recipe.Regions;
         var options = FillOptions(outline: false);
         var groups = new List<(string? Label, List<int> Indices)>();
+        bool canFinish = CanSetFinish, canDepth = CanSetDepth;
         for (int i = 0; i < regions.Length; i++)
         {
             string? label = regions[i].Label;
@@ -800,8 +801,10 @@ public sealed partial class StudioViewModel
             string detail = share > 0 ? $"{Math.Max(1, Math.Round(share * 100)):0}% of the texture" : "";
             // An area without a name of its own is called by its colour. The hex value follows in the detail line.
             if (label is null) detail = detail.Length > 0 ? $"{detail} · {first.Color.ToHex()}" : first.Color.ToHex();
-            rows.Add(new AreaRow(label ?? ColorNames.Describe(first.Color), detail, indices.Select(i => regions[i].Color).ToList(), indices, false,
-                options, Pick(options, first.Paint, first.Fill, first.Image), first.Tint, _swatches, OnAreaChanged));
+            var row = new AreaRow(label ?? ColorNames.Describe(first.Color), detail, indices.Select(i => regions[i].Color).ToList(), indices, false,
+                options, Pick(options, first.Paint, first.Fill, first.Image), first.Tint, _swatches, OnAreaChanged);
+            row.SetFinish(first.Gloss, first.Metal, first.Depth, canFinish, canDepth);
+            rows.Add(row);
         }
 
         var outlineOptions = FillOptions(outline: true);
@@ -849,6 +852,7 @@ public sealed partial class StudioViewModel
                     Paint = row.Fill.Paint, Tint = row.Tint,
                     Fill = row.Fill.Paint ? row.Fill.Kind : regions[i].Fill,
                     Image = row.Fill.Paint && row.Fill.Kind == FillKind.Image ? row.Fill.Image : regions[i].Image,
+                    Gloss = row.Gloss, Metal = row.Metal, Depth = row.Depth,
                 };
             }
             Recipe.Regions = regions;

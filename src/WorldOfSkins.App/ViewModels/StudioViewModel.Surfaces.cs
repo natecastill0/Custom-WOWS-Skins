@@ -59,6 +59,10 @@ public sealed partial class StudioViewModel
         Raise(nameof(CanFindAreasByColor));
         Raise(nameof(AreasNote));
         Raise(nameof(HasAreasNote));
+        Raise(nameof(CanSetFinish));
+        Raise(nameof(CanSetDepth));
+        Raise(nameof(FinishNote));
+        Raise(nameof(HasFinishNote));
         CommandManager.InvalidateRequerySuggested();
     }
 
