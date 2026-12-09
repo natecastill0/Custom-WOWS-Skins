@@ -1248,6 +1248,52 @@ public partial class App : Application
             }
             Capture(window, Path.Combine(folder, "Studio-reopened.png"));
 
+            // The textures of the model: the deckhouse is missing from the skin now. Its row tints its mesh, a
+            // search of the unpacked folder adds it, and one fill is set for the paint of both textures.
+            string modelTextures;
+            {
+                var items = studio.ModelTextureItems;
+                bool texturesListed = items.Count == 2 && items[0].Key == ship && items[0].IsAdded && items[1].Key == ship + "_DeckHouse" && !items[1].IsAdded
+                    && studio.ModelTexturesSummary.StartsWith("1 of 2 textures", StringComparison.Ordinal);
+                studio.SelectedModelTexture = items.Count == 2 ? items[1] : null;
+                var marked = studio.MarkedTextureParts;
+                bool tinted = marked is { Count: 1 } && marked.Single().Material?.TextureKey == ship + "_DeckHouse";
+                FindByName<Expander>(window, "ModelTexturesSection")?.BringIntoView();
+                await Task.Delay(1500);
+                Capture(window, Path.Combine(folder, "Studio-model-textures.png"));
+
+                int found = await studio.AddMissingTexturesAsync(Path.Combine(work, "unpacked"));
+                await Task.Delay(4000);
+                main.NoticeOpen = false;
+                bool added = found == 1 && studio.Recipe.SheetCount == 2 && studio.ModelTextureItems.All(i => i.IsAdded)
+                    && studio.ModelTexturesSummary.StartsWith("The skin covers all 2", StringComparison.Ordinal) && studio.ExtraSkins.Count == 1;
+
+                studio.TickAddedTexturesCommand.Execute(null);
+                studio.BulkFill = studio.BulkFillOptions[0];
+                studio.ApplyBulkFillCommand.Execute(null);
+                await Task.Delay(2500);
+                main.NoticeOpen = false;
+                bool kept = Enumerable.Range(0, studio.Recipe.SheetCount).All(i => !studio.Recipe.SheetAt(i).Regions.Any(r => r.Paint));
+                studio.BulkFill = studio.BulkFillOptions.First(o => o.Paint && o.Kind == FillKind.Pattern);
+                studio.ApplyBulkFillCommand.Execute(null);
+                await Task.Delay(2500);
+                main.NoticeOpen = false;
+                bool paintedAgain = Enumerable.Range(0, studio.Recipe.SheetCount)
+                    .All(i => studio.Recipe.SheetAt(i).Regions.Any(r => r.Paint && r.Fill == FillKind.Pattern))
+                    && studio.ModelTextureItems.All(i => i.Fill?.Name == "Generated pattern");
+                FindByName<Expander>(window, "ModelTexturesSection")?.BringIntoView();
+                await Task.Delay(1500);
+                Capture(window, Path.Combine(folder, "Studio-model-textures-filled.png"));
+                modelTextures = string.Join(", ", studio.ModelTextureItems.Select(i => $"{i.Key} {i.Status} ({i.Fill?.Name})"));
+                if (!texturesListed || !tinted || !added || !kept || !paintedAgain)
+                {
+                    Fail($"The textures of the model failed. Listed with the deckhouse missing: {texturesListed} ({string.Join(", ", items.Select(i => $"{i.Key} {i.Status}"))}; "
+                        + $"{studio.ModelTexturesSummary}). Its mesh tinted: {tinted} ({marked?.Count ?? 0} meshes). Added from the folder: {added} ({found}). "
+                        + $"Paint of both kept: {kept}. Painted with the pattern again: {paintedAgain} ({modelTextures}).");
+                    return;
+                }
+            }
+
             // The picture of the Studio preview before the Models page draws a model of its own with the same
             // graphics device. It is compared with the picture after the visit, at the end.
             bool studioWater = studio.ShowWater;
@@ -1502,6 +1548,7 @@ public partial class App : Application
             WriteSmokeResult(folder, "OK\n" + Controls.ShipViewport.Status + $"\nregions {regionCount}, painted {painted}"
                 + $"\nmodels {studio.ModelFiles.Count}, hull parts {hullParts}, deckhouse parts {houseParts}"
                 + $"\nareas from the model: {areasByModel}"
+                + $"\ntextures of the model: {modelTextures}"
                 + $"\n{meshViews}"
                 + $"\nbuilt {builtFiles} files\n" + buildLog
                 + "\nmodel preview: " + modPreview + $"; Studio preview {studioChanged:0.00}% differs after"

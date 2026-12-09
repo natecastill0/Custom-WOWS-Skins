@@ -676,3 +676,65 @@ public sealed class MeshItem(MeshInfo info, MeshPart part, Action<MeshItem> chan
     /// <summary>Reads the state again after the part was changed from outside.</summary>
     public void Refresh() => Raise(nameof(Shown));
 }
+
+/// <summary>One color texture of the loaded model in the Files step, with the texture of the skin that covers it.</summary>
+public sealed class ModelTextureItem : ObservableObject
+{
+    private readonly Action<ModelTextureItem> _fillChanged, _ticked;
+    private FillOption? _fill;
+    private bool _isTicked;
+
+    public ModelTextureItem(ModelTexture texture, int sheetIndex, IReadOnlyList<FillOption> options, FillOption? fill, bool ticked,
+        Action<ModelTextureItem> fillChanged, Action<ModelTextureItem> tickedChanged)
+    {
+        Texture = texture;
+        SheetIndex = sheetIndex;
+        Options = options;
+        _fill = fill;
+        _isTicked = ticked && sheetIndex >= 0;
+        _fillChanged = fillChanged;
+        _ticked = tickedChanged;
+    }
+
+    public ModelTexture Texture { get; }
+    public string Key => Texture.Key;
+
+    /// <summary>Index of the texture of the skin that covers this texture of the model, or -1.</summary>
+    public int SheetIndex { get; }
+
+    public bool IsAdded => SheetIndex >= 0;
+    public string Status => IsAdded ? "Added" : "Missing";
+
+    public string Detail => $"{Texture.Parts.Count} mesh{(Texture.Parts.Count == 1 ? "" : "es")} · {Texture.Triangles:N0} triangles"
+                            + (Texture.Shared ? " · gun or equipment" : "");
+
+    /// <summary>Says that the game can use the texture on other ships, for gun and equipment textures that are added.</summary>
+    public string SharedNote => Texture.Shared && IsAdded ? "The game may use this texture on other ships too: the skin changes it there as well." : "";
+    public bool HasSharedNote => SharedNote.Length > 0;
+
+    public IReadOnlyList<FillOption> Options { get; }
+
+    /// <summary>What the paint of the texture is filled with. Only for an added texture.</summary>
+    public FillOption? Fill
+    {
+        get => _fill;
+        set
+        {
+            if (value is null || !IsAdded || !Set(ref _fill, value)) return;
+            _fillChanged(this);
+        }
+    }
+
+    /// <summary>True to include the texture in a fill set for several textures.</summary>
+    public bool IsTicked
+    {
+        get => _isTicked;
+        set
+        {
+            if (!Set(ref _isTicked, value && IsAdded)) return;
+            _ticked(this);
+        }
+    }
+
+    public override string ToString() => Key;
+}

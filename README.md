@@ -32,6 +32,7 @@ The screenshot is captured by the smoke test on a build machine without a graphi
 - Import of ship textures (DDS, PNG, JPEG, BMP, TIFF)
 - Import of a ship model (binary glTF `.glb` or Wavefront OBJ) to preview the skin on the ship's own geometry and UV layout. GLB files keep their base colour, normal, and metallic-roughness textures. The armour model of a ship export starts hidden.
 - Mesh list for GLB models: every mesh with its name, node path, triangle count, material, and texture size; flags for the armour model, meshes without a texture, levels of detail, duplicates, and overlapping meshes; show and hide per mesh or in bulk; select in the list or by a click on the ship; views of the preview with a colour per mesh and with the triangles as lines; a copy of the model file without the hidden meshes
+- Textures of the model: every color texture of a loaded GLB model, the hull and each gun, radar, and fitting, marked **Added** or **Missing**. A row tints the meshes that show its texture. **Add missing from folder** adds the color textures the skin lacks from a folder of unpacked game files. The paint of each texture, or of several ticked textures at once, takes a pattern image, the generated pattern, a single color, or the original.
 - Models folder: every `.glb` file in the folder is listed in Studio. The model whose file name fits an added texture is loaded with it.
 - Ship model mods (experimental, not checked in the game): opens a ship mod folder the game extracted, hides parts of the ship, adds parts from `.glb` or `.obj` files, and writes the `.visual`, `.geometry`, `.mfm`, and texture files of the mod, with the files of the game kept for a restore. A 3D preview shows the ship with the hidden parts taken out and the part files in place before anything is written.
 - Build to the game's `res_mods` folder, to a ZIP file, or to a folder, with a progress bar that names the texture being built, a log, and a list of the files written
@@ -132,6 +133,21 @@ In the Texture view, click an area to select it, drag it to move it, and drag a 
 The areas are painted in their order: over the colour areas and the generated pattern, and under the stamps. A later area covers an earlier one. An area has hard edges and does not cut off stamps.
 
 A build writes the texture with the header and the byte size of the original files, as for every other texture of the skin.
+
+### Textures of the model
+
+A ship export shows the hull with one color texture and each gun, radar, and fitting with a texture of its own. A build writes only the textures added to the skin: the other parts keep their game texture and stay gray in a skin that covers the hull alone.
+
+With a GLB model loaded, **Files → Textures of the model** lists every color texture the model shows, the textures of the ship first. Each row gives the number of meshes and triangles that show the texture, and **Added** or **Missing**.
+
+- Select a row to tint the meshes that show its texture amber in the 3D preview.
+- **Add missing from folder** asks for a folder of unpacked game files and searches it and its subfolders for `<name>_a.dd0` to `<name>_a.dds` of each missing texture, with or without the `_skinned` of the model's image name. Each texture found is added with its group of files, and its areas are found as for any other texture. Camouflage masks are skipped. A copy inside `res_mods` is taken only when the folder holds no other copy. The search reads at most 1,000,000 files.
+- The list under each added texture sets what its paint is filled with: **Keep the original**, **Generated pattern**, a pattern image, or **Single color**. The paint is the set of areas painted at the time; when none is, the main paint of the hull sides, superstructure, and equipment, or the likely hull paint of areas found by color. The other areas of the texture stay as they are, and the areas count as changed by hand afterwards.
+- Tick several added textures, pick a fill under **Fill for the paint of the ticked textures**, and select **Apply to ticked**. **Tick all added** and **Clear ticks** set the ticks of the whole list.
+- A gun, radar, or fitting texture (a name such as `BGM037_6in45_MK_XII` or `BRS038_Radar_Type_79`) carries a note: the game may use it on other ships too, and the skin changes it there as well. **Build → Where each texture goes** repeats the note.
+- The images stored in the model file are shown in the preview only. They are never added to the skin or written as game files.
+
+The path inside `res_mods` of each added texture is read from its unpacked folder. A texture outside a `content` folder gets a path guessed from its name, or none, and **Where each texture goes** opens with a note before the build.
 
 ### Models folder
 
@@ -409,7 +425,8 @@ Pushing a tag named `v<version>` runs the workflow, then publishes the built exe
 - The camera positions look along one axis with a perspective camera. There is no orthographic view, and the top view is tilted by one degree.
 - GLB import was checked with one WoWS Toolkit export (a battleship: 355,069 triangles, 83 materials) through the loader and the development rasterizer in `tools/RenderPreview`. The Direct3D preview has been run with the built-in hulls and with a generated model of two boxes with two textures, not with a ship export. Normal maps are read with the glTF convention (+Y up).
 - Without a model, colour areas are found by colour alone. Parts of a texture that share the colour of the hull paint are painted with it. The detection was checked with the hull and deckhouse textures of one ship.
-- The areas by the parts of the ship were checked with generated ships only: the built-in hulls and a hull with a deckhouse on two textures. They have not been run with the model of a ship from the game. The hull plating is the set of triangles joined edge to edge from below the waterline, so a wall that shares an edge with the plating counts as hull side, and a deck is a face that points up at or above the waterline. Guns and equipment are the parts outside the `Hull` group of a WoWS Toolkit export; a model without that group has none.
+- **Textures of the model** was checked with generated ships by the unit tests and the smoke test, and its list and folder search with the model and unpacked hull texture of one cruiser on a development machine (79 textures: the hull and 78 of guns and fittings). The game file names of gun and fitting textures were not checked: the search accepts `<name>_a` with and without `_skinned`. Paths inside `res_mods` guessed for gun textures were not checked in the game.
+- The areas by the parts of the ship were checked with generated ships (the built-in hulls and a hull with a deckhouse on two textures) and, through `tools/RenderPreview surfaces`, with the model and hull texture of one cruiser from the game. They have not been run in the app with a ship from the game. The hull plating is the set of triangles joined edge to edge from below the waterline, so a wall that shares an edge with the plating counts as hull side, and a deck is a face that points up at or above the waterline. Guns and equipment are the parts outside the `Hull` group of a WoWS Toolkit export; a model without that group has none.
 - A camouflage mask is recognised by its name (`<ship>_camo_<number>`). A mask under another name is taken as a skin texture.
 - An area added by hand is a rectangle along the edges of the texture. It cannot be turned, and it does not follow the outline of a part of the ship.
 - The areas added by hand have no undo. Moving and sizing them with the pointer is checked through the code behind the pointer, not with a mouse.
