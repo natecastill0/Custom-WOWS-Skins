@@ -237,7 +237,7 @@ public static class PaintRegions
     /// <summary>
     /// The areas that hold the paint of a texture: the areas that are painted now. When none is, the areas the app
     /// would paint: the main paint of the hull sides, the superstructure, and the equipment, or the likely hull paint
-    /// of areas found by colour alone.
+    /// of areas found by color alone.
     /// </summary>
     public static bool[] PaintOf(IReadOnlyList<PaintRegion> regions)
     {
