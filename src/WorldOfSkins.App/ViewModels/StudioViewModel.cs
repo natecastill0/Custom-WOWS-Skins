@@ -617,7 +617,6 @@ public sealed partial class StudioViewModel : ObservableObject
             // The skin of a texture that has not been rendered yet arrives with its render.
             if (Shown(Active) is { } image) Texture = image;
             PublishSkins();
-            PublishSurfaceMaps();
         }
     }
 
@@ -862,6 +861,8 @@ public sealed partial class StudioViewModel : ObservableObject
     /// <summary>Hands the previews of the textures that are not being edited to the 3D preview.</summary>
     private void PublishSkins()
     {
+        // The changed maps follow the same textures: a removed texture takes its maps with it.
+        PublishSurfaceMaps();
         var map = new Dictionary<string, BitmapSource>(StringComparer.Ordinal);
         var active = Active;
         foreach (var state in _states)

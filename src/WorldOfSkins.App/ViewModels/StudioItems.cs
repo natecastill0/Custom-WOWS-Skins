@@ -152,7 +152,7 @@ public sealed class AreaRow : ObservableObject
 
     public bool IsPainted => _fill.Paint;
 
-    // ---- Gloss, metal, and depth of a painted colour area ----
+    // ---- Gloss, metal, and depth of a painted color area ----
 
     private double _gloss, _metal, _depth;
     private bool _canFinish, _canDepth;
@@ -184,10 +184,10 @@ public sealed class AreaRow : ObservableObject
         set { if (Set(ref _depth, Math.Clamp(Math.Round(value, 2), 0, 1))) _changed(this); }
     }
 
-    /// <summary>True for a painted colour area of a texture with a gloss and metal map next to it.</summary>
+    /// <summary>True for a painted color area of a texture with a gloss and metal map next to it.</summary>
     public bool ShowFinish => !IsOutline && IsPainted && _canFinish;
 
-    /// <summary>True for a painted colour area of a texture with a normal map next to it.</summary>
+    /// <summary>True for a painted color area of a texture with a normal map next to it.</summary>
     public bool ShowDepth => !IsOutline && IsPainted && _canDepth;
 
     public bool IsColor => _fill.Paint && _fill.Kind == FillKind.Color;
