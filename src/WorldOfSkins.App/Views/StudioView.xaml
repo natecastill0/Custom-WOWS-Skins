@@ -106,7 +106,7 @@
                                     DeckColor="{Binding Recipe.DeckColor}" PaintDecks="{Binding Recipe.PaintDecks}"
                                     AutoRotate="{Binding AutoRotate}" SkinTarget="{Binding PreviewSkinTarget}"
                                     Water="{Binding ShowWater}" Floor="{Binding ShowFloor}" LightAngle="{Binding LightAngle}"
-                                    PartsVersion="{Binding PartsVersion}" SelectedPart="{Binding HighlightedPart}"
+                                    PartsVersion="{Binding PartsVersion}" SelectedPart="{Binding HighlightedPart}" MarkedParts="{Binding MarkedTextureParts}"
                                     MeshColors="{Binding PreviewMeshColors}" Wireframe="{Binding PreviewWireframe}"
                                     Visibility="{Binding Show3D, Converter={StaticResource BoolToVis}}" />
 
@@ -414,6 +414,72 @@
                                 <TextBlock Style="{StaticResource StudioHelp}" Margin="0,6,0,0"
                                            Text="Picked by file name, or by its picture when no name of the model fits. Textures of the model that the skin does not cover keep the images stored in the model." />
                             </StackPanel>
+                            <!-- Color textures of the loaded model, added to the skin or missing -->
+                            <Expander x:Name="ModelTexturesSection" Header="Textures of the model" IsExpanded="True" Margin="0,12,0,0"
+                                      Visibility="{Binding HasModelTextures, Converter={StaticResource BoolToVis}}">
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource StudioHelp}" TextWrapping="Wrap" Margin="0,0,0,8"
+                                               Text="Every color texture the model shows: the hull and each gun, radar, and fitting. A missing texture keeps the image stored in the model in the preview, and a build does not write it. Select a row to tint its meshes amber in the preview." />
+                                    <TextBlock x:Name="ModelTexturesSummaryText" Style="{StaticResource WosCaption}" Text="{Binding ModelTexturesSummary}"
+                                               TextWrapping="Wrap" Margin="0,0,0,8" />
+                                    <Button x:Name="AddMissingTexturesButton" Command="{Binding AddMissingTexturesCommand}" HorizontalAlignment="Left" Margin="0,0,0,4"
+                                            ToolTip="Pick a folder of unpacked game files. The color textures of the model that the skin lacks are added with their .dd0, .dd1, .dd2, and .dds files.">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Style="{StaticResource WosIcon}" Text="&#xE8F4;" Margin="0,0,8,0" />
+                                            <TextBlock Text="Add missing from folder" />
+                                        </StackPanel>
+                                    </Button>
+                                    <TextBlock Style="{StaticResource StudioHelp}" TextWrapping="Wrap" Margin="0,0,0,8"
+                                               Text="Searches the folder and its subfolders for &lt;name&gt;_a files of the missing textures only. Textures taken from the model file are never written as game files." />
+                                    <ListBox x:Name="ModelTextureList" ItemsSource="{Binding ModelTextureItems}" SelectedItem="{Binding SelectedModelTexture}"
+                                             MaxHeight="360" BorderThickness="1" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                             VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                                             VirtualizingPanel.ScrollUnit="Pixel" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                             AutomationProperties.Name="Textures of the model">
+                                        <ListBox.ItemContainerStyle>
+                                            <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+                                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                                <Setter Property="Padding" Value="6,4" />
+                                                <Setter Property="AutomationProperties.Name" Value="{Binding Key}" />
+                                            </Style>
+                                        </ListBox.ItemContainerStyle>
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <CheckBox IsChecked="{Binding IsTicked}" IsEnabled="{Binding IsAdded}" MinWidth="0" Padding="0" Margin="0,0,8,0"
+                                                              VerticalAlignment="Top" ToolTip="Include this texture when a fill is set for the ticked textures"
+                                                              AutomationProperties.Name="{Binding Key}" />
+                                                    <StackPanel Grid.Column="1">
+                                                        <TextBlock Text="{Binding Key}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Key}" />
+                                                        <TextBlock Style="{StaticResource WosCaption}" Text="{Binding Detail}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                                                        <ComboBox ItemsSource="{Binding Options}" SelectedItem="{Binding Fill}" HorizontalAlignment="Stretch" Margin="0,4,0,0"
+                                                                  Visibility="{Binding IsAdded, Converter={StaticResource BoolToVis}}"
+                                                                  ToolTip="What the paint of this texture is filled with. Its other areas stay as they are."
+                                                                  AutomationProperties.Name="Fill of the paint of this texture" />
+                                                        <TextBlock Text="{Binding SharedNote}" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0"
+                                                                   Foreground="{DynamicResource SystemFillColorCautionBrush}"
+                                                                   Visibility="{Binding HasSharedNote, Converter={StaticResource BoolToVis}}" />
+                                                    </StackPanel>
+                                                    <TextBlock Grid.Column="2" Text="{Binding Status}" Style="{StaticResource WosCaption}" Margin="8,0,0,0" VerticalAlignment="Top" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                    <TextBlock Text="Fill for the paint of the ticked textures" Margin="0,10,0,4" />
+                                    <ComboBox x:Name="BulkFillBox" ItemsSource="{Binding BulkFillOptions}" SelectedItem="{Binding BulkFill}" HorizontalAlignment="Stretch"
+                                              AutomationProperties.Name="Fill for the paint of the ticked textures" />
+                                    <WrapPanel Margin="0,8,0,0">
+                                        <Button Content="Apply to ticked" Command="{Binding ApplyBulkFillCommand}" Style="{DynamicResource AccentButtonStyle}" Margin="0,0,6,6" />
+                                        <Button Content="Tick all added" Command="{Binding TickAddedTexturesCommand}" Margin="0,0,6,6" />
+                                        <Button Content="Clear ticks" Command="{Binding ClearTickedTexturesCommand}" Margin="0,0,6,6" />
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Expander>
                             <Expander x:Name="ModelOptionsSection" Header="Models folder and options" Margin="0,12,0,0">
                                 <StackPanel>
                                     <TextBlock Text="Models folder" Margin="0,0,0,4" />

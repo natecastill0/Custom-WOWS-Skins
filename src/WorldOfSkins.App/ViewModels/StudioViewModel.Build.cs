@@ -519,6 +519,15 @@ public sealed partial class StudioViewModel
 
     private string SheetNote(SkinSheet sheet, SheetState state)
     {
+        string note = GroupNote(sheet, state);
+        // A gun of one ship is often the gun of others: the game loads the same file for all of them.
+        if (sheet.BaseTexturePath is { } path && ModelTextures.IsShared(Path.GetFileNameWithoutExtension(path)))
+            note += " This is a gun or equipment texture. The game may use it on other ships too, and the skin changes it there as well.";
+        return note;
+    }
+
+    private string GroupNote(SkinSheet sheet, SheetState state)
+    {
         var siblings = SiblingFiles(sheet);
         var plan = GroupPlan(sheet, state);
         var copied = plan.Where(f => f.Original is not null).Select(f => f.Extension).ToList();

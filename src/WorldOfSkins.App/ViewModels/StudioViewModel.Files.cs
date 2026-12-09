@@ -109,6 +109,7 @@ public sealed partial class StudioViewModel
         Raise(nameof(AreasTitle));
         Raise(nameof(HasTextures));
         Raise(nameof(PathsNeedCheck));
+        RebuildModelTextureItems();
     }
 
     /// <summary>

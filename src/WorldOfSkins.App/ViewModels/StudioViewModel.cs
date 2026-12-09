@@ -184,6 +184,7 @@ public sealed partial class StudioViewModel : ObservableObject
             Raise(nameof(HasNextStep));
             Raise(nameof(PickOnModel));
             Raise(nameof(HighlightedPart));
+            Raise(nameof(MarkedTextureParts));
             Raise(nameof(PreviewMeshColors));
             Raise(nameof(PreviewWireframe));
             OnStepChangedForAreas();
@@ -361,8 +362,12 @@ public sealed partial class StudioViewModel : ObservableObject
             if (model.HasAuthoredUvs && (!byTexture || target is not null))
             {
                 bool Shows(MeshPart part) => !byTexture || (part.Material is { Blend: false } material && material.TextureKey == target);
+                // A map finer than its texture tells nothing more. A gun texture is often 512 pixels or less, and a
+                // ship has dozens of them.
+                int longest = state.Base is { } image ? Math.Max(image.Width, image.Height) : SurfaceMapSize;
+                int islandSize = Math.Min(1024, longest), surfaceSize = Math.Min(SurfaceMapSize, longest);
                 var (map, surfaces) = await Task.Run(() =>
-                    (IslandMap.Build(model, Shows, 1024, token), SurfaceMap.Build(model, Shows, SurfaceMapSize, token)), token);
+                    (IslandMap.Build(model, Shows, islandSize, token), SurfaceMap.Build(model, Shows, surfaceSize, token)), token);
                 if (token.IsCancellationRequested) return;
                 state.Islands = map.Count > 0 ? map : null;
                 state.Surfaces = surfaces;
@@ -716,6 +721,7 @@ public sealed partial class StudioViewModel : ObservableObject
                 {
                     RebuildImageItems();
                     RebuildAreaRows();
+                    RebuildModelTextureItems();
                 }
                 MarkOthersDirty();
                 ScheduleRender();

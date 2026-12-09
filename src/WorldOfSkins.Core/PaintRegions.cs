@@ -216,6 +216,46 @@ public static class PaintRegions
     }
 
     /// <summary>
+    /// The areas that hold the paint of a texture: the areas that are painted now. When none is, the areas the app
+    /// would paint: the main paint of the hull sides, the superstructure, and the equipment, or the likely hull paint
+    /// of areas found by colour alone.
+    /// </summary>
+    public static bool[] PaintOf(IReadOnlyList<PaintRegion> regions)
+    {
+        var paint = regions.Select(r => r.Paint).ToArray();
+        if (paint.Any(p => p)) return paint;
+        for (int i = 0; i < regions.Count; i++)
+        {
+            var surface = regions[i].Surface;
+            paint[i] = Sides.Contains(surface) && regions[i].Label == SurfaceMap.Name(surface);
+        }
+        if (paint.Any(p => p)) return paint;
+        var loose = Enumerable.Range(0, regions.Count).Where(i => regions[i].Surface == ShipSurface.None).ToList();
+        if (loose.Count == 0) loose = Enumerable.Range(0, regions.Count).ToList();
+        var picked = SelectPaint(loose.Select(i => regions[i] with { Paint = false }).ToArray());
+        for (int k = 0; k < loose.Count; k++) paint[loose[k]] = picked[k].Paint;
+        return paint;
+    }
+
+    /// <summary>
+    /// Sets what the paint of a texture is filled with, as <see cref="PaintOf"/> finds it. The other areas stay as
+    /// they are.
+    /// </summary>
+    /// <param name="paint">False to keep the original in the areas of the paint.</param>
+    /// <param name="image">Index of the pattern image, for <see cref="FillKind.Image"/>.</param>
+    public static PaintRegion[] FillPaint(IReadOnlyList<PaintRegion> regions, bool paint, FillKind fill, int image, Rgb tint)
+    {
+        var painted = PaintOf(regions);
+        return regions.Select((r, i) => !painted[i] ? r : r with
+        {
+            Paint = paint,
+            Fill = paint ? fill : r.Fill,
+            Image = paint && fill == FillKind.Image ? image : r.Image,
+            Tint = paint && fill == FillKind.Color ? tint : r.Tint,
+        }).ToArray();
+    }
+
+    /// <summary>
     /// Marks the likely hull paint: the largest area of a mid-bright, weakly saturated colour, and areas close to it.
     /// Falls back to the largest area.
     /// </summary>
