@@ -2523,7 +2523,7 @@ public class MeshCleanupTests
         Assert.Equal([false, true, false], armoured.Parts.Select(p => p.Hidden));
         var meshes = MeshCleanup.Describe(armoured);
         Assert.Equal([false, true, false], meshes.Select(m => m.Armor));
-        Assert.Equal(["armour", "no texture", "LOD 0", "duplicate"], MeshCleanup.Flags(meshes[1]));
+        Assert.Equal(["armor", "no texture", "LOD 0", "duplicate"], MeshCleanup.Flags(meshes[1]));
         Assert.Equal(["LOD 0", "overlaps"], MeshCleanup.Flags(meshes[0]));
     }
 
