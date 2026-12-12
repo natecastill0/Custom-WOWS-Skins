@@ -1443,7 +1443,10 @@ public partial class App : Application
             string plate = Path.Combine(work, "plate.obj");
             File.WriteAllText(plate, "v -0.5 1 -4\nv 0.5 1 -4\nv 0.5 2 -4\nv -0.5 2 -4\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nf 1/1 2/2 3/3 4/4\n");
             main.Page = AppPage.Models;
-            bool modOpened = mods.Open(modRoot, announce: false);
+            // The folder is read off the interface thread: the call returns while the read is still running.
+            var opening = mods.OpenAsync(modRoot, announce: false);
+            bool readInBackground = mods.IsOpening && !opening.IsCompleted;
+            bool modOpened = await opening && !mods.IsOpening;
             await Task.Delay(500);
             var deckHouse = mods.SelectedModel?.Parts.FirstOrDefault(p => p.Name == "Bow_DeckHouse");
             bool modListed = modOpened && mods.Models.Count == 1 && mods.SelectedModel is { Parts.Count: 2 } && deckHouse is not null && !mods.IsDirty
@@ -1480,7 +1483,7 @@ public partial class App : Application
                               && firstPreview.Parts.Count(p => p.Hidden) == 1 && firstPreview.VisibleTriangleCount < firstTriangles
                               && mods.PreviewCaption != firstCaption;
 
-            bool addedShip = mods.AddPartFile(Path.Combine(models, "SmokeShip.glb")), addedPlate = mods.AddPartFile(plate);
+            bool addedShip = await mods.AddPartFileAsync(Path.Combine(models, "SmokeShip.glb")), addedPlate = await mods.AddPartFileAsync(plate);
             await Task.Delay(500);
 
             // The part files are built into the preview where a write puts them: two meshes of the ship model, whose
@@ -1536,7 +1539,7 @@ public partial class App : Application
                     + $"Part under the middle of the preview: {partUnderMiddle}.");
                 return;
             }
-            string modPreview = $"{mods.PreviewCaption}; {markedCount} added meshes marked, {amberOn:0.0}% of the preview amber ({amberOff:0.0}% without the marks), "
+            string modPreview = $"{mods.PreviewCaption}; folder read in the background {readInBackground}; {markedCount} added meshes marked, {amberOn:0.0}% of the preview amber ({amberOff:0.0}% without the marks), "
                               + $"picked mesh {pickedTint:0.00}% blue, part under the middle {partUnderMiddle}";
             bool modChoices = mods.Added.Count == 2 && mods.IsDirty
                            && mods.Added[0].Hosts.Count == 2 && mods.Added[0].Host?.Label == "Automatic: SMK001_Smoke_Bow"
@@ -1585,7 +1588,7 @@ public partial class App : Application
             }
             string modLog = string.Join('\n', mods.Log);
 
-            bool modReopened = mods.Open(modRoot, announce: false);
+            bool modReopened = await mods.OpenAsync(modRoot, announce: false);
             bool modRemembered = modReopened && !mods.IsDirty && mods.Added.Count == 2
                               && mods.SelectedModel?.Parts.FirstOrDefault(p => p.Name == "Bow_DeckHouse") is { Hidden: true }
                               && mods.Added[0].Surface?.Key == AddedPartItem.OwnSurface;

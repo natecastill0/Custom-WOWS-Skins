@@ -128,14 +128,16 @@ public sealed partial class ModelsViewModel : ObservableObject
     private ModModelItem? _selectedModel;
     private string _written = "";
     private bool _busy;
+    // Counts the requests to open a folder; a read that finishes after a newer request is dropped.
+    private int _openRequest, _reading;
 
     public ModelsViewModel(MainViewModel main)
     {
         _main = main;
-        ChooseFolderCommand = new RelayCommand(ChooseFolder, () => !IsBusy);
+        ChooseFolderCommand = new RelayCommand(async () => await ChooseFolderAsync(), () => !IsBusy);
         OpenFolderCommand = new RelayCommand(OpenFolder, () => IsOpen);
-        ReloadCommand = new RelayCommand(() => { if (_mod is not null) Open(_mod.Root, announce: true); }, () => IsOpen && !IsBusy);
-        AddPartCommand = new RelayCommand(ChoosePartFiles, () => IsOpen && !IsBusy);
+        ReloadCommand = new RelayCommand(async () => { if (_mod is not null) await OpenAsync(_mod.Root, announce: true); }, () => IsOpen && !IsBusy);
+        AddPartCommand = new RelayCommand(async () => await ChoosePartFilesAsync(), () => IsOpen && !IsBusy);
         RemovePartCommand = new RelayCommand(p => { if (p is AddedPartItem item && Added.Remove(item)) OnEdited(); }, _ => !IsBusy);
         WriteCommand = new RelayCommand(async () => await WriteAsync(), () => IsOpen && !IsBusy);
         RestoreCommand = new RelayCommand(async () => await RestoreAsync(), () => IsOpen && !IsBusy);
@@ -157,6 +159,15 @@ public sealed partial class ModelsViewModel : ObservableObject
     public ModelMod? Mod => _mod;
     public bool IsOpen => _mod is not null;
     public bool IsBusy { get => _busy; private set { if (Set(ref _busy, value)) CommandManager.InvalidateRequerySuggested(); } }
+
+    /// <summary>True while a mod folder or part files are being read.</summary>
+    public bool IsOpening => _reading > 0;
+
+    private void Reading(int change)
+    {
+        _reading += change;
+        Raise(nameof(IsOpening));
+    }
     public bool HasAdded => Added.Count > 0;
     public bool HasLog => Log.Count > 0;
 
@@ -238,45 +249,64 @@ public sealed partial class ModelsViewModel : ObservableObject
     }
 
     /// <summary>Opens the mod folder of the last session, if it is still there.</summary>
-    public void OpenRemembered()
+    public async void OpenRemembered()
     {
-        if (_mod is null && _main.Settings.ModFolder is { Length: > 0 } folder && Directory.Exists(folder)) Open(folder, announce: false);
+        if (_mod is null && !IsOpening && _main.Settings.ModFolder is { Length: > 0 } folder && Directory.Exists(folder))
+            await OpenAsync(folder, announce: false);
     }
 
-    private void ChooseFolder()
+    private async Task ChooseFolderAsync()
     {
         var dialog = new OpenFolderDialog { Title = "Choose the ship mod folder in res_mods\\PnFMods" };
         string? start = _mod?.Root ?? _main.Settings.ModFolder;
         if (start is null && _main.Game.Install is { } install) start = Path.Combine(install.ModsPath, "PnFMods");
         if (start is not null && Directory.Exists(start)) dialog.InitialDirectory = start;
-        if (dialog.ShowDialog() == true) Open(dialog.FolderName, announce: true);
+        if (dialog.ShowDialog() == true) await OpenAsync(dialog.FolderName, announce: true);
     }
 
-    /// <summary>Opens a mod folder and shows the changes of its last write.</summary>
-    public bool Open(string folder, bool announce)
+    /// <summary>
+    /// Opens a mod folder and shows the changes of its last write. The folder and the part files are read off the
+    /// UI thread. Returns false when the folder cannot be read, or when a newer request replaced this one.
+    /// </summary>
+    public async Task<bool> OpenAsync(string folder, bool announce)
     {
-        ModelMod mod;
+        int request = ++_openRequest;
+        Reading(1);
         try
         {
-            mod = ModelMod.Open(folder);
+            (ModelMod Mod, ModelModEdits Edits, List<PartInfo> Parts) read;
+            try
+            {
+                read = await Task.Run(() =>
+                {
+                    var mod = ModelMod.Open(folder);
+                    var edits = mod.LoadEdits();
+                    return (mod, edits, edits.Parts.Select(p => ReadPart(p.File)).ToList());
+                });
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                if (announce && request == _openRequest) _main.ReportError("Could not open the mod folder", ex);
+                return false;
+            }
+            if (request != _openRequest) return false;
+            _mod = read.Mod;
+            Log.Clear();
+            ResetPreview();
+            Show(read.Edits, read.Parts);
+            _main.Settings.ModFolder = read.Mod.Root;
+            _main.Settings.Save();
+            if (announce) _main.Notify(NoticeKind.Success, "Mod folder opened", $"{Title}: {ModelsText}");
+            return true;
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        finally
         {
-            if (announce) _main.ReportError("Could not open the mod folder", ex);
-            return false;
+            Reading(-1);
         }
-        _mod = mod;
-        Log.Clear();
-        ResetPreview();
-        Show(mod.LoadEdits());
-        _main.Settings.ModFolder = mod.Root;
-        _main.Settings.Save();
-        if (announce) _main.Notify(NoticeKind.Success, "Mod folder opened", $"{Title}: {ModelsText}");
-        return true;
     }
 
-    /// <summary>Fills the lists from the mod and a set of changes, which then counts as written.</summary>
-    private void Show(ModelModEdits edits)
+    /// <summary>Fills the lists from the mod, a set of changes, and the part files read for it, which then count as written.</summary>
+    private void Show(ModelModEdits edits, IReadOnlyList<PartInfo> parts)
     {
         if (_mod is not { } mod) return;
         string? selected = _selectedModel?.Model.Key;
@@ -297,9 +327,10 @@ public sealed partial class ModelsViewModel : ObservableObject
         SelectedModel = Models.FirstOrDefault(m => m.Model.Key == selected) ?? Models.FirstOrDefault();
 
         Added.Clear();
-        foreach (var part in edits.Parts)
+        for (int index = 0; index < edits.Parts.Count; index++)
         {
-            var item = Describe(part.File, announce: false);
+            var part = edits.Parts[index];
+            var item = NewPartItem(part.File, parts[index]);
             Added.Add(item);
             FillHosts(item);
             item.Load(item.Hosts.FirstOrDefault(h => h.Key == part.Host), null);
@@ -333,24 +364,44 @@ public sealed partial class ModelsViewModel : ObservableObject
         }
     }
 
-    private void ChoosePartFiles()
+    private async Task ChoosePartFilesAsync()
     {
         var dialog = new OpenFileDialog { Title = "Add part files", Multiselect = true, Filter = "Model files|*.glb;*.obj" };
         if (dialog.ShowDialog() != true) return;
-        foreach (string file in dialog.FileNames) AddPartFile(file);
+        foreach (string file in dialog.FileNames) await AddPartFileAsync(file);
     }
 
-    /// <summary>Adds a model file to the list of parts. Returns false when the file cannot be read.</summary>
-    public bool AddPartFile(string file)
+    /// <summary>
+    /// Adds a model file to the list of parts, read off the UI thread. Returns false when the file cannot be read,
+    /// or when another mod folder was opened meanwhile.
+    /// </summary>
+    public async Task<bool> AddPartFileAsync(string file)
     {
-        if (_mod is null) return false;
+        if (_mod is not { } mod) return false;
         if (Added.Any(a => string.Equals(a.File, file, StringComparison.OrdinalIgnoreCase)))
         {
             _main.Notify(NoticeKind.Info, "The part file is in the list", Path.GetFileName(file));
             return false;
         }
-        var item = Describe(file, announce: true);
-        if (item.Center is null) return false;
+        int request = _openRequest;
+        Reading(1);
+        PartInfo info;
+        try
+        {
+            info = await Task.Run(() => ReadPart(file));
+        }
+        finally
+        {
+            Reading(-1);
+        }
+        if (request != _openRequest || !ReferenceEquals(mod, _mod)) return false;
+        if (info.Error is { } error)
+        {
+            _main.ReportError("Could not read the part file", error);
+            return false;
+        }
+        if (Added.Any(a => string.Equals(a.File, file, StringComparison.OrdinalIgnoreCase))) return false;
+        var item = NewPartItem(file, info);
         Added.Add(item);
         FillHosts(item);
         FillSurfaces(item, keep: false);
@@ -358,10 +409,19 @@ public sealed partial class ModelsViewModel : ObservableObject
         return true;
     }
 
-    /// <summary>Reads a part file for its size and its place on the ship.</summary>
-    private AddedPartItem Describe(string file, bool announce)
+    /// <summary>What a part file holds: its size and place on the ship, or why it cannot be read.</summary>
+    private sealed record PartInfo(string Detail, Vector3? Center, bool HasOwnSurface, Exception? Error);
+
+    private AddedPartItem NewPartItem(string file, PartInfo info) => new(this, file)
     {
-        var item = new AddedPartItem(this, file);
+        Detail = info.Detail,
+        Center = info.Center,
+        HasOwnSurface = info.HasOwnSurface,
+    };
+
+    /// <summary>Reads a part file for its size and its place on the ship. Runs on any thread.</summary>
+    private static PartInfo ReadPart(string file)
+    {
         try
         {
             bool gltf = Path.GetExtension(file).Equals(".glb", StringComparison.OrdinalIgnoreCase);
@@ -371,20 +431,17 @@ public sealed partial class ModelsViewModel : ObservableObject
             if (visible.Count == 0) throw new InvalidDataException("The file has no visible triangles.");
             // Meshes of one file can share a list of vertices, so the vertices are counted by use.
             int triangles = visible.Sum(p => p.TriangleCount), vertices = visible.Sum(p => p.Indices.Distinct().Count());
-            item.Center = ModelMod.GameCenter(model);
-            item.HasOwnSurface = visible.Any(p => p.Material is not null);
             var size = (X: model.Max.X - model.Min.X, Y: model.Max.Y - model.Min.Y, Z: model.Max.Z - model.Min.Z);
-            item.Detail = $"{triangles:N0} triangles · {vertices:N0} vertices · {visible.Count} mesh{(visible.Count == 1 ? "" : "es")}"
-                          + FormattableString.Invariant($" · {size.X:0.##} × {size.Y:0.##} × {size.Z:0.##} units");
+            string detail = $"{triangles:N0} triangles · {vertices:N0} vertices · {visible.Count} mesh{(visible.Count == 1 ? "" : "es")}"
+                            + FormattableString.Invariant($" · {size.X:0.##} × {size.Y:0.##} × {size.Z:0.##} units");
+            return new PartInfo(detail, ModelMod.GameCenter(model), visible.Any(p => p.Material is not null), null);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or FormatException or NotSupportedException
                                        or UnauthorizedAccessException or OverflowException or InvalidOperationException
                                        or System.Text.Json.JsonException or OutOfMemoryException)
         {
-            item.Detail = "The file cannot be read: " + ex.Message;
-            if (announce) _main.ReportError("Could not read the part file", ex);
+            return new PartInfo("The file cannot be read: " + ex.Message, null, false, ex);
         }
-        return item;
     }
 
     private void FillHosts(AddedPartItem item)
