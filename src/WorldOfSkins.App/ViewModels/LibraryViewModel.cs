@@ -18,7 +18,7 @@ public sealed class LibraryViewModel : ObservableObject
     public LibraryViewModel(MainViewModel main)
     {
         _main = main;
-        OpenCommand = new RelayCommand(p => Open(p as LibraryItem));
+        OpenCommand = new RelayCommand(async p => await OpenAsync(p as LibraryItem));
         DeleteCommand = new RelayCommand(p => Delete(p as LibraryItem));
         OpenFolderCommand = new RelayCommand(OpenFolder);
         NewCommand = new RelayCommand(() => { _main.Studio.NewSkin(); _main.Page = AppPage.Studio; });
@@ -71,13 +71,14 @@ public sealed class LibraryViewModel : ObservableObject
         Raise(nameof(IsEmpty));
     }
 
-    private void Open(LibraryItem? item)
+    private async Task OpenAsync(LibraryItem? item)
     {
         if (item is null) return;
         try
         {
-            _main.Studio.LoadRecipe(SkinRecipe.FromJson(File.ReadAllText(item.Path)));
+            var recipe = SkinRecipe.FromJson(File.ReadAllText(item.Path));
             _main.Page = AppPage.Studio;
+            await _main.Studio.LoadRecipeAsync(recipe);
         }
         catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException)
         {
