@@ -325,6 +325,42 @@ public class GameLocatorTests : IDisposable
     }
 
     [Fact]
+    public void Installer_KeepsCorruptManifestAside()
+    {
+        string game = Path.Combine(_root, "game4");
+        Directory.CreateDirectory(Path.Combine(game, "bin", "5", "res_mods"));
+        var install = GameLocator.Inspect(game)!;
+        string manifest = Path.Combine(_root, "manifest4.json");
+        File.WriteAllText(manifest, "[{ not json");
+        var installer = new ModInstaller(manifest);
+
+        Assert.Empty(installer.Load());
+        Assert.Equal("[{ not json", File.ReadAllText(manifest + ".bad"));
+
+        installer.Install(install, "T", "content/a.dds", new Dictionary<string, byte[]> { [".dds"] = [1] });
+        Assert.Single(installer.Load());
+        Assert.Equal("[{ not json", File.ReadAllText(manifest + ".bad"));
+    }
+
+    [Fact]
+    public void Installer_RemoveLeavesFilesOutsideTheModsFolder()
+    {
+        string game = Path.Combine(_root, "game5");
+        Directory.CreateDirectory(Path.Combine(game, "bin", "5", "res_mods"));
+        var install = GameLocator.Inspect(game)!;
+        string outside = Path.Combine(_root, "outside.txt");
+        File.WriteAllText(outside, "keep");
+        var installer = new ModInstaller(Path.Combine(_root, "manifest5.json"));
+        var skin = installer.Install(install, "T", "content/b.dds", new Dictionary<string, byte[]> { [".dds"] = [1] });
+        string inside = skin.Files[0];
+        skin.Files.Add(outside);
+
+        installer.Remove(skin);
+        Assert.False(File.Exists(inside));
+        Assert.Equal("keep", File.ReadAllText(outside));
+    }
+
+    [Fact]
     public void Installer_PrunesFoldersItCreated()
     {
         string game = Path.Combine(_root, "game3");
