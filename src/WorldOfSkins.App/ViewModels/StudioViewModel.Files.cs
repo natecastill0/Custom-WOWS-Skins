@@ -285,7 +285,7 @@ public sealed partial class StudioViewModel
             {
                 try
                 {
-                    LoadRecipe(SkinRecipe.FromJson(await File.ReadAllTextAsync(skinFile)));
+                    await LoadRecipeAsync(SkinRecipe.FromJson(await File.ReadAllTextAsync(skinFile)));
                     Step = StudioStep.Look;
                 }
                 catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or UnauthorizedAccessException)

@@ -1291,7 +1291,20 @@ public partial class App : Application
                 Fail("A new skin still holds files of the one before.");
                 return;
             }
-            studio.LoadRecipe(SkinRecipe.FromJson(saved));
+            // A skin that is still loading when a new skin is started leaves the new skin as it is.
+            var superseded = studio.LoadRecipeAsync(SkinRecipe.FromJson(saved));
+            studio.NewSkin();
+            await superseded;
+            await Task.Delay(500);
+            if (studio.Recipe.SheetCount != 1 || studio.HasBaseTexture || studio.HasCustomModel || studio.StampItems.Count != 0
+                || studio.ImageItems.Count != 0)
+            {
+                Fail("A skin opened before a new skin was started filled the new skin. "
+                    + $"Textures {studio.Recipe.SheetCount}, base texture {studio.HasBaseTexture}, model {studio.HasCustomModel}, "
+                    + $"stamps {studio.StampItems.Count}, pattern images {studio.ImageItems.Count}.");
+                return;
+            }
+            await studio.LoadRecipeAsync(SkinRecipe.FromJson(saved));
             await Task.Delay(6000);
             if (studio.Recipe.SheetCount != 2 || !studio.HasBaseTexture || !studio.HasCustomModel || studio.ExtraSkins.Count != 1
                 || studio.StampItems.Count != 1 || studio.ImageItems.Count != 1 || studio.IslandCount != 4)

@@ -88,6 +88,9 @@ public sealed partial class StudioViewModel : ObservableObject
     private bool _showSkin = true;
     private bool _autoRotate;
     private int _busy;
+    // Count the requests to open a skin and to load a model. A load that resumes after a newer request stops
+    // without touching the Studio, so the last skin or model asked for is the one shown.
+    private int _recipeRequest, _modelRequest;
     private bool _loading;
     private IReadOnlyList<ModelEntry> _modelFiles = [];
     private ModelEntry? _selectedModelFile;
@@ -442,13 +445,15 @@ public sealed partial class StudioViewModel : ObservableObject
     /// <summary>Loads a model of the models folder, as picking it from the list does.</summary>
     public async Task<bool> SelectModelFileAsync(ModelEntry entry)
     {
+        int request = _modelRequest + 1;
         if (await LoadModelAsync(entry.Path))
         {
             Show3D = true;
             ViewResetRequested?.Invoke(this, EventArgs.Empty);
             return true;
         }
-        SyncSelectedModelFile();
+        // A newer load sets the list when it ends; only a failed load puts the list back.
+        if (request == _modelRequest) SyncSelectedModelFile();
         return false;
     }
 
@@ -950,6 +955,8 @@ public sealed partial class StudioViewModel : ObservableObject
 
     public void NewSkin()
     {
+        _recipeRequest++;
+        _modelRequest++;
         _loading = true;
         Recipe.CopyFrom(new SkinRecipe());
         _loading = false;
@@ -967,9 +974,14 @@ public sealed partial class StudioViewModel : ObservableObject
         ViewResetRequested?.Invoke(this, EventArgs.Empty);
     }
 
-    /// <summary>Replaces the current recipe and reloads its texture, model, pattern, and stamp files.</summary>
-    public async void LoadRecipe(SkinRecipe recipe)
+    /// <summary>
+    /// Replaces the current recipe and reloads its texture, model, pattern, and stamp files. Stops when another skin is
+    /// opened or a new skin is started before the files are read.
+    /// </summary>
+    public async Task LoadRecipeAsync(SkinRecipe recipe)
     {
+        int request = ++_recipeRequest;
+        _modelRequest++;
         Begin();
         try
         {
@@ -999,13 +1011,16 @@ public sealed partial class StudioViewModel : ObservableObject
                 }
                 catch (Exception ex) when (IsReadError(ex))
                 {
+                    if (request != _recipeRequest) return;
                     _main.ReportError("Could not read the texture", ex);
                     continue;
                 }
+                if (request != _recipeRequest) return;
                 SetBase(_states[i], image);
                 if (sheet.Regions.Length > 0) continue;
                 // Skins saved before colour areas existed get them now.
                 sheet.Regions = await Task.Run(() => PaintRegions.Detect(image));
+                if (request != _recipeRequest) return;
                 _states[i].Detected = sheet.Regions;
                 _loading = true;
                 Recipe.SetSheet(i, sheet);
@@ -1017,6 +1032,7 @@ public sealed partial class StudioViewModel : ObservableObject
             {
                 if (File.Exists(modelPath)) await LoadModelAsync(modelPath);
                 else _main.Notify(NoticeKind.Warning, "Model file is missing", modelPath);
+                if (request != _recipeRequest) return;
             }
             var stampPaths = Enumerable.Range(0, Recipe.SheetCount).SelectMany(i => Recipe.SheetAt(i).Stamps).Select(s => s.ImagePath)
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
@@ -1024,12 +1040,14 @@ public sealed partial class StudioViewModel : ObservableObject
             {
                 if (File.Exists(stampPath)) await LoadStampImageAsync(stampPath);
                 else _main.Notify(NoticeKind.Warning, "Stamp image is missing", stampPath);
+                if (request != _recipeRequest) return;
             }
             foreach (string patternPath in Recipe.Images.Select(i => i.Path).Where(p => !string.IsNullOrEmpty(p))
                          .Distinct(StringComparer.OrdinalIgnoreCase).ToList())
             {
                 if (File.Exists(patternPath)) await LoadPatternImageAsync(patternPath);
                 else _main.Notify(NoticeKind.Warning, "Pattern image is missing", patternPath);
+                if (request != _recipeRequest) return;
             }
 
             AssignTargets(reset: true);
@@ -1064,8 +1082,13 @@ public sealed partial class StudioViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Loads a model file and shows it. Returns false when the file cannot be read, or when another model load, a
+    /// skin, or a new skin replaced the request before the file was read.
+    /// </summary>
     private async Task<bool> LoadModelAsync(string path)
     {
+        int request = ++_modelRequest;
         Begin();
         try
         {
@@ -1076,6 +1099,7 @@ public sealed partial class StudioViewModel : ObservableObject
                 var loaded = gltf ? GltfLoader.Load(path, ImageIO.DecodeModelImage) : ObjLoader.Load(path, flip);
                 return (loaded, TextureMatch.Prints(loaded));
             });
+            if (request != _modelRequest) return false;
             _printsOf = model;
             _prints = prints;
             ApplyRememberedMeshes(model, path);
@@ -1089,7 +1113,7 @@ public sealed partial class StudioViewModel : ObservableObject
                                        or UnauthorizedAccessException or OverflowException or InvalidOperationException
                                        or System.Text.Json.JsonException or OutOfMemoryException)
         {
-            _main.ReportError("Could not read the model", ex);
+            if (request == _modelRequest) _main.ReportError("Could not read the model", ex);
             return false;
         }
         finally
@@ -1121,6 +1145,7 @@ public sealed partial class StudioViewModel : ObservableObject
 
     private void ClearModel()
     {
+        _modelRequest++;
         _loading = true;
         Recipe.ModelPath = null;
         _loading = false;
