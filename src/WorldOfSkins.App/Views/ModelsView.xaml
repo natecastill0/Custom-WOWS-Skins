@@ -123,6 +123,9 @@
                             <Button Command="{Binding ReloadCommand}" Margin="8,0,0,0" ToolTip="Read the folder again" AutomationProperties.Name="Read the folder again">
                                 <TextBlock Style="{StaticResource WosIcon}" Text="&#xE72C;" />
                             </Button>
+                            <ProgressBar x:Name="OpeningBar" IsIndeterminate="True" Width="80" Margin="16,0,0,0" VerticalAlignment="Center"
+                                         Visibility="{Binding IsOpening, Converter={StaticResource BoolToVis}}"
+                                         AutomationProperties.Name="Reading the mod folder" />
                         </StackPanel>
                     </Grid>
 
