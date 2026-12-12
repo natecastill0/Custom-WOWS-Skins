@@ -68,9 +68,10 @@
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                         <Button Content="Open" CommandParameter="{Binding}"
+                                                AutomationProperties.Name="{Binding Name, StringFormat=Open {0}}"
                                                 Command="{Binding DataContext.OpenCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" />
                                         <Button Style="{StaticResource WosSubtleButton}" Margin="4,0,0,0" ToolTip="Delete"
-                                                AutomationProperties.Name="Delete" CommandParameter="{Binding}"
+                                                AutomationProperties.Name="{Binding Name, StringFormat=Delete {0}}" CommandParameter="{Binding}"
                                                 Command="{Binding DataContext.DeleteCommand, RelativeSource={RelativeSource AncestorType=UserControl}}">
                                             <TextBlock Style="{StaticResource WosIcon}" Text="&#xE74D;" />
                                         </Button>
