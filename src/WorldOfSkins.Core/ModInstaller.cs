@@ -20,6 +20,10 @@ public sealed class ModInstaller(string manifestPath)
     public const string BackupSuffix = ".wosbak";
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
+    /// <summary>
+    /// Reads the manifest. A manifest that is not valid JSON is moved aside to a <c>.bad</c> file first, so the next
+    /// save does not overwrite the only record of earlier installs and their backups.
+    /// </summary>
     public List<InstalledSkin> Load()
     {
         try
@@ -27,8 +31,21 @@ public sealed class ModInstaller(string manifestPath)
             if (!File.Exists(manifestPath)) return [];
             return JsonSerializer.Deserialize<List<InstalledSkin>>(File.ReadAllText(manifestPath), JsonOptions) ?? [];
         }
-        catch (JsonException) { return []; }
+        catch (JsonException)
+        {
+            MoveAside();
+            return [];
+        }
         catch (IOException) { return []; }
+    }
+
+    private void MoveAside()
+    {
+        string target = manifestPath + ".bad";
+        if (File.Exists(target)) target = $"{manifestPath}.{DateTime.Now:yyyyMMddHHmmss}.bad";
+        try { File.Move(manifestPath, target); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     private void Save(List<InstalledSkin> items)
@@ -125,7 +142,8 @@ public sealed class ModInstaller(string manifestPath)
 
         if (previous is not null)
         {
-            foreach (string stale in previous.Files.Except(entry.Files, StringComparer.OrdinalIgnoreCase)) RemoveFile(stale);
+            foreach (string stale in previous.Files.Except(entry.Files, StringComparer.OrdinalIgnoreCase))
+                RemoveFile(previous.ModsPath, stale);
             items.Remove(previous);
         }
         items.Insert(0, entry);
@@ -136,17 +154,26 @@ public sealed class ModInstaller(string manifestPath)
     /// <summary>Deletes the files of an installed skin and restores any files it replaced.</summary>
     public void Remove(InstalledSkin skin)
     {
-        foreach (string file in skin.Files) RemoveFile(file);
+        foreach (string file in skin.Files) RemoveFile(skin.ModsPath, file);
         PruneEmptyFolders(skin);
         var items = Load();
         items.RemoveAll(i => i.Id == skin.Id);
         Save(items);
     }
 
-    private static void RemoveFile(string file)
+    /// <summary>Deletes a file the manifest lists, only when it lies inside the mods folder of its entry.</summary>
+    private static void RemoveFile(string modsPath, string file)
     {
+        if (!IsInside(modsPath, file)) return;
         if (File.Exists(file)) File.Delete(file);
         if (File.Exists(file + BackupSuffix)) File.Move(file + BackupSuffix, file);
+    }
+
+    private static bool IsInside(string modsPath, string file)
+    {
+        if (string.IsNullOrWhiteSpace(modsPath) || string.IsNullOrWhiteSpace(file)) return false;
+        string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(modsPath)) + Path.DirectorySeparatorChar;
+        return Path.GetFullPath(file).StartsWith(root, StringComparison.OrdinalIgnoreCase);
     }
 
     private static void PruneEmptyFolders(InstalledSkin skin)

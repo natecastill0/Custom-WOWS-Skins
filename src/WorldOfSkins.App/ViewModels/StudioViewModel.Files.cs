@@ -352,7 +352,7 @@ public sealed partial class StudioViewModel
             notes.AddRange(problems);
             if (parts.Count > 0) _main.Notify(problems.Count > 0 ? NoticeKind.Warning : NoticeKind.Success, "Added " + string.Join(", ", parts), string.Join(" ", notes));
             else _main.Notify(NoticeKind.Warning, "No usable files", notes.Count > 0 ? string.Join(" ", notes)
-                : "Add colour textures (_a.dd0 or _a.dds), a .glb model, pattern images, stamp images, or a ZIP of them.");
+                : "Add color textures (_a.dd0 or _a.dds), a .glb model, pattern images, stamp images, or a ZIP of them.");
         }
         finally
         {

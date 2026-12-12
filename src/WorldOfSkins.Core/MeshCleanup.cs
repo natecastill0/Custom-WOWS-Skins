@@ -187,7 +187,7 @@ public static partial class MeshCleanup
     public static IReadOnlyList<string> Flags(MeshInfo mesh)
     {
         var flags = new List<string>();
-        if (mesh.Armor) flags.Add("armour");
+        if (mesh.Armor) flags.Add("armor");
         if (mesh.NoTexture) flags.Add("no texture");
         if (mesh.Lod is { } lod) flags.Add($"LOD {lod}");
         if (mesh.DuplicateOf is not null) flags.Add("duplicate");

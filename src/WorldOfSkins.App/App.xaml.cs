@@ -23,6 +23,16 @@ public partial class App : Application
         int smoke = Array.IndexOf(e.Args, SmokeTestSwitch);
         string? smokeFolder = smoke >= 0 ? (smoke + 1 < e.Args.Length ? e.Args[smoke + 1] : "smoke-test") : null;
         if (smokeFolder is null) DispatcherUnhandledException += OnUnhandledException;
+        // Errors from tasks nobody awaits, and from threads other than the UI thread, never reach the dispatcher.
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            AppPaths.Log(args.Exception);
+            args.SetObserved();
+        };
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+        {
+            if (args.ExceptionObject is Exception ex) AppPaths.Log(ex);
+        };
 
         try
         {

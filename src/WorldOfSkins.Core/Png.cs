@@ -44,7 +44,7 @@ public static class Png
         int channels = colorType switch
         {
             0 => 1, 2 => 3, 3 => 1, 4 => 2, 6 => 4,
-            _ => throw new InvalidDataException("The PNG colour type is not valid."),
+            _ => throw new InvalidDataException("The PNG color type is not valid."),
         };
         if (width <= 0 || height <= 0 || width > 16384 || height > 16384) throw new InvalidDataException("The PNG size is out of range.");
         if (depth != 8 && depth != 16) throw new NotSupportedException("Only 8 and 16 bit PNG files are supported.");

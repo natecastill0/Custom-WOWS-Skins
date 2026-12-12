@@ -41,12 +41,15 @@ public static class AppPaths
     public static string ManifestFile => Path.Combine(DataFolder, "installed.json");
     public static string LogFile => Path.Combine(DataFolder, "error.log");
 
+    private static string Version =>
+        ViewModels.SettingsViewModel.ReadVersion(System.Reflection.Assembly.GetExecutingAssembly());
+
     public static void Log(Exception ex)
     {
         try
         {
             Directory.CreateDirectory(DataFolder);
-            File.AppendAllText(LogFile, $"[{DateTime.Now:u}] {ex}\n\n");
+            File.AppendAllText(LogFile, $"[{DateTime.Now:u}] {Version} {ex}\n\n");
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
