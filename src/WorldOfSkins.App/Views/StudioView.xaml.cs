@@ -93,11 +93,21 @@ public partial class StudioView : UserControl
     private void OnModelListOpened(object? sender, EventArgs e) => _ = _viewModel?.RefreshModelFilesAsync();
 
     /// <summary>
-    /// Keys of the Placement step: Escape clears the stamp selection, Ctrl+Z and Ctrl+Y undo and redo changes to
-    /// the stamps. A text box keeps its own undo.
+    /// Keys of the Studio: Ctrl+S saves to the library in any step. In the Placement step, Escape clears the stamp
+    /// selection, Ctrl+Z and Ctrl+Y undo and redo changes to the stamps. A text box keeps its own undo.
     /// </summary>
     private void OnWindowKey(object sender, System.Windows.Input.KeyEventArgs e)
     {
+        if (_viewModel is { } saving && IsVisible && e.Key == System.Windows.Input.Key.S
+            && System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.Control)
+        {
+            // A text box sends its value on losing focus; send it now so the save has the text just typed.
+            if (System.Windows.Input.Keyboard.FocusedElement is System.Windows.Controls.TextBox box)
+                box.GetBindingExpression(System.Windows.Controls.TextBox.TextProperty)?.UpdateSource();
+            if (saving.SaveCommand.CanExecute(null)) saving.SaveCommand.Execute(null);
+            e.Handled = true;
+            return;
+        }
         if (_viewModel is { Step: StudioStep.Look } look && IsVisible && e.Key == System.Windows.Input.Key.Escape
             && System.Windows.Input.Keyboard.FocusedElement is not System.Windows.Controls.Primitives.TextBoxBase)
         {

@@ -193,7 +193,7 @@
                             <TextBlock Text="New" />
                         </StackPanel>
                     </Button>
-                    <Button Command="{Binding SaveCommand}" Margin="8,0,0,0" ToolTip="Save to the library">
+                    <Button Command="{Binding SaveCommand}" Margin="8,0,0,0" ToolTip="Save to the library (Ctrl+S)">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Style="{StaticResource WosIcon}" Text="&#xE74E;" Margin="0,0,8,0" />
                             <TextBlock Text="Save" />

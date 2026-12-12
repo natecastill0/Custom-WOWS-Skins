@@ -41,7 +41,7 @@ The screenshot is captured by the smoke test on a build machine without a graphi
 - Detection of the Steam install, the current build folder, and its `res_mods` folder
 - Extraction of the model files (`.geometry`) of every ship from the packages of the installed game into a folder (not checked on an installed game)
 - Install and removal of skins, with a backup of any file that is replaced
-- Skin library stored as `.wosskin` JSON files
+- Skin library stored as `.wosskin` JSON files; **Save** or Ctrl+S in the Studio saves the open skin to it
 - App theme choices: World of Skins (dark, with brass and cyan accents and the fonts Roboto and Roboto Condensed; the default), Windows (system), Windows light, and Windows dark. The Windows choices use the WPF Fluent theme and the Windows accent color.
 
 ## Download
